@@ -119,7 +119,18 @@ function entersText(element: Opener): boolean {
   if (tag === "TEXTAREA") return true;
   if (tag !== "INPUT") return false;
   const type = ((element as Opener & { type?: string }).type ?? "text").toLowerCase();
-  return !["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"].includes(type);
+  return ![
+    "button",
+    "checkbox",
+    "color",
+    "file",
+    "hidden",
+    "image",
+    "radio",
+    "range",
+    "reset",
+    "submit",
+  ].includes(type);
 }
 
 /**
@@ -195,7 +206,11 @@ export interface PressedControl extends Focusable {
  * `focusIfLost()`, only when focus fell to the page. Nothing moves when no
  * control had focus to begin with (a click that focuses nothing, as in Safari).
  */
-export function focusAfterChange(doc: FocusDocument, control: PressedControl | null, fallback: Focusable | null): boolean {
+export function focusAfterChange(
+  doc: FocusDocument,
+  control: PressedControl | null,
+  fallback: Focusable | null,
+): boolean {
   if (!control) return false;
   return focusIfLost(doc, control.isConnected && !control.disabled ? control : fallback);
 }

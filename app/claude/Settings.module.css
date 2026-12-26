@@ -1,0 +1,481 @@
+.dialog {
+  margin: auto;
+  width: min(920px, calc(100vw - 28px));
+  max-width: none;
+  max-height: calc(100vh - 28px);
+  max-height: calc(var(--app-viewport-height, 100dvh) - 28px);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text);
+  overflow: hidden;
+  box-shadow: 0 18px 60px rgb(0 0 0 / 35%);
+  white-space: normal;
+  font-size: 14px;
+}
+
+.dialog:not([open]) {
+  display: none;
+}
+
+.dialog::backdrop {
+  background: rgb(0 0 0 / 50%);
+}
+
+.shell {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 28px);
+  max-height: calc(var(--app-viewport-height, 100dvh) - 28px);
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 22px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.header h2 {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.35;
+}
+
+.subtitle {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 6px 0 0;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.subtitle code,
+.boundary code,
+.maskedNote code,
+.extraFields code {
+  font-family: var(--font-mono);
+}
+
+.fileBadge,
+.cliBadge,
+.maskTag {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 1px 8px;
+  color: var(--text-dim);
+  background: var(--bg-subtle);
+  font-size: 11px;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.close {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.close:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.boundary,
+.maskedNote,
+.notice {
+  margin: 12px 22px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  color: var(--text-dim);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.boundary strong,
+.maskedNote strong {
+  display: block;
+  color: var(--text);
+  margin-bottom: 2px;
+}
+
+.boundary p {
+  margin: 0;
+}
+
+.maskedNote {
+  margin: 0 0 12px;
+  border-color: color-mix(in srgb, var(--warning) 45%, var(--border));
+}
+
+.secretList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 7px;
+}
+
+.secretList code,
+.extraFields code {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 22px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.tab,
+.tabActive {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: 7px 12px;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  cursor: pointer;
+}
+
+.tabActive {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.tabHint {
+  margin-left: auto;
+  padding-bottom: 6px;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+.body {
+  flex: 1 1 auto;
+  min-height: 120px;
+  overflow: auto;
+  padding: 16px 22px;
+  overscroll-behavior: contain;
+}
+
+.form {
+  display: grid;
+  gap: 14px;
+}
+
+.section {
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg-subtle);
+}
+
+.sectionTitle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.sectionTitle h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.help {
+  margin: 0 0 10px;
+  color: var(--text-dim);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.grid2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px 12px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.field input,
+.field select,
+.field textarea,
+.envRow input,
+.json {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 7px 9px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.field textarea {
+  resize: vertical;
+  min-height: 68px;
+  line-height: 1.45;
+}
+
+.field input:focus,
+.field select:focus,
+.field textarea:focus,
+.envRow input:focus,
+.json:focus {
+  outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  outline-offset: 1px;
+}
+
+.envList {
+  display: grid;
+  gap: 7px;
+  margin-bottom: 9px;
+}
+
+.envRow {
+  display: grid;
+  grid-template-columns: minmax(130px, 0.8fr) minmax(160px, 1.4fr) auto auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.envRow input {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.envRow .maskTag {
+  justify-self: start;
+}
+
+.empty {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.jsonMode {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.json {
+  min-height: 380px;
+  height: min(52vh, 520px);
+  resize: vertical;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre;
+  tab-size: 2;
+}
+
+.extraFields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.notice {
+  flex: none;
+  margin: 0 22px 10px;
+}
+
+.error,
+.success {
+  flex: none;
+  margin: 0 22px 10px;
+  padding: 9px 12px;
+  border-radius: 7px;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.error {
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border));
+  background: color-mix(in srgb, var(--danger) 8%, var(--bg));
+  color: var(--danger);
+}
+
+.success {
+  border: 1px solid color-mix(in srgb, var(--success) 45%, var(--border));
+  background: color-mix(in srgb, var(--success) 8%, var(--bg));
+  color: var(--success);
+}
+
+.footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 13px 22px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-panel);
+}
+
+.dirty,
+.saved {
+  margin-right: auto;
+  font-size: 12px;
+}
+
+.dirty {
+  color: var(--warning);
+}
+
+.saved {
+  color: var(--text-dim);
+}
+
+.primary,
+.secondary,
+.remove {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 11px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.secondary:hover:not(:disabled),
+.remove:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-weight: 600;
+}
+
+.primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.primary:disabled,
+.secondary:disabled,
+.close:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+
+.remove {
+  padding: 6px 8px;
+  color: var(--danger);
+}
+
+.center {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 220px;
+  padding: 24px;
+  color: var(--text-dim);
+  text-align: center;
+}
+
+@media (max-width: 640px) {
+  .dialog {
+    width: calc(100vw - 14px);
+    max-height: calc(100vh - 14px);
+    max-height: calc(var(--app-viewport-height, 100dvh) - 14px);
+  }
+  .shell {
+    max-height: calc(100vh - 14px);
+    max-height: calc(var(--app-viewport-height, 100dvh) - 14px);
+  }
+  .header,
+  .tabs,
+  .body,
+  .footer {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+  .boundary,
+  .maskedNote,
+  .notice,
+  .error,
+  .success {
+    margin-left: 14px;
+    margin-right: 14px;
+  }
+  .maskedNote {
+    margin-left: 0;
+    margin-right: 0;
+  }
+  .grid2 {
+    grid-template-columns: 1fr;
+  }
+  .tabHint {
+    display: none;
+  }
+  .envRow {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .envRow .maskTag {
+    grid-column: 1;
+  }
+  .footer .primary {
+    flex: 1;
+  }
+}
+
+@media (pointer: coarse) {
+  .tab,
+  .close,
+  .primary,
+  .secondary,
+  .remove {
+    min-height: 40px;
+  }
+}

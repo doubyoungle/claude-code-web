@@ -26,7 +26,7 @@ export function getFileApiUrl(
 
 /**
  * Keeps a viewer's file watch alive. The browser never retries an EventSource
- * whose reconnect got an HTTP error (a proxy's 502 while pi-web restarts), and a
+ * whose reconnect got an HTTP error (a proxy's 502 while claude-web restarts), and a
  * half-open connection (sleep, a dropped NAT entry) goes quiet without one.
  * Either way the viewer opens a new watch; its `connected` reads the file again
  * if it changed meanwhile.
@@ -40,17 +40,27 @@ export function useWatchRecovery(): [number, (es: EventSource) => () => void] {
     const reopen = () => {
       clearTimeout(stale);
       es.close();
-      retry ??= setTimeout(() => setAttempt((n) => n + 1), Math.min(1000 * 2 ** failures.current++, FILE_WATCH_HEARTBEAT_MS));
+      retry ??= setTimeout(
+        () => setAttempt((n) => n + 1),
+        Math.min(1000 * 2 ** failures.current++, FILE_WATCH_HEARTBEAT_MS),
+      );
     };
     const alive = () => {
       clearTimeout(stale);
       stale = setTimeout(reopen, FILE_WATCH_HEARTBEAT_MS * 2.5);
     };
-    es.addEventListener("connected", () => { failures.current = 0; });
+    es.addEventListener("connected", () => {
+      failures.current = 0;
+    });
     for (const name of ["connected", "change", "ping"]) es.addEventListener(name, alive);
-    es.addEventListener("error", () => { if (es.readyState === EventSource.CLOSED) reopen(); });
+    es.addEventListener("error", () => {
+      if (es.readyState === EventSource.CLOSED) reopen();
+    });
     alive();
-    return () => { clearTimeout(stale); clearTimeout(retry); };
+    return () => {
+      clearTimeout(stale);
+      clearTimeout(retry);
+    };
   }, []);
   return [attempt, supervise];
 }
@@ -73,7 +83,14 @@ export interface FileWatchOptions {
  * changed (a preview URL keyed on it loads again), `size` and `error` as its meta says,
  * and `watching` while the watch stream is connected.
  */
-export function useFileWatch({ filePath, sourceSessionId, enabled, onNewContent, tooLarge, readMetaAtOnce = false }: FileWatchOptions) {
+export function useFileWatch({
+  filePath,
+  sourceSessionId,
+  enabled,
+  onNewContent,
+  tooLarge,
+  readMetaAtOnce = false,
+}: FileWatchOptions) {
   const [watching, setWatching] = useState(false);
   const [watchAttempt, superviseWatch] = useWatchRecovery();
   const [bust, setBust] = useState(0);
@@ -157,7 +174,11 @@ export function useFileWatch({ filePath, sourceSessionId, enabled, onNewContent,
         });
     };
 
-    const es = trackEventSource("file-watch", new EventSource(getFileApiUrl(filePath, "watch", sourceSessionId)), filePath);
+    const es = trackEventSource(
+      "file-watch",
+      new EventSource(getFileApiUrl(filePath, "watch", sourceSessionId)),
+      filePath,
+    );
     esRef.current = es;
     const stopSupervising = superviseWatch(es);
 
@@ -172,7 +193,9 @@ export function useFileWatch({ filePath, sourceSessionId, enabled, onNewContent,
         const d = JSON.parse((e as MessageEvent).data) as { size?: number; mtime?: string };
         shownVersionRef.current = fileVersion(d);
         if (typeof d.size === "number" && !acceptSize(d.size)) return;
-      } catch { /* ignore */ }
+      } catch {
+        /* ignore */
+      }
       onNewContentRef.current?.();
       setError(null);
       setBust((b) => b + 1);

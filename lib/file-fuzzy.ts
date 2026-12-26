@@ -1,9 +1,9 @@
-// Pure helpers for the chat input's @ file autocomplete. Mirrors the pi TUI's
+// Pure helpers for the chat input's @ file autocomplete. Mirrors the Claude Code TUI's
 // behavior: @ triggers at line start or after whitespace, entries are ranked
 // with the TUI's scoreEntry ladder, and completions insert "relative/path ".
 //
 // The `@` only opens the search and never stays in the text: models copy it
-// into tool paths, and pi's file tools take a path as given since 1.11.0, so
+// into tool paths, and Claude Code's file tools take a path as given since 1.11.0, so
 // `@src/app.ts` would name a file in a folder called `@src`.
 
 import { splitAtPath } from "./at-path";
@@ -196,7 +196,7 @@ export function filterFileEntries(
   if (!lowerQuery) return entries.slice(0, limit);
 
   let lower = lowerPaths.get(entries);
-  if (!lower) lowerPaths.set(entries, lower = entries.map((entry) => entry.path.toLowerCase()));
+  if (!lower) lowerPaths.set(entries, (lower = entries.map((entry) => entry.path.toLowerCase())));
 
   const byScore = new Map<number, FileIndexEntry[]>();
   for (let index = 0; index < entries.length; index += 1) {
@@ -206,7 +206,10 @@ export function filterFileEntries(
     if (!found) byScore.set(score, [entries[index]]);
     else if (found.length < limit) found.push(entries[index]);
   }
-  return [...byScore].sort(([a], [b]) => b - a).flatMap(([, found]) => found).slice(0, limit);
+  return [...byScore]
+    .sort(([a], [b]) => b - a)
+    .flatMap(([, found]) => found)
+    .slice(0, limit);
 }
 
 /**
@@ -227,10 +230,12 @@ export function filterPathEntries(
     const score = scoreEntry({ path: entry.path.slice(displayBase.length), isDir: false }, lowerQuery);
     if (score > 0) scored.push({ entry, score });
   }
-  scored.sort((a, b) =>
-    Number(b.entry.isDir) - Number(a.entry.isDir)
-    || b.score - a.score
-    || a.entry.path.localeCompare(b.entry.path));
+  scored.sort(
+    (a, b) =>
+      Number(b.entry.isDir) - Number(a.entry.isDir) ||
+      b.score - a.score ||
+      a.entry.path.localeCompare(b.entry.path),
+  );
   return scored.map((s) => s.entry);
 }
 

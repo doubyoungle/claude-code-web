@@ -127,7 +127,13 @@ const WEB_ASSET_EXT_TO_MIME: Record<string, string> = {
 
 export function getWebAssetMime(filePath: string): string {
   const ext = getFileExt(filePath);
-  for (const table of [WEB_ASSET_EXT_TO_MIME, IMAGE_EXT_TO_MIME, AUDIO_EXT_TO_MIME, VIDEO_EXT_TO_MIME, DOCUMENT_EXT_TO_MIME]) {
+  for (const table of [
+    WEB_ASSET_EXT_TO_MIME,
+    IMAGE_EXT_TO_MIME,
+    AUDIO_EXT_TO_MIME,
+    VIDEO_EXT_TO_MIME,
+    DOCUMENT_EXT_TO_MIME,
+  ]) {
     if (Object.hasOwn(table, ext)) return (table as Record<string, string>)[ext];
   }
   return "application/octet-stream";

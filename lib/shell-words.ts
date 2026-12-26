@@ -3,11 +3,11 @@
  * before running it, without expanding anything. Runs in the browser and on
  * the server, so a preview and the server's re-parse agree.
  *
- * pi starts MCP servers through cross-spawn with no shell, so a line that
+ * Claude Code starts MCP servers through cross-spawn with no shell, so a line that
  * needs one (a pipe, `&&`, a redirect, `$(…)`) cannot work as written and is
  * refused with a typed error instead of being run half-way. Variables are not
  * expanded either: a `$NAME` outside single quotes is returned as its own
- * part, so the caller decides what it means (pi reads `${NAME}` only in env and
+ * part, so the caller decides what it means (Claude Code reads `${NAME}` only in env and
  * header values; in a command or an argument nothing would replace it).
  *
  * Differences from a POSIX shell, all in favour of what was pasted:
@@ -58,9 +58,7 @@ export type ShellWordsError =
   | { code: "shell-parameter"; parameter: string }
   | { code: "unsupported-expansion"; expansion: string };
 
-export type ShellWordsResult =
-  | { ok: true; words: ShellWord[] }
-  | { ok: false; error: ShellWordsError };
+export type ShellWordsResult = { ok: true; words: ShellWord[] } | { ok: false; error: ShellWordsError };
 
 const NAME_START = /[A-Za-z_]/;
 const NAME_CHAR = /[A-Za-z0-9_]/;
@@ -70,8 +68,19 @@ const ESCAPABLE = new Set([..." \t\n'\"\\$`|&;<>()#*?[]{}!~="]);
 const OPERATOR_START = new Set([..."|&;<>()"]);
 const SPECIAL_PARAMETER = /[0-9@*#?$!-]/;
 const ANSI_ESCAPES: Record<string, string> = {
-  n: "\n", t: "\t", r: "\r", a: "\x07", b: "\b", e: "\x1b", E: "\x1b", f: "\f", v: "\v",
-  "\\": "\\", "'": "'", '"': '"', "?": "?",
+  n: "\n",
+  t: "\t",
+  r: "\r",
+  a: "\x07",
+  b: "\b",
+  e: "\x1b",
+  E: "\x1b",
+  f: "\f",
+  v: "\v",
+  "\\": "\\",
+  "'": "'",
+  '"': '"',
+  "?": "?",
 };
 
 /** `^` or `` ` `` (or `\`) with only spaces before the end of the line. */
@@ -158,7 +167,10 @@ class Splitter {
         this.endWord();
         if (this.words.length > 0) this.lineBreak = true;
         this.index++;
-      } else if ((char === "\\" || char === "^" || char === "`") && continuationLength(input, this.index) > 0) {
+      } else if (
+        (char === "\\" || char === "^" || char === "`") &&
+        continuationLength(input, this.index) > 0
+      ) {
         this.index += continuationLength(input, this.index);
       } else if (char === "#" && !this.parts) {
         while (this.index < input.length && input[this.index] !== "\n") this.index++;
@@ -262,12 +274,15 @@ class Splitter {
         value += String.fromCharCode(parseInt(hex, 16));
         this.index += 2 + hex.length;
       } else if ((next === "u" || next === "U") && /^[0-9A-Fa-f]{1,8}/.test(input.slice(this.index + 2))) {
-        const hex = new RegExp(`^[0-9A-Fa-f]{1,${next === "u" ? 4 : 8}}`).exec(input.slice(this.index + 2))![0];
+        const hex = new RegExp(`^[0-9A-Fa-f]{1,${next === "u" ? 4 : 8}}`).exec(
+          input.slice(this.index + 2),
+        )![0];
         const codePoint = parseInt(hex, 16);
         // Past U+10FFFF or a lone surrogate is no character; bash then prints the escape as text.
-        value += codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff)
-          ? input.slice(this.index, this.index + 2 + hex.length)
-          : String.fromCodePoint(codePoint);
+        value +=
+          codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff)
+            ? input.slice(this.index, this.index + 2 + hex.length)
+            : String.fromCodePoint(codePoint);
         this.index += 2 + hex.length;
       } else if (next !== undefined && next in ANSI_ESCAPES) {
         value += ANSI_ESCAPES[next];
@@ -283,7 +298,8 @@ class Splitter {
   private dollar(quote: "none" | "double"): void {
     const { input } = this;
     const next = input[this.index + 1];
-    if (next === "(") this.fail({ code: "command-substitution", syntax: input[this.index + 2] === "(" ? "$((" : "$(" });
+    if (next === "(")
+      this.fail({ code: "command-substitution", syntax: input[this.index + 2] === "(" ? "$((" : "$(" });
     if (quote === "none" && next === "'") {
       this.startWord();
       this.ansiQuoted();

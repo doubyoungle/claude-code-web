@@ -16,8 +16,20 @@ const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 export function sliceText(text: string, start: number, end = text.length): string {
   let from = Math.max(0, start);
   let to = Math.min(text.length, end);
-  if (from > 0 && from < text.length && isLowSurrogate(text.charCodeAt(from)) && isHighSurrogate(text.charCodeAt(from - 1))) from += 1;
-  if (to > 0 && to < text.length && isHighSurrogate(text.charCodeAt(to - 1)) && isLowSurrogate(text.charCodeAt(to))) to -= 1;
+  if (
+    from > 0 &&
+    from < text.length &&
+    isLowSurrogate(text.charCodeAt(from)) &&
+    isHighSurrogate(text.charCodeAt(from - 1))
+  )
+    from += 1;
+  if (
+    to > 0 &&
+    to < text.length &&
+    isHighSurrogate(text.charCodeAt(to - 1)) &&
+    isLowSurrogate(text.charCodeAt(to))
+  )
+    to -= 1;
   return from < to ? text.slice(from, to) : "";
 }
 

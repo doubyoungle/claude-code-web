@@ -15,8 +15,10 @@ const LOCALES: Record<Locale, { label: string; load: () => LocalePlugin | Promis
 };
 
 /** The language menu's rows, in the registry's order. */
-export const localeOptions: readonly LocaleOption[] = (Object.keys(LOCALES) as Locale[])
-  .map((id) => ({ id, label: LOCALES[id].label }));
+export const localeOptions: readonly LocaleOption[] = (Object.keys(LOCALES) as Locale[]).map((id) => ({
+  id,
+  label: LOCALES[id].label,
+}));
 
 export function isLocale(value: unknown): value is Locale {
   return typeof value === "string" && Object.hasOwn(LOCALES, value);
@@ -27,7 +29,7 @@ export async function loadLocale(id: Locale): Promise<LocalePlugin> {
   return LOCALES[id].load();
 }
 /**
- * 将浏览器语言列表解析为 Pi Web 内置语言。
+ * 将浏览器语言列表解析为 Claude Web 内置语言。
  * @param languages 浏览器按优先级排列的语言列表
  * @returns 匹配的内置语言，无法匹配时返回英语
  */
@@ -35,13 +37,27 @@ export function resolveBrowserLocale(languages: readonly string[]): Locale {
   for (const language of languages) {
     const normalized = language.toLowerCase();
     if (normalized === "en" || normalized.startsWith("en-")) return "en";
-    if (normalized === "zh" || normalized === "zh-cn" || normalized.startsWith("zh-cn-")
-      || normalized === "zh-sg" || normalized.startsWith("zh-sg-")
-      || normalized === "zh-hans" || normalized.startsWith("zh-hans-")) return "zh-CN";
-    if (normalized === "zh-tw" || normalized.startsWith("zh-tw-")
-      || normalized === "zh-hk" || normalized.startsWith("zh-hk-")
-      || normalized === "zh-mo" || normalized.startsWith("zh-mo-")
-      || normalized === "zh-hant" || normalized.startsWith("zh-hant-")) return "zh-TW";
+    if (
+      normalized === "zh" ||
+      normalized === "zh-cn" ||
+      normalized.startsWith("zh-cn-") ||
+      normalized === "zh-sg" ||
+      normalized.startsWith("zh-sg-") ||
+      normalized === "zh-hans" ||
+      normalized.startsWith("zh-hans-")
+    )
+      return "zh-CN";
+    if (
+      normalized === "zh-tw" ||
+      normalized.startsWith("zh-tw-") ||
+      normalized === "zh-hk" ||
+      normalized.startsWith("zh-hk-") ||
+      normalized === "zh-mo" ||
+      normalized.startsWith("zh-mo-") ||
+      normalized === "zh-hant" ||
+      normalized.startsWith("zh-hant-")
+    )
+      return "zh-TW";
     if (normalized.startsWith("zh-")) return "zh-CN";
     if (normalized === "ko" || normalized.startsWith("ko-")) return "ko";
     if (normalized === "ru" || normalized.startsWith("ru-")) return "ru";

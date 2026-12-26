@@ -62,7 +62,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const body = await request.json() as { path?: unknown; name?: unknown };
+    const body = (await request.json()) as { path?: unknown; name?: unknown };
     const parentPath = typeof body.path === "string" ? body.path.trim() : "";
     const name = typeof body.name === "string" ? body.name.trim() : "";
 
@@ -76,11 +76,12 @@ export async function POST(request: Request) {
     const createdPath = await createDirectory(parentPath, name);
     return NextResponse.json({ success: true, path: createdPath });
   } catch (error) {
-    const code = error && typeof error === "object" && "code" in error
-      ? String(error.code)
-      : "";
+    const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
     if (code === "EEXIST") {
-      return NextResponse.json({ error: "A file or directory with this name already exists" }, { status: 409 });
+      return NextResponse.json(
+        { error: "A file or directory with this name already exists" },
+        { status: 409 },
+      );
     }
     if (code === "ENOENT") {
       return NextResponse.json({ error: "Parent directory does not exist" }, { status: 404 });
@@ -91,10 +92,11 @@ export async function POST(request: Request) {
     if (code === "EINVAL" || code === "ENAMETOOLONG") {
       return NextResponse.json({ error: "Directory name is invalid" }, { status: 400 });
     }
-    if (error instanceof Error && (
-      error.message === "Directory name must be a single folder name"
-      || error.message === "Parent path is not a directory"
-    )) {
+    if (
+      error instanceof Error &&
+      (error.message === "Directory name must be a single folder name" ||
+        error.message === "Parent path is not a directory")
+    ) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }
     return NextResponse.json({ error: String(error) }, { status: 500 });

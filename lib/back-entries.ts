@@ -7,7 +7,9 @@
  * router never hears of it.
  */
 
-interface HistoryEntryLike { index: number }
+interface HistoryEntryLike {
+  index: number;
+}
 interface NavigationLike extends EventTarget {
   currentEntry: HistoryEntryLike | null;
 }
@@ -17,9 +19,14 @@ export interface BackWindow extends EventTarget {
   location: Pick<Location, "href">;
 }
 
-interface Layer { close: () => void }
+interface Layer {
+  close: () => void;
+}
 /** An entry of ours. Without a layer it is only passed over, never stopped at. */
-interface Held { index: number; layer: Layer | null }
+interface Held {
+  index: number;
+  layer: Layer | null;
+}
 
 export function createBackEntries(win: BackWindow, navigation: NavigationLike) {
   /** Open layers that have no entry yet, oldest first. */
@@ -31,7 +38,9 @@ export function createBackEntries(win: BackWindow, navigation: NavigationLike) {
   const indexNow = () => navigation.currentEntry?.index ?? -1;
   let index = indexNow();
   let here = { state: win.history.state as unknown, url: win.location.href };
-  const remember = () => { here = { state: win.history.state, url: win.location.href }; };
+  const remember = () => {
+    here = { state: win.history.state, url: win.location.href };
+  };
 
   const settle = () => {
     scheduled = false;

@@ -29,7 +29,15 @@ export type PlantUmlResult =
  * renders it there. Nothing leaves the page before that click, which is per
  * source; an empty fence has no button.
  */
-export function PlantUmlBlock({ code, lang, isStreaming }: { code: string; lang: string; isStreaming?: boolean }) {
+export function PlantUmlBlock({
+  code,
+  lang,
+  isStreaming,
+}: {
+  code: string;
+  lang: string;
+  isStreaming?: boolean;
+}) {
   const { t } = useI18n();
   const renderable = code.trim() !== "";
   // The source this block shows the picture of: always an approved one, and
@@ -55,25 +63,35 @@ export function PlantUmlBlock({ code, lang, isStreaming }: { code: string; lang:
     };
   }, [code, current, previewVisible]);
 
-  const previewButton = useMemo(() => (
-    <PreviewToggleButton
-      isStreaming={isStreaming}
-      previewVisible={previewVisible}
-      onToggle={() => {
-        if (previewVisible) {
-          setShownCode(null);
-        } else {
-          approvePlantUmlSource(code);
-          setShownCode(code);
-        }
-      }}
-      title={previewVisible ? t("i18n.showPlantUmlSource") : t("i18n.renderOnPlantUml")}
-      previewLabel={t("i18n.renderOnPlantUml")}
-    />
-  ), [code, isStreaming, previewVisible, t]);
+  const previewButton = useMemo(
+    () => (
+      <PreviewToggleButton
+        isStreaming={isStreaming}
+        previewVisible={previewVisible}
+        onToggle={() => {
+          if (previewVisible) {
+            setShownCode(null);
+          } else {
+            approvePlantUmlSource(code);
+            setShownCode(code);
+          }
+        }}
+        title={previewVisible ? t("i18n.showPlantUmlSource") : t("i18n.renderOnPlantUml")}
+        previewLabel={t("i18n.renderOnPlantUml")}
+      />
+    ),
+    [code, isStreaming, previewVisible, t],
+  );
 
   if (!previewVisible) {
-    return <CodeBlock code={code} lang={lang} headerAction={renderable ? previewButton : undefined} isStreaming={isStreaming} />;
+    return (
+      <CodeBlock
+        code={code}
+        lang={lang}
+        headerAction={renderable ? previewButton : undefined}
+        isStreaming={isStreaming}
+      />
+    );
   }
 
   return (
@@ -86,9 +104,12 @@ export function PlantUmlBlock({ code, lang, isStreaming }: { code: string; lang:
 /** The preview's body: undefined while the source is being encoded. */
 export function PlantUmlPreviewBody({ result }: { result: PlantUmlResult | undefined }) {
   const { t } = useI18n();
-  if (!result) return <div className="mermaid-block mermaid-block-loading" aria-label={t("i18n.renderingPlantUml")} />;
-  if (result.status === "tooLong") return <div className="mermaid-block mermaid-block-error">{t("i18n.plantUmlTooLong")}</div>;
-  if (result.status === "failed") return <div className="mermaid-block mermaid-block-error">{t("i18n.plantUmlLoadFailed")}</div>;
+  if (!result)
+    return <div className="mermaid-block mermaid-block-loading" aria-label={t("i18n.renderingPlantUml")} />;
+  if (result.status === "tooLong")
+    return <div className="mermaid-block mermaid-block-error">{t("i18n.plantUmlTooLong")}</div>;
+  if (result.status === "failed")
+    return <div className="mermaid-block mermaid-block-error">{t("i18n.plantUmlLoadFailed")}</div>;
   // Keyed by URL: another source starts with no load state and a closed viewer.
   return <PlantUmlImage key={result.url} url={result.url} />;
 }
@@ -123,7 +144,9 @@ function PlantUmlImage({ url }: { url: string }) {
 
   return (
     <>
-      {!loaded && <div className="mermaid-block mermaid-block-loading" aria-label={t("i18n.renderingPlantUml")} />}
+      {!loaded && (
+        <div className="mermaid-block mermaid-block-loading" aria-label={t("i18n.renderingPlantUml")} />
+      )}
       {!zoomOpen && (
         <button
           type="button"
@@ -138,7 +161,11 @@ function PlantUmlImage({ url }: { url: string }) {
         </button>
       )}
       {zoomOpen && (
-        <DiagramZoomDialog title={t("i18n.plantUmlDiagram")} label={t("i18n.plantUmlViewer")} onClose={() => setZoomOpen(false)}>
+        <DiagramZoomDialog
+          title={t("i18n.plantUmlDiagram")}
+          label={t("i18n.plantUmlViewer")}
+          onClose={() => setZoomOpen(false)}
+        >
           {image("svg-zoom-image")}
         </DiagramZoomDialog>
       )}

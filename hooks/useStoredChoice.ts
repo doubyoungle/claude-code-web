@@ -7,7 +7,11 @@ import { useSyncExternalStore } from "react";
  * `fallback`. Blocked storage leaves `fallback`, and a choice still applies
  * for the page.
  */
-export function createStoredChoice<T extends string>(key: string, parse: (raw: string | null) => T, fallback: T) {
+export function createStoredChoice<T extends string>(
+  key: string,
+  parse: (raw: string | null) => T,
+  fallback: T,
+) {
   let value: T | null = null;
   // The browser refused the last choice: storage holds an older one, so it must not replace the page's.
   let unsaved = false;

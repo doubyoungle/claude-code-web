@@ -3,16 +3,8 @@ import fs from "fs";
 import path from "path";
 import { promisify } from "util";
 import { TEXT_PREVIEW_MAX_BYTES } from "./file-types";
-import type {
-  GitFileDiffResponse,
-  GitFileStatus,
-  GitStatusResponse,
-} from "./git-types";
-import {
-  classifyGitStatus,
-  parseGitPorcelainV1,
-  type GitPorcelainEntry,
-} from "./git-status";
+import type { GitFileDiffResponse, GitFileStatus, GitStatusResponse } from "./git-types";
+import { classifyGitStatus, parseGitPorcelainV1, type GitPorcelainEntry } from "./git-status";
 import { readOnlyGitEnvironment } from "./git-environment";
 import { resolveExistingPath } from "./paths";
 
@@ -62,7 +54,10 @@ function isWithinPath(parent: string, target: string): boolean {
 
 /** Whether a `path.relative()` answer stays inside the folder it was taken from. */
 function isRelativeWithin(relative: string): boolean {
-  return relative === "" || (!relative.startsWith(`..${path.sep}`) && relative !== ".." && !path.isAbsolute(relative));
+  return (
+    relative === "" ||
+    (!relative.startsWith(`..${path.sep}`) && relative !== ".." && !path.isAbsolute(relative))
+  );
 }
 
 function yieldToEventLoop(): Promise<void> {
@@ -78,15 +73,19 @@ async function readStatusEntries(
   gitConfig: readonly string[] = [],
   { pathspec, signal }: { pathspec?: string; signal?: AbortSignal } = {},
 ): Promise<GitPorcelainEntry[]> {
-  const output = await git(repositoryRoot, [
-    ...gitConfig,
-    ...(pathspec === undefined ? [] : ["--literal-pathspecs"]),
-    "status",
-    "--porcelain=v1",
-    "-z",
-    "--untracked-files=all",
-    ...(pathspec === undefined ? [] : ["--", pathspec]),
-  ], { signal });
+  const output = await git(
+    repositoryRoot,
+    [
+      ...gitConfig,
+      ...(pathspec === undefined ? [] : ["--literal-pathspecs"]),
+      "status",
+      "--porcelain=v1",
+      "-z",
+      "--untracked-files=all",
+      ...(pathspec === undefined ? [] : ["--", pathspec]),
+    ],
+    { signal },
+  );
   return parseGitPorcelainV1(output);
 }
 
@@ -101,18 +100,20 @@ async function readStagedRenameSource(
   gitConfig: readonly string[],
 ): Promise<string | undefined> {
   try {
-    const records = (await git(repositoryRoot, [
-      ...gitConfig,
-      "diff",
-      "--cached",
-      "--no-ext-diff",
-      "-M",
-      "--name-status",
-      "-z",
-      "HEAD",
-    ])).split("\0");
+    const records = (
+      await git(repositoryRoot, [
+        ...gitConfig,
+        "diff",
+        "--cached",
+        "--no-ext-diff",
+        "-M",
+        "--name-status",
+        "-z",
+        "HEAD",
+      ])
+    ).split("\0");
     // `-z` writes each change as its status, then one path, or two for a rename or copy.
-    for (let i = 0; i < records.length && records[i];) {
+    for (let i = 0; i < records.length && records[i]; ) {
       const status = records[i];
       if (status.startsWith("R") || status.startsWith("C")) {
         if (status.startsWith("R") && records[i + 2] === relativePath) return records[i + 1];
@@ -146,16 +147,11 @@ async function readTrackedLineStats(
   const relativeCwd = toGitPath(path.relative(repositoryRoot, cwd));
   const pathspec = relativeCwd || ".";
   try {
-    const output = await git(repositoryRoot, [
-      "--literal-pathspecs",
-      "diff",
-      "--no-color",
-      "--no-ext-diff",
-      "--numstat",
-      "HEAD",
-      "--",
-      pathspec,
-    ], { signal });
+    const output = await git(
+      repositoryRoot,
+      ["--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--numstat", "HEAD", "--", pathspec],
+      { signal },
+    );
     let additions = 0;
     let deletions = 0;
     for (const line of output.split(/\r?\n/)) {
@@ -168,7 +164,7 @@ async function readTrackedLineStats(
     }
     return { additions, deletions };
   } catch {
-    return await isUnbornHead(repositoryRoot, signal) ? null : { additions: 0, deletions: 0 };
+    return (await isUnbornHead(repositoryRoot, signal)) ? null : { additions: 0, deletions: 0 };
   }
 }
 
@@ -198,7 +194,8 @@ async function countNewFileLines(filePath: string, buffer: Buffer): Promise<numb
         if (bytesRead === 0) break;
         const chunk = buffer.subarray(0, bytesRead);
         if (hasNullByte(chunk)) return 0;
-        for (let index = chunk.indexOf(NEWLINE); index !== -1; index = chunk.indexOf(NEWLINE, index + 1)) newlines++;
+        for (let index = chunk.indexOf(NEWLINE); index !== -1; index = chunk.indexOf(NEWLINE, index + 1))
+          newlines++;
         lastByte = chunk[bytesRead - 1];
         total += bytesRead;
       }
@@ -300,9 +297,7 @@ function createAddedFilePatch(gitPath: string, content: string): string {
   const lines = content.split("\n");
   if (hasTrailingNewline) lines.pop();
   const body = lines.map((line) => `+${line}`).join("\n");
-  const noNewlineMarker = !hasTrailingNewline && lines.length > 0
-    ? "\n\\ No newline at end of file"
-    : "";
+  const noNewlineMarker = !hasTrailingNewline && lines.length > 0 ? "\n\\ No newline at end of file" : "";
   return [
     `diff --git a/${gitPath} b/${gitPath}`,
     "new file mode 100644",
@@ -319,21 +314,23 @@ async function createTrackedFilePatch(
   originalPath?: string,
   gitConfig: readonly string[] = [],
 ): Promise<string | null> {
-  const paths = originalPath && originalPath !== relativePath
-    ? [originalPath, relativePath]
-    : [relativePath];
+  const paths = originalPath && originalPath !== relativePath ? [originalPath, relativePath] : [relativePath];
   try {
-    return await git(repositoryRoot, [
-      ...gitConfig,
-      "--literal-pathspecs",
-      "diff",
-      "--no-color",
-      "--no-ext-diff",
-      "--unified=3",
-      "HEAD",
-      "--",
-      ...paths,
-    ], { maxBuffer: GIT_DIFF_MAX_BYTES });
+    return await git(
+      repositoryRoot,
+      [
+        ...gitConfig,
+        "--literal-pathspecs",
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--unified=3",
+        "HEAD",
+        "--",
+        ...paths,
+      ],
+      { maxBuffer: GIT_DIFF_MAX_BYTES },
+    );
   } catch {
     return null;
   }
@@ -410,8 +407,9 @@ export async function getGitFileDiff(cwd: string, filePath: string): Promise<Git
   // no hunk. A new file (untracked, a staged addition, a conflict with no HEAD
   // blob) may need its bytes for an added-file patch, so only those are bounded.
   // A rename's blob lives under its old name in HEAD.
-  const hasHeadFile = status !== "untracked"
-    && await hasHeadBlob(repositoryRoot, entry.originalPath ?? relativePath, gitConfig);
+  const hasHeadFile =
+    status !== "untracked" &&
+    (await hasHeadBlob(repositoryRoot, entry.originalPath ?? relativePath, gitConfig));
   let newContent: string | undefined;
   if (!hasHeadFile) {
     if (stat.size > TEXT_PREVIEW_MAX_BYTES) return { supported: false };
@@ -424,7 +422,12 @@ export async function getGitFileDiff(cwd: string, filePath: string): Promise<Git
   if (status === "untracked") {
     patch = createAddedFilePatch(relativePath, newContent!);
   } else {
-    const trackedPatch = await createTrackedFilePatch(repositoryRoot, relativePath, entry.originalPath, gitConfig);
+    const trackedPatch = await createTrackedFilePatch(
+      repositoryRoot,
+      relativePath,
+      entry.originalPath,
+      gitConfig,
+    );
     if (trackedPatch === null) {
       if (status !== "added" || newContent === undefined) return { supported: false };
       patch = createAddedFilePatch(relativePath, newContent);

@@ -6,7 +6,7 @@ import { enLocale } from "@/lib/i18n/messages/en";
 import { translateMessage } from "@/lib/i18n/format";
 import type { Locale, LocaleOption, LocalePlugin, Translate, TranslationParams } from "@/lib/i18n/types";
 
-const LOCALE_STORAGE_KEY = "pi-locale";
+const LOCALE_STORAGE_KEY = "claude-locale";
 /** How long `waitForLocale` holds the page back for its pack before it shows in English. */
 const LOCALE_WAIT_MS = 3_000;
 
@@ -26,11 +26,13 @@ function readInitialLocale(): Locale {
   } catch {
     // 隐私模式或存储不可用时继续使用浏览器语言。
   }
-  return resolveBrowserLocale(window.navigator.languages.length ? window.navigator.languages : [window.navigator.language]);
+  return resolveBrowserLocale(
+    window.navigator.languages.length ? window.navigator.languages : [window.navigator.language],
+  );
 }
 
 /**
- * 提供 Pi Web 的界面语言状态和翻译能力。
+ * 提供 Claude Web 的界面语言状态和翻译能力。
  *
  * The page comes with English; another language's pack is fetched when it is the reader's. The
  * locale changes together with its messages, so no text is ever half translated.
@@ -39,7 +41,13 @@ function readInitialLocale(): Locale {
  *   English first. For a page the server sends empty anyway.
  * @returns 包含语言上下文的 React 节点
  */
-export function I18nProvider({ children, waitForLocale = false }: { children: React.ReactNode; waitForLocale?: boolean }) {
+export function I18nProvider({
+  children,
+  waitForLocale = false,
+}: {
+  children: React.ReactNode;
+  waitForLocale?: boolean;
+}) {
   const [pack, setPack] = useState<LocalePlugin>(enLocale);
   const [ready, setReady] = useState(!waitForLocale);
   // The language asked for last: a slower pack that arrives after another choice is dropped.
@@ -72,14 +80,17 @@ export function I18nProvider({ children, waitForLocale = false }: { children: Re
     return () => clearTimeout(timer);
   }, [showLocale]);
 
-  const setLocale = useCallback((next: Locale) => {
-    void showLocale(next);
-    try {
-      window.localStorage.setItem(LOCALE_STORAGE_KEY, next);
-    } catch {
-      // 存储失败不影响当前页面内的语言切换。
-    }
-  }, [showLocale]);
+  const setLocale = useCallback(
+    (next: Locale) => {
+      void showLocale(next);
+      try {
+        window.localStorage.setItem(LOCALE_STORAGE_KEY, next);
+      } catch {
+        // 存储失败不影响当前页面内的语言切换。
+      }
+    },
+    [showLocale],
+  );
 
   const value = useMemo<I18nContextValue>(() => {
     const locale = pack.id as Locale;

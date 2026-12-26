@@ -39,7 +39,7 @@ export function sessionReferenceTokens(targets: readonly SessionReferenceTarget[
 }
 
 /** The message as sent: the user's text, then the tokens the server expands.
- *  A bare slash command (`/skill:docx`) takes them after a space: pi reads a
+ *  A bare slash command (`/skill:docx`) takes them after a space: Claude Code reads a
  *  skill's or an extension command's name up to the first space
  *  (`_expandSkillCommand()`), so after a blank line the name would run into the
  *  quoted block and the command would go out unexpanded. */
@@ -52,9 +52,6 @@ export function withSessionReferences(text: string, targets: readonly SessionRef
 }
 
 /** Whether `id` may join the list: the same session twice would quote it twice. */
-export function canAddSessionReference(
-  targets: readonly SessionReferenceTarget[],
-  id: string,
-): boolean {
+export function canAddSessionReference(targets: readonly SessionReferenceTarget[], id: string): boolean {
   return targets.length < MAX_SESSION_REFERENCES && !targets.some((target) => target.id === id);
 }

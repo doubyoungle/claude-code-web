@@ -39,8 +39,16 @@ export function splitMarkdownBlocks(markdown: string): string[] {
     const blank = line.trim() === "";
     // A line indented less than a list item's text ends the item, and a fence in it.
     if (fence && !blank && !/^ *\t/.test(line) && line.search(/[^ ]/) < fence.indent) fence = null;
-    if (afterBlank && !blank && !fence && !inMath && !rawHtml && current.length > 0
-      && !/^[ \t]/.test(line) && !LIST_ITEM.test(line)) {
+    if (
+      afterBlank &&
+      !blank &&
+      !fence &&
+      !inMath &&
+      !rawHtml &&
+      current.length > 0 &&
+      !/^[ \t]/.test(line) &&
+      !LIST_ITEM.test(line)
+    ) {
       blocks.push(current.join("\n") + "\n");
       current = [];
     }
@@ -53,7 +61,12 @@ export function splitMarkdownBlocks(markdown: string): string[] {
       const marker = fenceMatch[1][0];
       const size = fenceMatch[1].length;
       if (!fence) fence = { marker, size, indent: listItemFence?.[1].length ?? 0 };
-      else if (marker === fence.marker && size >= fence.size && /^[ \t]*\r?$/.test(fenceLine.slice(fenceMatch[0].length))) fence = null;
+      else if (
+        marker === fence.marker &&
+        size >= fence.size &&
+        /^[ \t]*\r?$/.test(fenceLine.slice(fenceMatch[0].length))
+      )
+        fence = null;
     } else if (!fence) {
       if (DEFINITION.test(line)) return [markdown];
       const prose = line.replace(INLINE_CODE, "");
@@ -91,7 +104,10 @@ export function parseFenceBlock(block: string): { lang: string; code: string; cl
   let close = -1;
   for (let i = 1; i < lines.length; i += 1) {
     const fence = lines[i].match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
-    if (fence && fence[1][0] === marker && fence[1].length >= size) { close = i; break; }
+    if (fence && fence[1][0] === marker && fence[1].length >= size) {
+      close = i;
+      break;
+    }
   }
   if (close !== -1 && lines.slice(close + 1).some((line) => line.trim() !== "")) return null;
   const lang = open[2].toLowerCase();
@@ -100,6 +116,10 @@ export function parseFenceBlock(block: string): { lang: string; code: string; cl
   // A closed fence's code is every line up to the closing one, a blank last
   // line included; an open fence's ends before the block's final line break.
   const closed = close !== -1;
-  const end = closed ? close : lines.length > 1 && lines[lines.length - 1] === "" ? lines.length - 1 : lines.length;
+  const end = closed
+    ? close
+    : lines.length > 1 && lines[lines.length - 1] === ""
+      ? lines.length - 1
+      : lines.length;
   return { lang, code: lines.slice(1, end).join("\n"), closed };
 }

@@ -1,0 +1,103 @@
+.dialog {
+  margin: auto;
+  width: min(620px, calc(100vw - 32px));
+  max-height: calc(100vh - 40px);
+  max-height: calc(var(--app-viewport-height, 100dvh) - 40px);
+  padding: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+
+.dialog:not([open]) {
+  display: none;
+}
+
+.dialog::backdrop {
+  background: rgba(0, 0, 0, 0.4);
+}
+
+.dialog code,
+.code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+  font-size: 12px;
+  line-height: 1.6;
+  margin-top: 4px;
+}
+
+.removed {
+  background: var(--diff-removed-bg);
+}
+
+.added {
+  background: var(--diff-added-bg);
+}
+
+.question {
+  margin-top: 16px;
+  min-width: 0;
+}
+
+.question legend {
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+  padding: 9px 10px;
+  border-radius: 5px;
+}
+
+.choice:hover {
+  background: var(--bg-hover);
+}
+
+.choice input {
+  margin-top: 4px;
+  accent-color: var(--accent);
+}
+
+.choice small {
+  display: block;
+  color: var(--text-muted);
+}
+
+.free {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  width: 100%;
+}
+
+@media (pointer: coarse) {
+  .dialog button {
+    min-height: 42px;
+  }
+  .free {
+    font-size: 16px;
+  }
+}
+
+.stop {
+  margin-right: auto;
+}
+.dialog :global(.project-trust-footer) {
+  flex-wrap: wrap;
+}
+@media (max-width: 420px) {
+  .dialog :global(.project-trust-footer) {
+    padding-inline: 10px;
+    gap: 5px;
+  }
+  .dialog button {
+    padding-inline: 8px;
+  }
+}

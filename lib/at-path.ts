@@ -17,7 +17,7 @@ export function isWindowsPathSyntax(value: string): boolean {
  * True for an @ token that names a directory to list instead of a query to
  * filter the project index by: a path from the filesystem root, home, or one
  * with an explicit `.`/`..` segment. Such a token says "this directory, as
- * the filesystem has it", the way pi's TUI lists it, so `./src/` shows what
+ * the filesystem has it", the way Claude Code's terminal UI lists it, so `./src/` shows what
  * is on disk where `src/` shows the index. A backslash separates only inside
  * a Windows-style path: elsewhere `..\x` is one file name.
  */

@@ -6,24 +6,21 @@ import path from "node:path";
 import test from "node:test";
 import { createJiti } from "jiti";
 
-const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-git-diff-route-")));
-const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
-const previousRootsCache = globalThis.__piAllowedRootsCache;
-const previousAdditionalRoots = globalThis.__piAdditionalAllowedRoots;
-delete globalThis.__piAllowedRootsCache;
-delete globalThis.__piAdditionalAllowedRoots;
-process.env.PI_CODING_AGENT_DIR = path.join(base, "agent");
-fs.mkdirSync(process.env.PI_CODING_AGENT_DIR);
+const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "claude-web-git-diff-route-")));
+const previousRootsCache = globalThis.__claudeWebAllowedRootsCache;
+const previousAdditionalRoots = globalThis.__claudeWebAdditionalAllowedRoots;
+delete globalThis.__claudeWebAllowedRootsCache;
+delete globalThis.__claudeWebAdditionalAllowedRoots;
 test.after(() => {
-  if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
-  else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
-  globalThis.__piAllowedRootsCache = previousRootsCache;
-  globalThis.__piAdditionalAllowedRoots = previousAdditionalRoots;
+  globalThis.__claudeWebAllowedRootsCache = previousRootsCache;
+  globalThis.__claudeWebAdditionalAllowedRoots = previousAdditionalRoots;
   fs.rmSync(base, { recursive: true, force: true });
 });
 
 const jiti = createJiti(import.meta.url, {
-  alias: { "@": process.cwd() }, interopDefault: true, moduleCache: false,
+  alias: { "@": process.cwd() },
+  interopDefault: true,
+  moduleCache: false,
 });
 const { GET } = await jiti.import("./route.ts");
 const { allowFileRoot } = await jiti.import("../../../../lib/file-access.ts");
@@ -51,26 +48,30 @@ function directoryLink(target, link) {
   fs.symlinkSync(target, link, process.platform === "win32" ? "junction" : "dir");
 }
 
-test("preserves trailing spaces in Git file and directory paths", { skip: process.platform === "win32" }, async () => {
-  const root = path.join(fixture(), "working tree ");
-  fs.mkdirSync(root);
-  git(root, "init", "--quiet");
-  const filePath = path.join(root, "notes.txt ");
-  fs.writeFileSync(filePath, "space-suffixed file\n");
-  const response = await request(root, filePath);
-  assert.equal(response.status, 200);
-  const result = await response.json();
-  assert.equal(result.supported, true);
-  assert.ok(result.patch.includes("+space-suffixed file"));
+test(
+  "preserves trailing spaces in Git file and directory paths",
+  { skip: process.platform === "win32" },
+  async () => {
+    const root = path.join(fixture(), "working tree ");
+    fs.mkdirSync(root);
+    git(root, "init", "--quiet");
+    const filePath = path.join(root, "notes.txt ");
+    fs.writeFileSync(filePath, "space-suffixed file\n");
+    const response = await request(root, filePath);
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.supported, true);
+    assert.ok(result.patch.includes("+space-suffixed file"));
 
-  const { GET: getStatus } = await jiti.import("../status/route.ts");
-  const url = new URL("http://localhost/api/git/status");
-  url.searchParams.set("cwd", root);
-  const statusResponse = await getStatus(new NextRequest(url));
-  assert.equal(statusResponse.status, 200);
-  const status = await statusResponse.json();
-  assert.ok(status.files.some((file) => file.filePath === filePath));
-});
+    const { GET: getStatus } = await jiti.import("../status/route.ts");
+    const url = new URL("http://localhost/api/git/status");
+    url.searchParams.set("cwd", root);
+    const statusResponse = await getStatus(new NextRequest(url));
+    assert.equal(statusResponse.status, 200);
+    const status = await statusResponse.json();
+    assert.ok(status.files.some((file) => file.filePath === filePath));
+  },
+);
 
 test("refuses a file reached through an outside junction before returning any content", async () => {
   const root = fixture();
@@ -92,32 +93,49 @@ test("refuses missing descendants of an outside or dangling junction", async () 
   assert.equal((await request(root, filePath)).status, 403);
 });
 
-test("allows a Windows junction after its target is explicitly allowed", { skip: process.platform !== "win32" }, async () => {
-  const root = fixture();
-  const outside = fs.mkdtempSync(path.join(base, "allowed-outside-"));
-  fs.writeFileSync(path.join(outside, "notes.txt"), "explicitly allowed text\n");
-  directoryLink(outside, path.join(root, "linked"));
-  const filePath = path.join(root, "linked", "notes.txt");
-  assert.equal((await request(root, filePath)).status, 403);
-  allowFileRoot(outside);
-  const response = await request(root, filePath);
-  assert.equal(response.status, 200);
-  const result = await response.json();
-  assert.equal(result.supported, true);
-  assert.equal(result.status, "untracked");
-  assert.ok(result.patch.includes("+explicitly allowed text"));
-});
+test(
+  "allows a Windows junction after its target is explicitly allowed",
+  { skip: process.platform !== "win32" },
+  async () => {
+    const root = fixture();
+    const outside = fs.mkdtempSync(path.join(base, "allowed-outside-"));
+    fs.writeFileSync(path.join(outside, "notes.txt"), "explicitly allowed text\n");
+    directoryLink(outside, path.join(root, "linked"));
+    const filePath = path.join(root, "linked", "notes.txt");
+    assert.equal((await request(root, filePath)).status, 403);
+    allowFileRoot(outside);
+    const response = await request(root, filePath);
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.supported, true);
+    assert.equal(result.status, "untracked");
+    assert.ok(result.patch.includes("+explicitly allowed text"));
+  },
+);
 
 test("returns ordinary modified and untracked text diffs", async () => {
   const root = fixture();
   const tracked = path.join(root, "tracked.txt");
   fs.writeFileSync(tracked, "original\n");
   git(root, "add", ".");
-  git(root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-m", "fixture");
+  git(
+    root,
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.invalid",
+    "commit",
+    "--quiet",
+    "-m",
+    "fixture",
+  );
   fs.writeFileSync(tracked, "updated\n");
   const untracked = path.join(root, "new.txt");
   fs.writeFileSync(untracked, "new text\n");
-  for (const [filePath, status, content] of [[tracked, "modified", "+updated"], [untracked, "untracked", "+new text"]]) {
+  for (const [filePath, status, content] of [
+    [tracked, "modified", "+updated"],
+    [untracked, "untracked", "+new text"],
+  ]) {
     const response = await request(root, filePath);
     assert.equal(response.status, 200);
     const result = await response.json();
@@ -137,7 +155,17 @@ test("finds the file's repository when the cwd is a plain folder holding several
     fs.writeFileSync(path.join(repo, "src", "app.txt"), "original\n");
     fs.writeFileSync(path.join(repo, "gone.txt"), "tracked original\n");
     git(repo, "add", ".");
-    git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-m", "fixture");
+    git(
+      repo,
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.invalid",
+      "commit",
+      "--quiet",
+      "-m",
+      "fixture",
+    );
   }
   const [frontend, backend] = repos;
   fs.writeFileSync(path.join(frontend, "src", "app.txt"), "updated\n");
@@ -153,29 +181,45 @@ test("finds the file's repository when the cwd is a plain folder holding several
     assert.equal(result.status, status);
     assert.ok(result.patch.includes(content));
   }
-  assert.deepEqual(await (await request(parent, path.join(backend, "gone.txt"))).json(), { supported: false });
+  assert.deepEqual(await (await request(parent, path.join(backend, "gone.txt"))).json(), {
+    supported: false,
+  });
 });
 
-test("does not run the fsmonitor hook of a checkout other than the cwd's", { skip: process.platform === "win32" }, async () => {
-  const parent = fs.mkdtempSync(path.join(base, "hooked-parent-"));
-  allowFileRoot(parent);
-  const nested = path.join(parent, "nested");
-  fs.mkdirSync(nested);
-  git(nested, "init", "--quiet");
-  fs.writeFileSync(path.join(nested, "app.txt"), "original\n");
-  git(nested, "add", ".");
-  git(nested, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-m", "fixture");
-  const marker = path.join(base, "fsmonitor-ran");
-  const hook = path.join(base, "fsmonitor-hook.sh");
-  fs.writeFileSync(hook, `#!/bin/sh\ntouch '${marker}'\nexit 1\n`, { mode: 0o755 });
-  git(nested, "config", "core.fsmonitor", hook);
-  fs.writeFileSync(path.join(nested, "app.txt"), "updated\n");
+test(
+  "does not run the fsmonitor hook of a checkout other than the cwd's",
+  { skip: process.platform === "win32" },
+  async () => {
+    const parent = fs.mkdtempSync(path.join(base, "hooked-parent-"));
+    allowFileRoot(parent);
+    const nested = path.join(parent, "nested");
+    fs.mkdirSync(nested);
+    git(nested, "init", "--quiet");
+    fs.writeFileSync(path.join(nested, "app.txt"), "original\n");
+    git(nested, "add", ".");
+    git(
+      nested,
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.invalid",
+      "commit",
+      "--quiet",
+      "-m",
+      "fixture",
+    );
+    const marker = path.join(base, "fsmonitor-ran");
+    const hook = path.join(base, "fsmonitor-hook.sh");
+    fs.writeFileSync(hook, `#!/bin/sh\ntouch '${marker}'\nexit 1\n`, { mode: 0o755 });
+    git(nested, "config", "core.fsmonitor", hook);
+    fs.writeFileSync(path.join(nested, "app.txt"), "updated\n");
 
-  const result = await (await request(parent, path.join(nested, "app.txt"))).json();
-  assert.equal(result.supported, true);
-  assert.ok(result.patch.includes("+updated"));
-  assert.equal(fs.existsSync(marker), false);
-});
+    const result = await (await request(parent, path.join(nested, "app.txt"))).json();
+    assert.equal(result.supported, true);
+    assert.ok(result.patch.includes("+updated"));
+    assert.equal(fs.existsSync(marker), false);
+  },
+);
 
 test("preserves deleted tracked diffs with existing or missing parents", async () => {
   const root = fixture();
@@ -184,7 +228,17 @@ test("preserves deleted tracked diffs with existing or missing parents", async (
   const files = [path.join(root, "deleted.txt"), path.join(nested, "deleted.txt")];
   for (const file of files) fs.writeFileSync(file, "tracked original\n");
   git(root, "add", ".");
-  git(root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-m", "fixture");
+  git(
+    root,
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.invalid",
+    "commit",
+    "--quiet",
+    "-m",
+    "fixture",
+  );
   for (const file of files) fs.unlinkSync(file);
   fs.rmdirSync(nested);
   fs.rmdirSync(path.dirname(nested));
@@ -212,7 +266,17 @@ test("a staged rename is shown with the name the file had", async () => {
   fs.writeFileSync(path.join(root, "old.txt"), "one\ntwo\n");
   fs.writeFileSync(path.join(root, "README"), "readme\n");
   git(root, "add", ".");
-  git(root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-m", "fixture");
+  git(
+    root,
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.invalid",
+    "commit",
+    "--quiet",
+    "-m",
+    "fixture",
+  );
   git(root, "mv", "old.txt", "new.txt");
   fs.writeFileSync(path.join(root, "new.txt"), "one\ntwo\nthree\n");
   // Another staged change whose path starts like a rename's status letter.
@@ -232,7 +296,17 @@ test("a rename that moved no content shows nothing, and its missing destination 
   const root = fixture();
   fs.writeFileSync(path.join(root, "old.txt"), "one\ntwo\n");
   git(root, "add", ".");
-  git(root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-m", "fixture");
+  git(
+    root,
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.invalid",
+    "commit",
+    "--quiet",
+    "-m",
+    "fixture",
+  );
   git(root, "mv", "old.txt", "new.txt");
 
   // A rename alone is no lines moved, and a diff of nothing is not a diff.
@@ -250,7 +324,17 @@ test("an ignored file is no one's change and has no diff", async () => {
   fs.writeFileSync(path.join(root, "a.txt"), "one\n");
   fs.writeFileSync(path.join(root, ".gitignore"), "build/\n");
   git(root, "add", ".");
-  git(root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-m", "fixture");
+  git(
+    root,
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.invalid",
+    "commit",
+    "--quiet",
+    "-m",
+    "fixture",
+  );
   fs.mkdirSync(path.join(root, "build"));
   const ignored = path.join(root, "build", "out.js");
   fs.writeFileSync(ignored, "compiled\n");
@@ -265,7 +349,8 @@ test("a conflicted file is reported as a conflict, with the markers Git left in 
   const root = fixture();
   fs.writeFileSync(path.join(root, "a.txt"), "base\n");
   git(root, "add", ".");
-  const commit = (...args) => git(root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", ...args);
+  const commit = (...args) =>
+    git(root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", ...args);
   commit("--quiet", "-m", "fixture");
   const main = git(root, "rev-parse", "--abbrev-ref", "HEAD").trim();
   fs.writeFileSync(path.join(root, "a.txt"), "branch a\n");
@@ -300,8 +385,18 @@ function changedText(size, marker) {
 }
 
 function commit(root, message, allowEmpty = false) {
-  git(root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
-    "commit", "--quiet", ...(allowEmpty ? ["--allow-empty"] : []), "-m", message);
+  git(
+    root,
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.invalid",
+    "commit",
+    "--quiet",
+    ...(allowEmpty ? ["--allow-empty"] : []),
+    "-m",
+    message,
+  );
 }
 
 function largeRepo() {
@@ -465,8 +560,11 @@ test("conflicts follow HEAD's baseline, not the status name", async () => {
     const filePath = path.join(root, "both.txt");
     const ours = gitWithInput(root, ["hash-object", "-w", "--stdin"], "ours\n").trim();
     const theirs = gitWithInput(root, ["hash-object", "-w", "--stdin"], "theirs\n").trim();
-    gitWithInput(root, ["update-index", "--index-info"],
-      `100644 ${ours} 2\tboth.txt\n100644 ${theirs} 3\tboth.txt\n`);
+    gitWithInput(
+      root,
+      ["update-index", "--index-info"],
+      `100644 ${ours} 2\tboth.txt\n100644 ${theirs} 3\tboth.txt\n`,
+    );
 
     fs.writeFileSync(filePath, longText(LARGE_SIZE));
     assert.deepEqual(await diffOf(root, filePath), { supported: false });

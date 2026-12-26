@@ -1,5 +1,24 @@
+declare global {
+  var __claudeWebFileMutations: Map<string, Promise<void>> | undefined;
+}
+
+/** Serialize edits to one file inside this server process without an external agent runtime dependency. */
+export function withFileMutationQueue<T>(filePath: string, operation: () => T | Promise<T>): Promise<T> {
+  const queues = (globalThis.__claudeWebFileMutations ??= new Map());
+  const previous = queues.get(filePath) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const tail = previous.then(() => gate);
+  queues.set(filePath, tail);
+  return previous.then(operation).finally(() => {
+    release();
+    if (queues.get(filePath) === tail) queues.delete(filePath);
+  });
+}
+
 import fs from "fs";
-import { withFileMutationQueue } from "@earendil-works/pi-coding-agent";
 import { FileManageError, resolveManagedEntry } from "./file-manage";
 import { replaceFileContentsSync } from "./file-upload";
 import { encodeEditedText, MAX_TEXT_EDIT_REQUEST_BYTES, sha256Hex, TextEditError } from "./text-edit";
@@ -44,7 +63,7 @@ function readSameEditableFile(target: string, allowedRoots: Set<string>, filePat
 /**
  * Replaces an existing text file with the editor's `text` (ADR 0009). `base`
  * is the hash of the bytes the editor started from; a file that no longer has
- * them is left alone. The check and the write run in pi's per-file mutation
+ * them is left alone. The check and the write run in Claude Code's per-file mutation
  * queue, so an agent's `edit` or `write` in this process cannot land between
  * them. Once the queue is reached the path is authorized again and the file
  * read, staged and renamed in one synchronous step, so the write goes to the
@@ -59,7 +78,8 @@ export async function writeEditedTextFile(
   allowedRoots: Set<string>,
 ): Promise<{ sha256: string }> {
   if (typeof text !== "string") throw new TextEditError(400, "text must be a string");
-  if (typeof base !== "string" || !SHA256_HEX.test(base)) throw new TextEditError(400, "base must be a SHA-256 hash");
+  if (typeof base !== "string" || !SHA256_HEX.test(base))
+    throw new TextEditError(400, "base must be a SHA-256 hash");
   const filePath = resolveEditableFile(target, allowedRoots);
   return withFileMutationQueue(filePath, async () => {
     // From here to the rename nothing is awaited: the staging folder, the
@@ -69,7 +89,8 @@ export async function writeEditedTextFile(
     const bytes = encodeEditedText(text, current);
     replaceFileContentsSync(filePath, bytes, () => {
       // Only another process can have changed anything since; check once more.
-      if (sha256Hex(readSameEditableFile(target, allowedRoots, filePath)) !== base) throw new TextEditConflictError();
+      if (sha256Hex(readSameEditableFile(target, allowedRoots, filePath)) !== base)
+        throw new TextEditConflictError();
     });
     return { sha256: sha256Hex(bytes) };
   });

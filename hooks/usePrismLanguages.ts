@@ -17,10 +17,16 @@ export function usePrismLanguage(lang: string | undefined, enabled = true): bool
     if (ready || !enabled) return;
     let active = true;
     loadPrismLanguage(lang).then(
-      () => { if (active) rerender(); },
-      () => { /* Stays plain text; the next highlighter to mount retries. */ },
+      () => {
+        if (active) rerender();
+      },
+      () => {
+        /* Stays plain text; the next highlighter to mount retries. */
+      },
     );
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [enabled, lang, ready]);
   return ready;
 }

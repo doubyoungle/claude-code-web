@@ -1,15 +1,15 @@
 // The sidebar's own UI state for sessions and projects: which session families
 // are pinned or archived, which projects are pinned, the order of the project
 // groups, the names the user gave projects, and when sessions were last read
-// (each browser's unread markers clear against it). It is pi-web's state,
-// never written into a session's `.jsonl`, so the pi CLI does not see it. The
-// server keeps it in `pi-web-session-state.json` in the agent dir
+// (each browser's unread markers clear against it). It is claude-web's state,
+// never written into a session's `.jsonl`, so the Claude Code CLI does not see it. The
+// server keeps it in `claude-web-session-state.json` in the agent dir
 // (`lib/session-ui-state.ts`); this module holds the types and the pure rules
 // both sides apply, so the client can apply a change optimistically exactly as
 // the server will. Client-safe: no Node imports.
 
 export const SESSION_UI_STATE_VERSION = 1;
-/** The session ids pi writes (UUIDs); same as `lib/session-reader.ts`. */
+/** The session ids Claude Code writes (UUIDs); same as `lib/session-reader.ts`. */
 export const SESSION_ID_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/;
 export const MAX_SESSION_UI_IDS_PER_REQUEST = 500;
 /** Longest projectKey or project root a request or the file may carry. */
@@ -36,9 +36,15 @@ export const PROJECT_NAMES_MAX_BYTES = 256 * 1024;
 export const MAX_READ_AT_ENTRIES = 2000;
 
 /** Epoch ms, keyed by the FAMILY ROOT session id. */
-export interface SessionUiFamilyState { pinnedAt?: number; archivedAt?: number }
+export interface SessionUiFamilyState {
+  pinnedAt?: number;
+  archivedAt?: number;
+}
 /** Keyed by projectKey (`workspaceKeyOf`). */
-export interface SessionUiProjectState { pinnedAt: number; root: string }
+export interface SessionUiProjectState {
+  pinnedAt: number;
+  root: string;
+}
 export interface SessionUiState {
   version: 1;
   /** Monotonic, bumped by the server on every changing write. */
@@ -69,7 +75,11 @@ export interface SessionUiState {
 /** Where a moved project goes, next to its anchor. */
 export type ProjectMovePosition = "before" | "after";
 /** One family's flags before a change, for undo; null = absent. */
-export interface SessionUiFlagsSnapshot { id: string; pinnedAt: number | null; archivedAt: number | null }
+export interface SessionUiFlagsSnapshot {
+  id: string;
+  pinnedAt: number | null;
+  archivedAt: number | null;
+}
 
 export type SessionUiStateRequest =
   | { action: "set"; ids: string[]; pinned: boolean }
@@ -84,17 +94,34 @@ export type SessionUiStateRequest =
    * `anchorKey`. `add` (the moved project's band's unsaved keys, top first) is
    * added first, so the move lands where the user saw it.
    */
-  | { action: "move-project"; projectKey: string; anchorKey: string; position: ProjectMovePosition; add: string[] }
+  | {
+      action: "move-project";
+      projectKey: string;
+      anchorKey: string;
+      position: ProjectMovePosition;
+      add: string[];
+    }
   /** A project's display name; null (or an empty name) removes it, and the folder name shows again. */
   | { action: "rename-project"; projectKey: string; name: string | null }
   /** Someone looking at a page has seen these sessions: their `readAt` becomes the time of the request. */
   | { action: "read"; ids: string[] };
 
-export interface SessionUiStateResponse { state: SessionUiState }
+export interface SessionUiStateResponse {
+  state: SessionUiState;
+}
 
 /** Why `POST /api/sessions/ui-state` refused; `error` is English diagnostic text. "full": no room for another project name. */
-export type SessionUiStateRefusalReason = "request-denied" | "content-type" | "invalid-request" | "full" | "locked" | "internal";
-export interface SessionUiStateErrorResponse { error: string; reason: SessionUiStateRefusalReason }
+export type SessionUiStateRefusalReason =
+  | "request-denied"
+  | "content-type"
+  | "invalid-request"
+  | "full"
+  | "locked"
+  | "internal";
+export interface SessionUiStateErrorResponse {
+  error: string;
+  reason: SessionUiStateRefusalReason;
+}
 
 const hasOwn = (record: object, key: string): boolean => Object.prototype.hasOwnProperty.call(record, key);
 
@@ -113,10 +140,12 @@ function isSessionId(value: unknown): value is string {
 
 /** `__proto__` would set the record's prototype instead of adding a key. */
 function isProjectString(value: unknown): value is string {
-  return typeof value === "string"
-    && value.length > 0
-    && value.length <= MAX_PROJECT_STRING_LENGTH
-    && value !== "__proto__";
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= MAX_PROJECT_STRING_LENGTH &&
+    value !== "__proto__"
+  );
 }
 
 // C0 and C1 controls (tab and line breaks among them) and the Unicode line
@@ -218,7 +247,8 @@ export function normalizeSessionUiState(value: unknown): SessionUiState | null {
   if (value.projects !== undefined && !isPlainObject(value.projects)) return null;
   const state = emptySessionUiState();
   const revision = value.revision;
-  if (typeof revision === "number" && Number.isSafeInteger(revision) && revision >= 0) state.revision = revision;
+  if (typeof revision === "number" && Number.isSafeInteger(revision) && revision >= 0)
+    state.revision = revision;
   for (const [id, entry] of Object.entries(value.sessions ?? {})) {
     if (!isSessionId(id)) continue;
     const family = normalizeFamily(entry);
@@ -281,7 +311,8 @@ function capReadAt(reads: Record<string, number>): Record<string, number> {
 type ParseResult = { ok: true; request: SessionUiStateRequest } | { ok: false; error: string };
 
 function parseIds(value: unknown): { ok: true; ids: string[] } | { ok: false; error: string } {
-  if (!Array.isArray(value) || value.length === 0) return { ok: false, error: "ids must be a non-empty array" };
+  if (!Array.isArray(value) || value.length === 0)
+    return { ok: false, error: "ids must be a non-empty array" };
   if (value.length > MAX_SESSION_UI_IDS_PER_REQUEST) {
     return { ok: false, error: `ids may hold at most ${MAX_SESSION_UI_IDS_PER_REQUEST} session ids` };
   }
@@ -302,7 +333,11 @@ function parseSnapshotValue(value: unknown): number | null | undefined {
 }
 
 /** A list of projectKeys: at most MAX_SESSION_UI_IDS_PER_REQUEST, each a project string, deduped keeping the first. */
-function parseProjectKeys(value: unknown, name: string, allowEmpty: boolean): { ok: true; keys: string[] } | { ok: false; error: string } {
+function parseProjectKeys(
+  value: unknown,
+  name: string,
+  allowEmpty: boolean,
+): { ok: true; keys: string[] } | { ok: false; error: string } {
   if (!Array.isArray(value) || (!allowEmpty && value.length === 0)) {
     return { ok: false, error: `${name} must be ${allowEmpty ? "an" : "a non-empty"} array` };
   }
@@ -313,7 +348,10 @@ function parseProjectKeys(value: unknown, name: string, allowEmpty: boolean): { 
   const seen = new Set<string>();
   for (const key of value) {
     if (!isProjectString(key)) {
-      return { ok: false, error: `${name} must hold non-empty strings of at most ${MAX_PROJECT_STRING_LENGTH} characters` };
+      return {
+        ok: false,
+        error: `${name} must hold non-empty strings of at most ${MAX_PROJECT_STRING_LENGTH} characters`,
+      };
     }
     if (seen.has(key)) continue;
     seen.add(key);
@@ -328,9 +366,11 @@ export function parseSessionUiStateRequest(body: unknown): ParseResult {
   switch (body.action) {
     case "set": {
       const hasPinned = hasOwn(body, "pinned");
-      if (hasPinned === hasOwn(body, "archived")) return { ok: false, error: "Send exactly one of pinned or archived" };
+      if (hasPinned === hasOwn(body, "archived"))
+        return { ok: false, error: "Send exactly one of pinned or archived" };
       const value = hasPinned ? body.pinned : body.archived;
-      if (typeof value !== "boolean") return { ok: false, error: `${hasPinned ? "pinned" : "archived"} must be a boolean` };
+      if (typeof value !== "boolean")
+        return { ok: false, error: `${hasPinned ? "pinned" : "archived"} must be a boolean` };
       const ids = parseIds(body.ids);
       if (!ids.ok) return ids;
       return {
@@ -349,7 +389,8 @@ export function parseSessionUiStateRequest(body: unknown): ParseResult {
       const entries: SessionUiFlagsSnapshot[] = [];
       const seen = new Set<string>();
       for (const entry of raw) {
-        if (!isPlainObject(entry) || !isSessionId(entry.id)) return { ok: false, error: "Each entry needs a session id" };
+        if (!isPlainObject(entry) || !isSessionId(entry.id))
+          return { ok: false, error: "Each entry needs a session id" };
         // Two prior values for one family would leave which one wins to chance.
         if (seen.has(entry.id)) return { ok: false, error: "entries must name each session once" };
         seen.add(entry.id);
@@ -364,13 +405,22 @@ export function parseSessionUiStateRequest(body: unknown): ParseResult {
     }
     case "pin-project": {
       if (!isProjectString(body.projectKey)) {
-        return { ok: false, error: `projectKey must be a non-empty string of at most ${MAX_PROJECT_STRING_LENGTH} characters` };
+        return {
+          ok: false,
+          error: `projectKey must be a non-empty string of at most ${MAX_PROJECT_STRING_LENGTH} characters`,
+        };
       }
       if (!isProjectString(body.root)) {
-        return { ok: false, error: `root must be a non-empty string of at most ${MAX_PROJECT_STRING_LENGTH} characters` };
+        return {
+          ok: false,
+          error: `root must be a non-empty string of at most ${MAX_PROJECT_STRING_LENGTH} characters`,
+        };
       }
       if (typeof body.pinned !== "boolean") return { ok: false, error: "pinned must be a boolean" };
-      return { ok: true, request: { action: "pin-project", projectKey: body.projectKey, root: body.root, pinned: body.pinned } };
+      return {
+        ok: true,
+        request: { action: "pin-project", projectKey: body.projectKey, root: body.root, pinned: body.pinned },
+      };
     }
     case "add-projects": {
       const keys = parseProjectKeys(body.keys, "keys", false);
@@ -380,21 +430,35 @@ export function parseSessionUiStateRequest(body: unknown): ParseResult {
     case "move-project": {
       const { projectKey, anchorKey, position } = body;
       if (!isProjectString(projectKey) || !isProjectString(anchorKey)) {
-        return { ok: false, error: `projectKey and anchorKey must be non-empty strings of at most ${MAX_PROJECT_STRING_LENGTH} characters` };
+        return {
+          ok: false,
+          error: `projectKey and anchorKey must be non-empty strings of at most ${MAX_PROJECT_STRING_LENGTH} characters`,
+        };
       }
       if (projectKey === anchorKey) return { ok: false, error: "projectKey and anchorKey must differ" };
-      if (position !== "before" && position !== "after") return { ok: false, error: "position must be \"before\" or \"after\"" };
-      const add = body.add === undefined ? { ok: true as const, keys: [] } : parseProjectKeys(body.add, "add", true);
+      if (position !== "before" && position !== "after")
+        return { ok: false, error: 'position must be "before" or "after"' };
+      const add =
+        body.add === undefined ? { ok: true as const, keys: [] } : parseProjectKeys(body.add, "add", true);
       if (!add.ok) return add;
-      return { ok: true, request: { action: "move-project", projectKey, anchorKey, position, add: add.keys } };
+      return {
+        ok: true,
+        request: { action: "move-project", projectKey, anchorKey, position, add: add.keys },
+      };
     }
     case "rename-project": {
       if (!isProjectString(body.projectKey)) {
-        return { ok: false, error: `projectKey must be a non-empty string of at most ${MAX_PROJECT_STRING_LENGTH} characters` };
+        return {
+          ok: false,
+          error: `projectKey must be a non-empty string of at most ${MAX_PROJECT_STRING_LENGTH} characters`,
+        };
       }
       const name = projectDisplayName(body.name);
       if (name === undefined) {
-        return { ok: false, error: `name must be null or one line of at most ${MAX_PROJECT_NAME_LENGTH} characters` };
+        return {
+          ok: false,
+          error: `name must be null or one line of at most ${MAX_PROJECT_NAME_LENGTH} characters`,
+        };
       }
       return { ok: true, request: { action: "rename-project", projectKey: body.projectKey, name } };
     }
@@ -404,7 +468,11 @@ export function parseSessionUiStateRequest(body: unknown): ParseResult {
       return { ok: true, request: { action: "read", ids: ids.ids } };
     }
     default:
-      return { ok: false, error: "action must be \"set\", \"restore\", \"pin-project\", \"add-projects\", \"move-project\", \"rename-project\" or \"read\"" };
+      return {
+        ok: false,
+        error:
+          'action must be "set", "restore", "pin-project", "add-projects", "move-project", "rename-project" or "read"',
+      };
   }
 }
 
@@ -413,7 +481,11 @@ function sameFamily(a: SessionUiFamilyState | undefined, b: SessionUiFamilyState
 }
 
 /** Stores `next` for `id` (an empty entry is removed) and says whether that changed anything. */
-function writeFamily(sessions: Record<string, SessionUiFamilyState>, id: string, next: SessionUiFamilyState): boolean {
+function writeFamily(
+  sessions: Record<string, SessionUiFamilyState>,
+  id: string,
+  next: SessionUiFamilyState,
+): boolean {
   const previous = hasOwn(sessions, id) ? sessions[id] : undefined;
   const empty = next.pinnedAt === undefined && next.archivedAt === undefined;
   if (empty) {
@@ -535,7 +607,12 @@ function withProjectsAdded(order: readonly string[], keys: readonly string[]): s
  * `key` right before or after `anchor`. A missing anchor goes to the top
  * first, which is where an unsaved project renders.
  */
-function withProjectMoved(order: readonly string[], key: string, anchor: string, position: ProjectMovePosition): string[] {
+function withProjectMoved(
+  order: readonly string[],
+  key: string,
+  anchor: string,
+  position: ProjectMovePosition,
+): string[] {
   const list = order.filter((item) => item !== key);
   if (!list.includes(anchor)) list.unshift(anchor);
   const index = list.indexOf(anchor);
@@ -549,7 +626,12 @@ function withProjectMoved(order: readonly string[], key: string, anchor: string,
  * top of the others (before the first key not pinned). `pinned` holds the
  * pinned projects after the change.
  */
-function withProjectRebanded(order: readonly string[], key: string, pinned: Record<string, SessionUiProjectState>, nowPinned: boolean): string[] {
+function withProjectRebanded(
+  order: readonly string[],
+  key: string,
+  pinned: Record<string, SessionUiProjectState>,
+  nowPinned: boolean,
+): string[] {
   const list = order.filter((item) => item !== key);
   let index: number;
   if (nowPinned) {
@@ -640,7 +722,12 @@ export function applySessionUiStateRequest(
     case "move-project": {
       const { projectKey, anchorKey, position, add } = request;
       const order = next.projectOrder ?? [];
-      const moved = withProjectMoved([...missingProjectKeys(order, add), ...order], projectKey, anchorKey, position);
+      const moved = withProjectMoved(
+        [...missingProjectKeys(order, add), ...order],
+        projectKey,
+        anchorKey,
+        position,
+      );
       const named = new Set([projectKey, anchorKey, ...add]);
       if (writeProjectOrder(next, capProjectOrder(moved, named))) changed = true;
       break;
@@ -673,7 +760,10 @@ export function applySessionUiStateRequest(
  * to more families than one request may carry ("Archive sessions older than 7
  * days" in a busy project, and its Undo) is sent as several requests.
  */
-export function chunkForSessionUiRequests<T>(items: readonly T[], size = MAX_SESSION_UI_IDS_PER_REQUEST): T[][] {
+export function chunkForSessionUiRequests<T>(
+  items: readonly T[],
+  size = MAX_SESSION_UI_IDS_PER_REQUEST,
+): T[][] {
   const step = Math.max(1, Math.floor(size));
   const chunks: T[][] = [];
   for (let start = 0; start < items.length; start += step) chunks.push(items.slice(start, start + step));
@@ -681,7 +771,10 @@ export function chunkForSessionUiRequests<T>(items: readonly T[], size = MAX_SES
 }
 
 /** Snapshot of the current flags for undo; each id once, in the order given. */
-export function snapshotSessionUiFlags(state: SessionUiState, ids: readonly string[]): SessionUiFlagsSnapshot[] {
+export function snapshotSessionUiFlags(
+  state: SessionUiState,
+  ids: readonly string[],
+): SessionUiFlagsSnapshot[] {
   const seen = new Set<string>();
   const snapshot: SessionUiFlagsSnapshot[] = [];
   for (const id of ids) {

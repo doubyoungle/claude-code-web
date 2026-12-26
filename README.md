@@ -1,182 +1,74 @@
-# Pi Web
+# Claude Code Web
 
-[中文文档](./docs/README.zh-CN.md) | [日本語](./docs/README.ja.md) | [Русский](./docs/README.ru.md)
+基于本机 Claude Code CLI 与 `@anthropic-ai/claude-agent-sdk` 的独立 Web 工作台，默认监听 `127.0.0.1:30142`。
 
-Local browser UI for the [pi coding agent](https://github.com/earendil-works/pi). Pi Web uses the same local configuration and session files as pi, so you can browse and resume conversations, run agent turns, configure models and resources, and inspect project files from a browser.
+界面层保留了 pi-web 的布局、消息渲染、文件浏览器、Git Diff、终端、对话导航和响应式样式，但业务运行时、认证配置、会话存储与权限审批已全部改为 Claude Code 原生能力。项目不再安装或启动 Pi Agent。
 
-<a href="https://agegr.github.io/pi-web/"><img src="https://raw.githubusercontent.com/agegr/pi-web/main/docs/website.svg" height="56" alt="Pi Web website: agegr.github.io/pi-web"></a>
+## 快速开始
 
-![Pi Web displaying a pi session with structured Markdown, tool calls, and project navigation](https://raw.githubusercontent.com/agegr/pi-web/main/docs/screenshot2.png)
-
-## Features
-
-- **Session workspace**: browse, resume, rename, export, and delete conversations grouped by project, with running state, context usage, cost, and compaction details.
-- **Two ways to branch**: **New session** creates an independent session file from an earlier message; **Edit from here** creates a branch inside the current session.
-- **Reference another session**: type `#` in the composer, choose a conversation, and include its bounded transcript as historical context in your message.
-- **Project file tools**: browse and upload files, inspect Git diffs, and preview source, Markdown, images, audio, PDFs, and DOCX files with automatic refresh.
-- **Git worktrees**: switch checkouts from the sidebar while keeping sessions from the same repository grouped together.
-- **Web-based configuration**: manage provider login and API keys, models, model tests, plugin packages, and skills without leaving Pi Web.
-- **English, Simplified Chinese, Traditional Chinese, Korean, Russian, and Arabic UI**: Pi Web follows the browser language initially. Change it under Settings → General → Language.
-
-## Quick Start
-
-### Desktop App
-
-| | Download | Requires |
-| --- | --- | --- |
-| **Mac** | [Apple silicon](https://github.com/agegr/pi-web/releases/latest/download/Pi-Web-macos-arm64.zip) · [Intel](https://github.com/agegr/pi-web/releases/latest/download/Pi-Web-macos-x64.zip) | macOS 13.5 or later |
-| **Windows** | [x64](https://github.com/agegr/pi-web/releases/latest/download/Pi-Web-windows-x64.zip) · [Arm64](https://github.com/agegr/pi-web/releases/latest/download/Pi-Web-windows-arm64.zip) | Windows 10 or 11 |
-
-- **Mac**: open the zip, drag **Pi Web** into Applications and open it. The first time, click **Open Anyway** in System Settings → Privacy & Security. See [Pi Web for Mac](./docs/macos-app.md).
-- **Windows**: extract the zip to a folder you keep (not Program Files) and run **Pi Web.exe**. If SmartScreen says "Windows protected your PC", click **More info**, then **Run anyway**, once. See [Pi Web for Windows](./docs/windows-app.md).
-
-### From npm
-
-Pi Web requires Node.js 22.19.0 or newer. Check your version with `node --version`, then run:
+要求 Node.js 22.19+、npm、Claude Code CLI，以及包含网关与认证配置的 `~/.claude/settings.json`。
 
 ```bash
-npx @agegr/pi-web@latest
-```
-
-If no browser opens, go to [http://127.0.0.1:30141](http://127.0.0.1:30141).
-
-To install the `pi-web` command globally:
-
-```bash
-npm install -g @agegr/pi-web@latest
-pi-web
-```
-
-Commands:
-
-```bash
-pi-web version          # print the installed version
-pi-web status           # list running servers
-pi-web stop [--port N]  # stop a running server
-pi-web open [--port N]  # open a running server in the browser
-pi-web update [--check] # update a global npm install
-```
-
-To update, run `pi-web stop`, then `pi-web update`. To uninstall, run `npm uninstall -g @agegr/pi-web`.
-
-## Configuration
-
-Options of the `pi-web` command. A command-line option overrides its environment variable.
-
-| Option or environment variable | Purpose | Default |
-| --- | --- | --- |
-| `--help`, `-h` | Print startup options and exit | — |
-| `--port <port>`, `-p <port>`, or `PORT` | Server port | `30141` |
-| `--hostname <host>`, `-H <host>`, or `PI_WEB_HOSTNAME` | Bind hostname | `127.0.0.1` |
-| `--no-open` or `PI_WEB_NO_OPEN=1` | Do not open a browser automatically | Browser opens |
-| `PI_WEB_APP_NAME` | Name of the installed PWA | `Pi Web` |
-| `PI_WEB_SKIP_VERSION_CHECK=1` | Disable Pi Web update checks | Unset |
-| `PI_WEB_ALLOWED_HOSTS` | Other hostnames Pi Web answers to, such as a reverse proxy's, comma-separated | Unset |
-| `PI_WEB_FRAME_ANCESTORS` | Origins allowed to embed Pi Web in an iframe, comma-separated | Same origin only |
-| `PI_WEB_WORKTREE_BASE_SUFFIX` | Suffix of the folder new worktrees are created in | `-worktrees` |
-| `PI_WEB_PASSWORD` | Password to sign in with; API clients use Basic Auth with username `pi` | No password |
-| `PI_WEB_IDLE_TIMEOUT_MS` | Milliseconds before an idle session closes; `0` keeps it open | `600000` (10 min) |
-| `PI_WEB_SHUTDOWN_DEADLINE_MS` | Milliseconds extensions get to handle `session_shutdown` | `5000` (5 s) |
-| `PI_CODEMODE_MAX_WORKERS` | Codemode scripts running at once, across all sessions; each may use up to 256 MB | `8` |
-
-For example:
-
-```bash
-pi-web -p 8080 --no-open
-PI_WEB_APP_NAME='Work Pi' pi-web
-```
-
-### Remote Access
-
-Anyone who can reach Pi Web can run commands on your computer through the agent. In the desktop app, choose **Allow Access from Other Devices** in its menu and set a password. From npm, bind to a non-loopback address only with a long random password, and only on a network you trust:
-
-```bash
-PI_WEB_PASSWORD='a-long-random-password' pi-web --hostname 0.0.0.0
-```
-
-The password does not encrypt the connection. Over the internet, use HTTPS through a reverse proxy, or a VPN; add the proxy's hostname to `PI_WEB_ALLOWED_HOSTS`.
-
-Over plain HTTP the browser opens at most six connections, so many open chats, terminals or previews make requests wait; see [Serving Pi Web over HTTP/2](./docs/http2.md).
-
-### Docker
-
-Each release publishes an image to `ghcr.io/agegr/pi-web`. See [Running Pi Web in Docker](./docs/docker.md).
-
-### HTTP Proxy
-
-Model requests go through the proxy in `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`.
-
-On macOS or Linux:
-
-```bash
-HTTP_PROXY=http://127.0.0.1:7890 \
-HTTPS_PROXY=http://127.0.0.1:7890 \
-NO_PROXY=localhost,127.0.0.1 \
-npx @agegr/pi-web@latest
-```
-
-On Windows PowerShell:
-
-```powershell
-$env:HTTP_PROXY = "http://127.0.0.1:7890"
-$env:HTTPS_PROXY = "http://127.0.0.1:7890"
-$env:NO_PROXY = "localhost,127.0.0.1"
-npx @agegr/pi-web@latest
-```
-
-## Notes
-
-- **Shared with pi**: Pi Web uses pi's `~/.pi/agent` (or `PI_CODING_AGENT_DIR`), so sessions, models, settings and sign-ins are the same in both. To share sessions, run Pi Web where pi runs: the same machine, container or WSL.
-- **File access**: the file browser shows only the project folders Pi Web knows about, not the whole disk.
-- **Git worktrees**: see [Worktrees in Pi Web](./docs/worktrees.md).
-- **Web cards for extensions**: a pi extension can draw its tool calls and commands as cards in the chat or a side tab, and keeps its TUI in the pi CLI. Try the two examples, then start a new session; it tells you what to run:
-
-  ```bash
-  pi install npm:@agegr/pi-ask-user
-  pi install npm:@agegr/pi-tic-tac-toe
-  ```
-
-  `/ask-user-demo` has the agent ask you multiple-choice questions in a card; `/tic-tac-toe` opens a board you play against the agent. Writing your own: [Integration Hooks](./docs/integrations.md#web-cards-for-extension-tools-and-commands).
-- **pi plugins**: plugins written for the pi CLI work as they are. How to install them, where they show up, and what differs from the terminal: [Using pi Plugins in Pi Web](./docs/extensions.md).
-- **Integration hooks**: apps that embed Pi Web can replace the session row's context menu, and server-side pi extensions can keep a session from idle shutdown; see [Integration Hooks](./docs/integrations.md).
-
-## Development
-
-```bash
-npm install
+npm ci --ignore-scripts
 npm run dev
 ```
 
-The development server runs at [http://127.0.0.1:30141](http://127.0.0.1:30141). Run the common checks with:
+打开 [http://127.0.0.1:30142](http://127.0.0.1:30142) 。原有兼容地址 [http://127.0.0.1:30142/claude](http://127.0.0.1:30142/claude) 也可直接访问。`npm run dev:claude` 是等价的兼容命令。
+
+端口约定如下。
+
+| 服务                                    | 地址                     |
+| --------------------------------------- | ------------------------ |
+| Claude Code Web（独立项目）             | `http://127.0.0.1:30142` |
+| 原版 pi-web（独立部署，不由此项目启动） | `http://127.0.0.1:30141` |
+
+## 功能
+
+- **Claude Code 原生会话**：共享 `~/.claude` 原生 Session ID 与会话文件，支持 CLI 续聊、实时同步、重命名、删除、分支和 Markdown/JSON 导出。支持置顶、归档、归档视图恢复与持久化整理。
+- **全文搜索**：搜索用户消息、助手回复、工具调用参数与结果、会话标题及项目路径；结果会脱敏敏感片段，并可打开对应会话自动滚动定位和高亮消息或工具卡片。
+- **设置中心**：可视化编辑 `~/.claude/settings.json` 的模型、Effort、权限规则、环境变量及完整高级 JSON。所有密钥在浏览器中只显示掩码，支持保留、替换或删除密钥，并用修订号防止覆盖外部修改。
+- **消息操作**：编辑消息、重新生成、从指定用户或助手消息创建分支。重放始终创建新分支，不原地改写历史。
+- **工具与审批**：Read、Glob、Grep、Agent、任务工具在信任项目中可用。Bash、Edit、Write 需要单次审批；AskUserQuestion 支持选项与自定义回答。
+- **文件检查点**：使用 Claude Code `enableFileCheckpointing` 和 `rewindFiles`，先 dry-run 预览并核对文件指纹，再确认回滚。
+- **子代理与任务**：展示 Agent 运行、暂停、完成、失败和停止状态，递归展示嵌套工具卡片。任务进度面板汇总 TodoWrite、TaskCreate、TaskUpdate、TaskList、TaskGet。
+- **工作区面板**：文件浏览器、文本编辑、上传、拖拽、图片/PDF/Markdown/HTML/Office 预览、Git Diff、内置终端。
+- **输入能力**：实时上下文用量、模型与 Effort、Plan Mode、@ 文件引用、Slash 命令/技能菜单、附件粘贴/拖拽/上传。
+- **并行后台任务**：不同会话可以并行运行；同一会话一次只接收一轮。刷新或切换会话后恢复任务视图与待审批。
+- **独立启动**：根路径和 `/claude` 都渲染 Claude Web；没有 Pi Agent 启动代码、会话读取器、RPC、认证提供方或模型目录服务。
+
+## 安全边界
+
+这是面向本机单用户开发环境的工作台，只绑定 `127.0.0.1`，不支持直接暴露到公网。启用工具前请确认项目可信。Claude 工具审批不能替代操作系统沙箱；CLI 的用户级 Hooks 或项目配置可能运行命令。认证信息只由 Claude Code CLI 从本机配置读取，Web API 不会返回配置中的密钥。
+
+检查点可能覆盖后续对已跟踪文件的修改，且不会自动提交 Git。手动文件编辑、终端命令等不受 Claude 工具审批控制。恢复前请保存重要工作。
+
+## 验证
 
 ```bash
-npm test
-node_modules/.bin/tsc --noEmit
+npm run typecheck
 npm run lint
+npm test
+npm run build
 ```
 
-Do not run `next build` or `npm run build` during normal development. It writes to `.next/` and can interfere with the development server; leave builds for release work.
+浏览器回归需要启动本机开发服务及 Chrome：
 
-Before starting on a feature, read [Contributing](./CONTRIBUTING.md) for what is in scope and the pull request checklist.
-
-Contributor guides: [Internationalization](./docs/i18n.md) and [Release process](./docs/release.md).
-
-## Repository Layout
-
-```text
-app/             Next.js UI and API routes
-components/      React UI components
-hooks/           Client state and interaction hooks
-lib/             Session, agent, model, file, Git, and security logic
-public/          Static assets and PWA files
-bin/             npm CLI entrypoint and launch option parsing
-packaging/       Desktop apps for macOS and Windows
-docs/            Focused user and contributor guides
-demo/            Static browser demo published to GitHub Pages (see demo/README.md)
+```bash
+npm run test:browser
 ```
 
-See [AGENTS.md](./AGENTS.md) for the development notes and the topic notes in `docs/agents/`.
+部分 `scripts/claude-*.mjs` 会调用真实模型并产生费用，执行前请阅读 [使用说明](docs/usage.md#验证脚本)。
 
-## License
+## 目录
 
-[MIT](./LICENSE)
+- `app/page.tsx`、`app/claude/`：Claude Web 入口与交互组件。
+- `app/api/claude/`：会话、全文搜索、界面整理状态、脱敏设置、流式响应、审批、检查点、命令、任务与文件同步接口。
+- `app/api/{cwd,file-index,files,git,html-preview,terminal}/`：右侧工作区面板所需的本地接口。
+- `components/`、`hooks/`、`lib/`：保留并去耦合后的通用 UI 与本地能力。
+- `scripts/claude-*`：Claude Web 专项回归脚本。
+
+更完整的使用和架构说明见 [docs/usage.md](docs/usage.md) 与 [docs/architecture.md](docs/architecture.md)。
+
+## 许可证与来源
+
+本项目保留原 pi-web 的 MIT 许可证与署名。界面与通用工作区能力源自 pi-web；Claude Code 集成、会话操作、检查点、任务与子代理运行时为本项目独立实现。详见 [NOTICE.md](NOTICE.md)。

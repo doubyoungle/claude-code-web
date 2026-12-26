@@ -24,7 +24,10 @@ const REFUSAL_STATUSES: ReadonlySet<number> = new Set<RefusalStatus>([400, 404, 
  * it as one: an error from the SDK or a provider may carry a `status` of its own (a provider's
  * 401 or 429), which is not this server's answer.
  */
-export function refusal(message: string, status: RefusalStatus): Error & { status: RefusalStatus; refusal: true } {
+export function refusal(
+  message: string,
+  status: RefusalStatus,
+): Error & { status: RefusalStatus; refusal: true } {
   return Object.assign(new Error(message), { status, refusal: true as const });
 }
 

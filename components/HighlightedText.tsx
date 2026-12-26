@@ -92,7 +92,7 @@ function hasMoreLinesThan(text: string, max: number): boolean {
 }
 
 /**
- * A file's text in a tool card, in the colors its path asks for, as pi's TUI draws a read and a
+ * A file's text in a tool card, in the colors its path asks for, as Claude Code's terminal UI draws a read and a
  * write. It shows plain first and takes its colors when there is time, like a long code fence;
  * past FILE_TEXT_HIGHLIGHT_MAX_LINES it stays plain.
  */

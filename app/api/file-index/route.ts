@@ -45,12 +45,12 @@ interface CacheEntry {
 // re-requests on every open and searches on every keystroke, so listings must
 // not be recomputed within a short window.
 declare global {
-  var __piFileIndexCache: Map<string, CacheEntry> | undefined;
+  var __claudeWebFileIndexCache: Map<string, CacheEntry> | undefined;
 }
 
 function getIndexCache(): Map<string, CacheEntry> {
-  if (!globalThis.__piFileIndexCache) globalThis.__piFileIndexCache = new Map();
-  return globalThis.__piFileIndexCache;
+  if (!globalThis.__claudeWebFileIndexCache) globalThis.__claudeWebFileIndexCache = new Map();
+  return globalThis.__claudeWebFileIndexCache;
 }
 
 async function listWithGit(cwd: string): Promise<FileListing | null> {
@@ -84,9 +84,11 @@ async function listWithWalk(cwd: string): Promise<FileListing> {
     const next: typeof level = [];
     for (let start = 0; start < level.length; start += WALK_READ_CONCURRENCY) {
       const batch = level.slice(start, start + WALK_READ_CONCURRENCY);
-      const listings = await Promise.all(batch.map(({ abs }) => (
-        fs.promises.readdir(abs, { withFileTypes: true }).catch((): fs.Dirent[] => [])
-      )));
+      const listings = await Promise.all(
+        batch.map(({ abs }) =>
+          fs.promises.readdir(abs, { withFileTypes: true }).catch((): fs.Dirent[] => []),
+        ),
+      );
       for (const [index, { abs, rel }] of batch.entries()) {
         for (const d of listings[index]) {
           // The file tree's name list, only for this non-git fallback. Git repos

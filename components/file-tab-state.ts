@@ -55,26 +55,31 @@ function lineLinkViewerState(previous?: FileViewerState): FileViewerState {
 export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
   const existing = tabs.find((tab) => tab.id === input.tabId);
   if (!existing) {
-    return [...tabs, {
-      id: input.tabId,
-      label: input.fileName,
-      filePath: input.filePath,
-      sourceSessionId: input.sourceSessionId,
-      initialDisplayMode: input.modeHint,
-      page: input.page,
-      lines: input.lines,
-      viewerState: input.lines ? lineLinkViewerState() : input.modeHint ? {
-        displayMode: input.modeHint,
-        scrollTop: 0,
-        scrollLeft: 0,
-      } : undefined,
-      viewerRevision: 0,
-    }];
+    return [
+      ...tabs,
+      {
+        id: input.tabId,
+        label: input.fileName,
+        filePath: input.filePath,
+        sourceSessionId: input.sourceSessionId,
+        initialDisplayMode: input.modeHint,
+        page: input.page,
+        lines: input.lines,
+        viewerState: input.lines
+          ? lineLinkViewerState()
+          : input.modeHint
+            ? {
+                displayMode: input.modeHint,
+                scrollTop: 0,
+                scrollLeft: 0,
+              }
+            : undefined,
+        viewerRevision: 0,
+      },
+    ];
   }
 
-  const sourceChanged = Boolean(
-    input.sourceSessionId && existing.sourceSessionId !== input.sourceSessionId,
-  );
+  const sourceChanged = Boolean(input.sourceSessionId && existing.sourceSessionId !== input.sourceSessionId);
   const sourceUnchanged = !sourceChanged;
   const pageChanged = existing.page !== input.page;
   // Every click on a line link goes to its lines again, even the same ones.
@@ -123,7 +128,10 @@ export function saveParkedFileViewerState(
 ): void {
   for (const [key, workspace] of states) {
     if (workspace.generation !== generation) continue;
-    states.set(key, { ...workspace, tabs: saveFileViewerState(workspace.tabs, tabId, viewerRevision, viewerState) });
+    states.set(key, {
+      ...workspace,
+      tabs: saveFileViewerState(workspace.tabs, tabId, viewerRevision, viewerState),
+    });
     return;
   }
 }
@@ -147,10 +155,7 @@ export function updateKeptFileTabIds(
       next.push(id);
     }
   }
-  if (
-    next.length === currentIds.length
-    && next.every((id, index) => id === currentIds[index])
-  ) {
+  if (next.length === currentIds.length && next.every((id, index) => id === currentIds[index])) {
     return currentIds as string[];
   }
   return next;

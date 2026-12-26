@@ -1,5 +1,5 @@
 // Picking an element in the HTML preview. The preview route tags every start
-// tag of a page with the source lines the element spans (`data-pi-l="12-18"`),
+// tag of a page with the source lines the element spans (`data-claude-l="12-18"`),
 // found by parse5, which builds the tree as the browser does: comments, raw
 // text, attribute values holding `>`, implied end tags and table fostering
 // all land where the browser puts them. Matching elements to tags by their
@@ -16,7 +16,7 @@
 import { parse } from "parse5";
 import { PICK_CANCEL, PICK_DONE, PICK_HELLO, PICK_READY, PICK_SET } from "./html-preview-pick-client";
 
-export const HTML_PICK_ATTRIBUTE = "data-pi-l";
+export const HTML_PICK_ATTRIBUTE = "data-claude-l";
 
 interface Located {
   tagName?: string;
@@ -66,7 +66,7 @@ export function tagHtmlSourceLines(html: string): string {
   const trailing = new Map<number, number>();
   const trailingAt = (end: number) => {
     let breaks = trailing.get(end);
-    if (breaks === undefined) trailing.set(end, breaks = trailingLineBreaks(html, end));
+    if (breaks === undefined) trailing.set(end, (breaks = trailingLineBreaks(html, end)));
     return breaks;
   };
   const stack: Located[] = [document];
@@ -79,9 +79,12 @@ export function tagHtmlSourceLines(html: string): string {
       const endLine = location.endTag
         ? location.endTag.endLine
         : Math.max(location.startTag.endLine, location.endLine - trailingAt(location.endOffset));
-      const lines = endLine > location.startLine ? `${location.startLine}-${endLine}` : String(location.startLine);
+      const lines =
+        endLine > location.startLine ? `${location.startLine}-${endLine}` : String(location.startLine);
       // The name as written: parse5 renames some (`<image>` becomes `img`).
-      const written = /^<[^\s/>]+/.exec(html.slice(location.startTag.startOffset, location.startTag.endOffset));
+      const written = /^<[^\s/>]+/.exec(
+        html.slice(location.startTag.startOffset, location.startTag.endOffset),
+      );
       const at = written ? location.startTag.startOffset + written[0].length : -1;
       // A reopened formatting element shares its tag with the first one.
       if (at > 0 && !inserts.has(at)) inserts.set(at, ` ${HTML_PICK_ATTRIBUTE}="${lines}"`);
@@ -104,7 +107,7 @@ export function tagHtmlSourceLines(html: string): string {
 }
 
 /** Runs in the previewed page, right after the storage shim. */
-export const HTML_PREVIEW_PICK_SCRIPT = `<script data-pi-web-polyfill="pick">
+export const HTML_PREVIEW_PICK_SCRIPT = `<script data-claude-web-polyfill="pick">
 (function() {
   var ATTR = ${JSON.stringify(HTML_PICK_ATTRIBUTE)};
   var lines = new WeakMap();
@@ -148,7 +151,7 @@ export const HTML_PREVIEW_PICK_SCRIPT = `<script data-pi-web-polyfill="pick">
   var on = false, host = null, box = null, label = null, shown = null;
   function overlay() {
     if (host) return;
-    host = document.createElement("pi-web-pick");
+    host = document.createElement("claude-web-pick");
     host.style.cssText = "all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483647;";
     var root = host.attachShadow({ mode: "closed" });
     root.innerHTML = '<style>'

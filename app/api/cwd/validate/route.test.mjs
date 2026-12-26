@@ -14,14 +14,16 @@ const { POST } = await jiti.import("./route.ts");
 const { projectIdentityKey } = await jiti.import("../../../../lib/project-identity.ts");
 
 test("validated cwd responses include server-resolved project identity", async (t) => {
-  const cwd = await mkdtemp(path.join(os.tmpdir(), "pi-web-cwd-validate-"));
+  const cwd = await mkdtemp(path.join(os.tmpdir(), "claude-web-cwd-validate-"));
   t.after(() => rm(cwd, { recursive: true, force: true }));
 
-  const response = await POST(new Request("http://localhost/api/cwd/validate", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd }),
-  }));
+  const response = await POST(
+    new Request("http://localhost/api/cwd/validate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cwd }),
+    }),
+  );
 
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), {
@@ -33,16 +35,18 @@ test("validated cwd responses include server-resolved project identity", async (
 });
 
 async function validate(cwd) {
-  const response = await POST(new Request("http://localhost/api/cwd/validate", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd }),
-  }));
+  const response = await POST(
+    new Request("http://localhost/api/cwd/validate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cwd }),
+    }),
+  );
   return { status: response.status, body: await response.json() };
 }
 
 test("only a folder that is not there gets the typed missing answer (#1879)", async (t) => {
-  const base = await mkdtemp(path.join(os.tmpdir(), "pi-web-cwd-validate-"));
+  const base = await mkdtemp(path.join(os.tmpdir(), "claude-web-cwd-validate-"));
   t.after(async () => {
     await chmod(path.join(base, "locked"), 0o755).catch(() => {});
     await rm(base, { recursive: true, force: true });
@@ -64,11 +68,15 @@ test("only a folder that is not there gets the typed missing answer (#1879)", as
   assert.match(body.error, /EACCES/);
 });
 
-test("on Windows, a ~\\ path is the folder under home, not under the server's cwd", { skip: process.platform !== "win32" }, async (t) => {
-  const inside = await mkdtemp(path.join(os.homedir(), ".pi-web-cwd-validate-"));
-  t.after(() => rm(inside, { recursive: true, force: true }));
+test(
+  "on Windows, a ~\\ path is the folder under home, not under the server's cwd",
+  { skip: process.platform !== "win32" },
+  async (t) => {
+    const inside = await mkdtemp(path.join(os.homedir(), ".claude-web-cwd-validate-"));
+    t.after(() => rm(inside, { recursive: true, force: true }));
 
-  const { status, body } = await validate(`~\\${path.basename(inside)}`);
-  assert.equal(status, 200);
-  assert.equal(body.cwd, inside);
-});
+    const { status, body } = await validate(`~\\${path.basename(inside)}`);
+    assert.equal(status, 200);
+    assert.equal(body.cwd, inside);
+  },
+);

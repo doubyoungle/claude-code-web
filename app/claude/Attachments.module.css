@@ -1,0 +1,74 @@
+.attach.attach,
+.remove.remove,
+.error button {
+  display: inline-grid;
+  place-items: center;
+  color: var(--text-dim);
+  background: transparent;
+  cursor: pointer;
+}
+.attach.attach:hover,
+.remove.remove:hover,
+.error button:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+.row,
+.error,
+.notice {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 6px 0;
+  font-size: 13px;
+}
+.item {
+  position: relative;
+  min-width: 0;
+}
+.item > button > img {
+  display: block;
+  width: 58px;
+  height: 58px;
+  object-fit: cover;
+  border-radius: 8px;
+}
+.item a {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: inherit;
+  text-decoration: none;
+}
+.item a span {
+  max-width: 22ch;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.item svg,
+.error svg {
+  width: 14px;
+  height: 14px;
+}
+.remove.remove {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 19px;
+  height: 19px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--bg);
+}
+.notice {
+  color: var(--accent);
+  pointer-events: none;
+}
+.error {
+  color: var(--danger);
+}

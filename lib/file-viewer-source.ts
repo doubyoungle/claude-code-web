@@ -87,9 +87,11 @@ export function fileHasPreview(
 ): boolean {
   // A table shows a loaded prefix too, without its cut last record; an HTML
   // preview fetches the whole file up to HTML_PREVIEW_MAX_BYTES.
-  const hasPreview = isDelimitedTable || (isHtml
-    ? !!data && (!data.truncated || data.size <= HTML_PREVIEW_MAX_BYTES)
-    : isMarkdown && !data?.truncated);
+  const hasPreview =
+    isDelimitedTable ||
+    (isHtml
+      ? !!data && (!data.truncated || data.size <= HTML_PREVIEW_MAX_BYTES)
+      : isMarkdown && !data?.truncated);
   return hasPreview;
 }
 
@@ -99,7 +101,14 @@ export function fileHasPreview(
  * SOURCE_HIGHLIGHT_MAX_LINES lines the source view is plain rows
  * (`useLightweightSource`), unless the diff or a preview is on screen instead.
  */
-export function fileSourceView({ data, filePath, displayMode, hasGitDiff, isDeletedDiff, lineCount }: {
+export function fileSourceView({
+  data,
+  filePath,
+  displayMode,
+  hasGitDiff,
+  isDeletedDiff,
+  lineCount,
+}: {
   data: SourceFileData | null | undefined;
   filePath: string;
   displayMode: FileViewerDisplayMode;
@@ -114,8 +123,18 @@ export function fileSourceView({ data, filePath, displayMode, hasGitDiff, isDele
   const isMarkdown = !isBinary && language === "markdown";
   const hasPreview = fileHasPreview(data, isHtml, isMarkdown, isDelimitedTable);
   const effectiveDisplayMode = isDeletedDiff ? "diff" : displayMode;
-  const useLightweightSource = lineCount > SOURCE_HIGHLIGHT_MAX_LINES
-    && !(effectiveDisplayMode === "diff" && hasGitDiff)
-    && !(effectiveDisplayMode === "preview" && hasPreview);
-  return { isBinary, isDelimitedTable, language, isHtml, isMarkdown, hasPreview, effectiveDisplayMode, useLightweightSource };
+  const useLightweightSource =
+    lineCount > SOURCE_HIGHLIGHT_MAX_LINES &&
+    !(effectiveDisplayMode === "diff" && hasGitDiff) &&
+    !(effectiveDisplayMode === "preview" && hasPreview);
+  return {
+    isBinary,
+    isDelimitedTable,
+    language,
+    isHtml,
+    isMarkdown,
+    hasPreview,
+    effectiveDisplayMode,
+    useLightweightSource,
+  };
 }

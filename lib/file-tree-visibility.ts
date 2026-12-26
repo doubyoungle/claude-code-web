@@ -25,9 +25,20 @@ import { readOnlyGitEnvironment } from "./git-environment";
 export type FileTreeHiddenReason = "ignored" | "excluded" | "always";
 
 const HIDDEN_NAMES = new Set([
-  "node_modules", ".git", ".next", "dist", "build", "__pycache__",
-  ".turbo", ".cache", "coverage", ".pytest_cache", ".mypy_cache",
-  "target", "vendor", ".DS_Store",
+  "node_modules",
+  ".git",
+  ".next",
+  "dist",
+  "build",
+  "__pycache__",
+  ".turbo",
+  ".cache",
+  "coverage",
+  ".pytest_cache",
+  ".mypy_cache",
+  "target",
+  "vendor",
+  ".DS_Store",
 ]);
 
 const HIDDEN_SUFFIXES = [".pyc"];
@@ -108,7 +119,14 @@ async function readTrackedNames(directory: string, names: readonly string[]): Pr
     // `--literal-pathspecs` keeps `*`, `[id]` and a leading `:(` literal.
     // ls-files starts from the index range under `directory`, so the cost
     // follows what is tracked below it, not the whole repository.
-    const stdout = await runGit(directory, ["--literal-pathspecs", "ls-files", "-z", "--cached", "--", ...batch]);
+    const stdout = await runGit(directory, [
+      "--literal-pathspecs",
+      "ls-files",
+      "-z",
+      "--cached",
+      "--",
+      ...batch,
+    ]);
     if (stdout === null) return null;
     for (const record of stdout.split("\0")) {
       if (record) tracked.add(record.split("/", 1)[0]);
@@ -141,9 +159,7 @@ export async function readGitIgnoredNames(
 ): Promise<Set<string> | null> {
   // `./` keeps a name such as `:(glob)x` from parsing as pathspec magic, which
   // check-ignore rejects for the whole batch. `.` asks about `directory`.
-  const input = [".", ...names.map((name) => `./${name}`)]
-    .map((entry) => `${entry}\0`)
-    .join("");
+  const input = [".", ...names.map((name) => `./${name}`)].map((entry) => `${entry}\0`).join("");
   // Exit status 1 means nothing is ignored: an answer, not a failure.
   const stdout = await runGit(directory, ["check-ignore", "--no-index", "-z", "--stdin"], input, [0, 1]);
   if (stdout === null) return null;

@@ -95,11 +95,15 @@ function SidebarToastCard({ toast, dismissLabel, durationMs, onDismissRef }: Toa
     >
       {toast.tail ? (
         <span className="sidebar-toast-message has-tail" title={toast.message + toast.tail}>
-          <span className="sidebar-toast-message-head" dir="auto">{toast.message}</span>
+          <span className="sidebar-toast-message-head" dir="auto">
+            {toast.message}
+          </span>
           <span className="sidebar-toast-message-tail">{toast.tail}</span>
         </span>
       ) : (
-        <span className="sidebar-toast-message" dir="auto" title={toast.message}>{toast.message}</span>
+        <span className="sidebar-toast-message" dir="auto" title={toast.message}>
+          {toast.message}
+        </span>
       )}
       {/* The buttons stay together: a toast whose message takes a line of
           its own puts them on the next one as a group. */}
@@ -133,7 +137,13 @@ function SidebarToastCard({ toast, dismissLabel, durationMs, onDismissRef }: Toa
   );
 }
 
-export function SidebarToast({ toast, onDismiss, dismissLabel, durationMs = DEFAULT_TOAST_DURATION_MS, regionClassName = "sidebar-toast-region" }: SidebarToastProps): ReactNode {
+export function SidebarToast({
+  toast,
+  onDismiss,
+  dismissLabel,
+  durationMs = DEFAULT_TOAST_DURATION_MS,
+  regionClassName = "sidebar-toast-region",
+}: SidebarToastProps): ReactNode {
   const onDismissRef = useRef(onDismiss);
   onDismissRef.current = onDismiss;
 

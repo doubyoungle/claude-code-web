@@ -57,8 +57,9 @@ export function formatRelativeTime(date: Date | string, locale: Locale, now = ne
   const diffMs = target.getTime() - now.getTime();
   // The unit follows the rounded value: 59.6 s is "1 minute ago", not "60 seconds ago", and
   // 23.5 h is "1 day ago", not "24 hours ago".
-  const [unit, divisor] = RELATIVE_TIME_UNITS.find(([, unitMs, limit]) => Math.abs(Math.round(diffMs / unitMs)) < limit)
-    ?? RELATIVE_TIME_UNITS[RELATIVE_TIME_UNITS.length - 1];
+  const [unit, divisor] =
+    RELATIVE_TIME_UNITS.find(([, unitMs, limit]) => Math.abs(Math.round(diffMs / unitMs)) < limit) ??
+    RELATIVE_TIME_UNITS[RELATIVE_TIME_UNITS.length - 1];
   const value = Math.round(diffMs / divisor);
   return new Intl.RelativeTimeFormat(locale, { numeric: "always" }).format(value, unit);
 }
@@ -73,14 +74,18 @@ export function formatRelativeTime(date: Date | string, locale: Locale, now = ne
 export function formatUpdatedTime(timestamp: number, locale: Locale, now = new Date()): string {
   const target = new Date(timestamp);
   if (Number.isNaN(target.getTime())) return "";
-  const isToday = target.getFullYear() === now.getFullYear()
-    && target.getMonth() === now.getMonth()
-    && target.getDate() === now.getDate();
+  const isToday =
+    target.getFullYear() === now.getFullYear() &&
+    target.getMonth() === now.getMonth() &&
+    target.getDate() === now.getDate();
   if (isToday) return target.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
   return formatRelativeTime(target, locale, now);
 }
 
-const SHORT_TIME_UNITS: Record<Locale, { now: string; minute: string; hour: string; day: string; week: string; month: string; year: string }> = {
+const SHORT_TIME_UNITS: Record<
+  Locale,
+  { now: string; minute: string; hour: string; day: string; week: string; month: string; year: string }
+> = {
   en: { now: "now", minute: "m", hour: "h", day: "d", week: "w", month: "mo", year: "y" },
   "zh-CN": { now: "刚刚", minute: "分", hour: "小时", day: "天", week: "周", month: "个月", year: "年" },
   "zh-TW": { now: "剛剛", minute: "分", hour: "小時", day: "天", week: "週", month: "個月", year: "年" },

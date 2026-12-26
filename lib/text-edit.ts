@@ -28,7 +28,10 @@ function hasUtf8Bom(bytes: Uint8Array): boolean {
 }
 
 function hasUtf16Bom(bytes: Uint8Array): boolean {
-  return bytes.length >= 2 && ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff));
+  return (
+    bytes.length >= 2 &&
+    ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff))
+  );
 }
 
 interface LineBreaks {
@@ -80,7 +83,10 @@ export function textEditInfo(bytes: Uint8Array): TextEditInfo {
 }
 
 export class TextEditError extends Error {
-  constructor(readonly status: number, message: string) {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
     super(message);
   }
 }

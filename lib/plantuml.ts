@@ -27,10 +27,11 @@ export function encodePlantUmlBase64(bytes: Uint8Array): string {
     const b1 = bytes[i];
     const b2 = bytes[i + 1] ?? 0;
     const b3 = bytes[i + 2] ?? 0;
-    out += ALPHABET[b1 >> 2]
-      + ALPHABET[((b1 & 0x3) << 4) | (b2 >> 4)]
-      + ALPHABET[((b2 & 0xf) << 2) | (b3 >> 6)]
-      + ALPHABET[b3 & 0x3f];
+    out +=
+      ALPHABET[b1 >> 2] +
+      ALPHABET[((b1 & 0x3) << 4) | (b2 >> 4)] +
+      ALPHABET[((b2 & 0xf) << 2) | (b3 >> 6)] +
+      ALPHABET[b3 & 0x3f];
   }
   return out;
 }
@@ -50,7 +51,9 @@ export function encodePlantUmlHex(bytes: Uint8Array): string {
 async function deflateRaw(bytes: Uint8Array): Promise<Uint8Array | null> {
   if (typeof CompressionStream === "undefined") return null;
   try {
-    const compressed = new Blob([bytes as BlobPart]).stream().pipeThrough(new CompressionStream("deflate-raw"));
+    const compressed = new Blob([bytes as BlobPart])
+      .stream()
+      .pipeThrough(new CompressionStream("deflate-raw"));
     return new Uint8Array(await new Response(compressed).arrayBuffer());
   } catch {
     return null;
@@ -66,6 +69,6 @@ export async function encodePlantUml(code: string): Promise<string> {
 
 /** The diagram's SVG on the PlantUML server, or null when the URL would be too long. */
 export async function plantUmlSvgUrl(code: string): Promise<string | null> {
-  const url = PLANTUML_SVG_SERVER + await encodePlantUml(code);
+  const url = PLANTUML_SVG_SERVER + (await encodePlantUml(code));
   return url.length <= PLANTUML_MAX_URL_LENGTH ? url : null;
 }

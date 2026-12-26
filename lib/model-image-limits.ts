@@ -1,13 +1,13 @@
 import { isRecord } from "./is-record";
 /**
- * Client/server helpers for a models.json model's image size limit, pi's
+ * Client/server helpers for a models.json model's image size limit, Claude Code's
  * `inputLimits.images.resize.maxBytes`: the most a new image may take in
- * conversation history, counted after base64 encoding. Without it pi uses
- * 4.5 MiB. pi's schema wants an integer of at least 1 and drops the whole
+ * conversation history, counted after base64 encoding. Without it Claude Code uses
+ * 4.5 MiB. Claude Code's schema wants an integer of at least 1 and drops the whole
  * models.json on anything else, so Save checks every model that sets it.
  */
 
-/** pi's `DEFAULT_MAX_BYTES` (pi-coding-agent's image-resize-core). */
+/** Claude Code's `DEFAULT_MAX_BYTES` (the legacy runtime's image-resize-core). */
 export const DEFAULT_IMAGE_MAX_BYTES = 4.5 * 1024 * 1024;
 
 /** The raw value in the model entry, a draft string included. */
@@ -22,7 +22,10 @@ export function imageMaxBytes(model: { inputLimits?: unknown }): unknown {
  * containers left empty. Text that is not a byte count stays a string, so the
  * field keeps showing it and Save refuses it.
  */
-export function withImageMaxBytes<T extends { inputLimits?: unknown }>(model: T, value: string | undefined): T {
+export function withImageMaxBytes<T extends { inputLimits?: unknown }>(
+  model: T,
+  value: string | undefined,
+): T {
   const inputLimits = { ...(isRecord(model.inputLimits) ? model.inputLimits : {}) };
   const images = { ...(isRecord(inputLimits.images) ? inputLimits.images : {}) };
   const resize = { ...(isRecord(images.resize) ? images.resize : {}) };
@@ -38,11 +41,9 @@ export function withImageMaxBytes<T extends { inputLimits?: unknown }>(model: T,
   return next;
 }
 
-/** A whole number of bytes, at least 1; undefined for anything pi would refuse. */
+/** A whole number of bytes, at least 1; undefined for anything Claude Code would refuse. */
 export function parseImageMaxBytes(value: unknown): number | undefined {
-  const parsed = typeof value === "string"
-    ? (/^\d+$/.test(value.trim()) ? Number(value.trim()) : 0)
-    : value;
+  const parsed = typeof value === "string" ? (/^\d+$/.test(value.trim()) ? Number(value.trim()) : 0) : value;
   return typeof parsed === "number" && Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : undefined;
 }
 
@@ -70,7 +71,7 @@ export class ImageMaxBytesError extends Error {
   }
 }
 
-/** Throws for the first custom model whose limit pi would refuse. */
+/** Throws for the first custom model whose limit Claude Code would refuse. */
 export function checkImageMaxBytes(config: { providers?: unknown }): void {
   if (!isRecord(config.providers)) return;
   for (const [providerId, provider] of Object.entries(config.providers)) {

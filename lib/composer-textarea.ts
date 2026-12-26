@@ -1,7 +1,12 @@
 // The composer's textarea: replacing a range as typing would (undoable), pasted
 // links as Markdown, growing with its text, and keeping the caret in view.
 
-export function setTextareaRange(textarea: HTMLTextAreaElement, start: number, end: number, text: string): void {
+export function setTextareaRange(
+  textarea: HTMLTextAreaElement,
+  start: number,
+  end: number,
+  text: string,
+): void {
   textarea.setRangeText(text, start, end, "end");
   textarea.dispatchEvent(new Event("input", { bubbles: true }));
 }
@@ -71,7 +76,7 @@ export function replaceLinksWithMarkdown(
 }
 
 /**
- * The composer's height cap, as CSS. pi's TUI editor grows to 30% of the
+ * The composer's height cap, as CSS. Claude Code's terminal UI editor grows to 30% of the
  * terminal's rows (5 lines at least); the composer grows to 30% of the
  * viewport, never under 200 px. `--app-viewport-height` is the visual
  * viewport's height while a phone keyboard is open, so there the cap stays

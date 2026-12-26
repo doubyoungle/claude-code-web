@@ -378,7 +378,7 @@
   padding-left: 76px;
 }
 
-/* pi's entry labels on the turn, under its prompt: the accent the transcript's mark and the rail's node take. */
+/* Claude Code's entry labels on the turn, under its prompt: the accent the transcript's mark and the rail's node take. */
 .label {
   display: flex;
   align-items: center;

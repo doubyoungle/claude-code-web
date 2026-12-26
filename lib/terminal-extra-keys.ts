@@ -1,6 +1,16 @@
 export type TerminalExtraKey =
-  | "Escape" | "/" | "-" | "Home" | "ArrowUp" | "End" | "PageUp"
-  | "Tab" | "ArrowLeft" | "ArrowDown" | "ArrowRight" | "PageDown"
+  | "Escape"
+  | "/"
+  | "-"
+  | "Home"
+  | "ArrowUp"
+  | "End"
+  | "PageUp"
+  | "Tab"
+  | "ArrowLeft"
+  | "ArrowDown"
+  | "ArrowRight"
+  | "PageDown"
   | "Enter";
 
 export type TerminalModifier = "ctrl" | "alt";
@@ -18,11 +28,21 @@ export const TERMINAL_EXTRA_KEY_ROWS: readonly (readonly (TerminalExtraKey | Ter
 ];
 
 export const TERMINAL_REPEATING_KEYS: ReadonlySet<TerminalExtraKey> = new Set([
-  "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown",
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "PageUp",
+  "PageDown",
 ]);
 
 const CURSOR_FINALS: Partial<Record<TerminalExtraKey, string>> = {
-  ArrowUp: "A", ArrowDown: "B", ArrowRight: "C", ArrowLeft: "D", Home: "H", End: "F",
+  ArrowUp: "A",
+  ArrowDown: "B",
+  ArrowRight: "C",
+  ArrowLeft: "D",
+  Home: "H",
+  End: "F",
 };
 
 const TILDE_CODES: Partial<Record<TerminalExtraKey, number>> = { PageUp: 5, PageDown: 6 };
@@ -62,7 +82,7 @@ export function terminalExtraKeySequence(
   if (tilde) return modified ? `\x1b[${tilde};${modifierParam(modifiers)}~` : `\x1b[${tilde}~`;
   if (key === "Escape") return modifiers.alt ? "\x1b\x1b" : "\x1b";
   if (key === "Tab") return modifiers.alt ? "\x1b\t" : "\t";
-  // A terminal's Enter: CR, as xterm and pi's TUI read it.
+  // A terminal's Enter: CR, as xterm and Claude Code's terminal UI read it.
   if (key === "Enter") return modifiers.alt ? "\x1b\r" : "\r";
   return applyTerminalModifiers(key, modifiers);
 }

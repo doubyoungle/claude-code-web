@@ -39,22 +39,22 @@ export interface WorktreeInfo {
 }
 
 declare global {
-  var __piProjectCache: Map<string, { info: ProjectInfo; expiresAt: number }> | undefined;
-  var __piProjectRefresh: Map<string, Promise<ProjectInfo>> | undefined;
-  var __piProjectCacheGeneration: number | undefined;
+  var __claudeWebProjectCache: Map<string, { info: ProjectInfo; expiresAt: number }> | undefined;
+  var __claudeWebProjectRefresh: Map<string, Promise<ProjectInfo>> | undefined;
+  var __claudeWebProjectCacheGeneration: number | undefined;
 }
 
 const PROJECT_CACHE_TTL_MS = 60_000;
 
 function getProjectCache(): Map<string, { info: ProjectInfo; expiresAt: number }> {
-  if (!globalThis.__piProjectCache) globalThis.__piProjectCache = new Map();
-  return globalThis.__piProjectCache;
+  if (!globalThis.__claudeWebProjectCache) globalThis.__claudeWebProjectCache = new Map();
+  return globalThis.__claudeWebProjectCache;
 }
 
 export function invalidateProjectCache(): void {
-  globalThis.__piProjectCache?.clear();
-  globalThis.__piProjectCacheGeneration = (globalThis.__piProjectCacheGeneration ?? 0) + 1;
-  globalThis.__piProjectRefresh?.clear();
+  globalThis.__claudeWebProjectCache?.clear();
+  globalThis.__claudeWebProjectCacheGeneration = (globalThis.__claudeWebProjectCacheGeneration ?? 0) + 1;
+  globalThis.__claudeWebProjectRefresh?.clear();
 }
 
 async function git(cwd: string, args: string[], timeoutMs = 10_000): Promise<string> {
@@ -82,8 +82,11 @@ const TRANSIENT_SPAWN_CODES = new Set(["EMFILE", "ENFILE", "EAGAIN", "ENOMEM"]);
 function isTransientGitError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   const { code, killed, signal } = error as { code?: unknown; killed?: unknown; signal?: unknown };
-  return killed === true || (typeof signal === "string" && signal !== "")
-    || (typeof code === "string" && TRANSIENT_SPAWN_CODES.has(code));
+  return (
+    killed === true ||
+    (typeof signal === "string" && signal !== "") ||
+    (typeof code === "string" && TRANSIENT_SPAWN_CODES.has(code))
+  );
 }
 
 function realPathOrSelf(filePath: string): string {
@@ -109,7 +112,13 @@ async function repoRootFromCommonDir(commonDir: string): Promise<string> {
   // `.git` file points back counts: a git dir's config alone never moves the root.
   const candidates = [parent];
   try {
-    const configured = await git(commonDir, ["config", "--file", join(commonDir, "config"), "--get", "core.worktree"]);
+    const configured = await git(commonDir, [
+      "config",
+      "--file",
+      join(commonDir, "config"),
+      "--get",
+      "core.worktree",
+    ]);
     if (configured) candidates.unshift(resolve(commonDir, configured));
   } catch {
     // Not set (a bare clone), or unreadable.
@@ -117,7 +126,8 @@ async function repoRootFromCommonDir(commonDir: string): Promise<string> {
   for (const candidate of candidates) {
     try {
       const match = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(join(candidate, ".git"), "utf8"));
-      if (match && samePath(realPathOrSelf(resolve(candidate, match[1])), realPathOrSelf(commonDir))) return candidate;
+      if (match && samePath(realPathOrSelf(resolve(candidate, match[1])), realPathOrSelf(commonDir)))
+        return candidate;
     } catch {
       // No `.git` file there (a `.git` directory belongs to another repo).
     }
@@ -126,11 +136,17 @@ async function repoRootFromCommonDir(commonDir: string): Promise<string> {
 }
 
 const projectFallback = (cwd: string): ProjectInfo => ({
-  projectRoot: cwd, branch: null, isWorktree: false, isTopLevel: false,
+  projectRoot: cwd,
+  branch: null,
+  isWorktree: false,
+  isTopLevel: false,
 });
 
 function pathExists(filePath: string): Promise<boolean> {
-  return access(filePath).then(() => true, () => false);
+  return access(filePath).then(
+    () => true,
+    () => false,
+  );
 }
 
 const realpathAsync = promisify(realpath);
@@ -148,8 +164,11 @@ function checkInferredRepo(repoRoot: string): Promise<string | null> {
   const current = inferredRepoChecks.get(repoRoot);
   if (current) return current;
   const task = (async () => {
-    const isRepo = await pathExists(join(repoRoot, ".git"))
-      || (await Promise.all(["HEAD", "objects", "refs"].map((name) => pathExists(join(repoRoot, name))))).every(Boolean);
+    const isRepo =
+      (await pathExists(join(repoRoot, ".git"))) ||
+      (await Promise.all(["HEAD", "objects", "refs"].map((name) => pathExists(join(repoRoot, name))))).every(
+        Boolean,
+      );
     return isRepo ? realPathOrSelfAsync(repoRoot) : null;
   })().finally(() => inferredRepoChecks.delete(repoRoot));
   inferredRepoChecks.set(repoRoot, task);
@@ -159,14 +178,14 @@ function checkInferredRepo(repoRoot: string): Promise<string | null> {
 // A repository's worktree folder is its own path plus this; `removedWorktreeRepo()` strips it back.
 const DEFAULT_WORKTREE_BASE_SUFFIX = "-worktrees";
 
-/** `PI_WEB_WORKTREE_BASE_SUFFIX`; blank falls back to the default. */
+/** `CLAUDE_WEB_WORKTREE_BASE_SUFFIX`; blank falls back to the default. */
 function worktreeBaseSuffix(): string {
-  return process.env.PI_WEB_WORKTREE_BASE_SUFFIX?.trim() || DEFAULT_WORKTREE_BASE_SUFFIX;
+  return process.env.CLAUDE_WEB_WORKTREE_BASE_SUFFIX?.trim() || DEFAULT_WORKTREE_BASE_SUFFIX;
 }
 
 async function inferRemovedWorktreeAsync(cwd: string): Promise<ProjectInfo | null> {
   const repoRoot = removedWorktreeRepo(cwd);
-  const projectRoot = repoRoot && await checkInferredRepo(repoRoot);
+  const projectRoot = repoRoot && (await checkInferredRepo(repoRoot));
   return projectRoot ? { projectRoot, branch: basename(cwd), isWorktree: true, isTopLevel: true } : null;
 }
 
@@ -188,7 +207,7 @@ function removedWorktreeRepo(cwd: string): string | null {
  * Inference is by that naming convention and a sibling that is a repository
  * (`<repoRoot>/.git`, or a bare clone), never by `git worktree list`: `git worktree remove`
  * deletes the directory *and* its admin entry, so nothing survives to ask. It names one
- * folder and nothing else — the parent of the cwd with `PI_WEB_WORKTREE_BASE_SUFFIX` stripped.
+ * folder and nothing else — the parent of the cwd with `CLAUDE_WEB_WORKTREE_BASE_SUFFIX` stripped.
  * `/api/models`, which answers *for* such a cwd, takes the repo as just another cwd and
  * re-checks it against the allowed roots itself. `resolveProject()` asks the same
  * question without blocking (`inferRemovedWorktreeAsync()`).
@@ -197,8 +216,9 @@ export function inferRemovedWorktree(cwd: string): ProjectInfo | null {
   const repoRoot = removedWorktreeRepo(cwd);
   if (!repoRoot) return null;
   // A bare clone has no `.git`; git takes HEAD, objects/ and refs/ for a git dir.
-  const isRepo = existsSync(join(repoRoot, ".git"))
-    || ["HEAD", "objects", "refs"].every((name) => existsSync(join(repoRoot, name)));
+  const isRepo =
+    existsSync(join(repoRoot, ".git")) ||
+    ["HEAD", "objects", "refs"].every((name) => existsSync(join(repoRoot, name)));
   if (!isRepo) return null;
   return { projectRoot: realPathOrSelf(repoRoot), branch: basename(cwd), isWorktree: true, isTopLevel: true };
 }
@@ -233,19 +253,19 @@ export async function resolveProject(cwd: string): Promise<ProjectInfo> {
     return await task;
   } catch (error) {
     // A transient failure must not pin a phantom project identity.
-    console.error(`[pi-web] resolveProject: git failed for ${cwd}, not cached: ${errorMessage(error)}`);
+    console.error(`[claude-web] resolveProject: git failed for ${cwd}, not cached: ${errorMessage(error)}`);
     return projectFallback(cwd);
   }
 }
 
 function refreshProject(cwd: string): Promise<ProjectInfo> {
-  const inflight = (globalThis.__piProjectRefresh ??= new Map<string, Promise<ProjectInfo>>());
+  const inflight = (globalThis.__claudeWebProjectRefresh ??= new Map<string, Promise<ProjectInfo>>());
   const current = inflight.get(cwd);
   if (current) return current;
-  const generation = globalThis.__piProjectCacheGeneration ?? 0;
+  const generation = globalThis.__claudeWebProjectCacheGeneration ?? 0;
   const task = resolveProjectUncached(cwd)
     .then((info) => {
-      if ((globalThis.__piProjectCacheGeneration ?? 0) === generation) {
+      if ((globalThis.__claudeWebProjectCacheGeneration ?? 0) === generation) {
         getProjectCache().set(cwd, { info, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
       }
       return info;
@@ -257,7 +277,13 @@ function refreshProject(cwd: string): Promise<ProjectInfo> {
   return task;
 }
 
-const REPOSITORY_PATH_ARGS = ["rev-parse", "--path-format=absolute", "--git-common-dir", "--git-dir", "--show-toplevel"];
+const REPOSITORY_PATH_ARGS = [
+  "rev-parse",
+  "--path-format=absolute",
+  "--git-common-dir",
+  "--git-dir",
+  "--show-toplevel",
+];
 
 /** git's refusal of `HEAD` as a revision: a branch with no commit yet (a fresh `git init`). */
 function isUnbornHeadError(error: unknown): boolean {
@@ -285,7 +311,7 @@ async function readRepositoryAndBranch(cwd: string): Promise<string[]> {
 async function resolveProjectUncached(cwd: string): Promise<ProjectInfo> {
   let info: ProjectInfo;
   try {
-    if (!await pathExists(cwd)) {
+    if (!(await pathExists(cwd))) {
       return (await inferRemovedWorktreeAsync(cwd)) ?? projectFallback(cwd);
     }
     const [commonDirRaw, gitDirRaw, toplevelRaw, ref] = await readRepositoryAndBranch(cwd);
@@ -319,7 +345,10 @@ async function resolveProjectUncached(cwd: string): Promise<ProjectInfo> {
     // back the same way. A `.git` directory is a repository of its own, never
     // a linked worktree, however git refused it (dubious ownership, damage).
     if (isTransientGitError(error)) throw error;
-    const ownRepository = await lstat(join(cwd, ".git")).then((s) => s.isDirectory(), () => false);
+    const ownRepository = await lstat(join(cwd, ".git")).then(
+      (s) => s.isDirectory(),
+      () => false,
+    );
     info = (ownRepository ? null : await inferRemovedWorktreeAsync(cwd)) ?? projectFallback(cwd);
   }
 
@@ -341,7 +370,9 @@ async function getRepoRoot(cwd: string): Promise<string> {
 }
 
 /** Every worktree git has registered, `missing` when it is prunable or its folder is gone. */
-async function listRegisteredWorktrees(cwd: string): Promise<{ path: string; branch: string | null; missing: boolean }[]> {
+async function listRegisteredWorktrees(
+  cwd: string,
+): Promise<{ path: string; branch: string | null; missing: boolean }[]> {
   const out = await git(cwd, ["worktree", "list", "--porcelain"]);
   const worktrees: { path: string; branch: string | null; missing: boolean }[] = [];
   let current: { path: string; branch?: string; prunable?: boolean } | null = null;
@@ -365,7 +396,10 @@ async function listRegisteredWorktrees(cwd: string): Promise<{ path: string; bra
     } else if (line.trim() === "bare" && current && worktrees.length === 0) {
       mainIsBare = true;
     } else if (line.startsWith("branch ") && current) {
-      current.branch = line.slice("branch ".length).trim().replace(/^refs\/heads\//, "");
+      current.branch = line
+        .slice("branch ".length)
+        .trim()
+        .replace(/^refs\/heads\//, "");
     } else if (line.startsWith("prunable") && current) {
       current.prunable = true;
     } else if (line.trim() === "") {
@@ -377,10 +411,13 @@ async function listRegisteredWorktrees(cwd: string): Promise<{ path: string; bra
   // not the checkout that holds the files. A checkout holds a `.git`: no git run.
   const [main] = worktrees;
   if (main && !mainIsBare && !existsSync(join(main.path, ".git"))) {
-    const commonDir = toNativePath(await git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]));
+    const commonDir = toNativePath(
+      await git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]),
+    );
     if (samePath(main.path, commonDir)) {
       const checkout = await repoRootFromCommonDir(commonDir);
-      if (!samePath(checkout, commonDir)) Object.assign(main, { path: checkout, missing: !existsSync(checkout) });
+      if (!samePath(checkout, commonDir))
+        Object.assign(main, { path: checkout, missing: !existsSync(checkout) });
     }
   }
   return worktrees;
@@ -444,10 +481,16 @@ function sanitizeBranchForDir(branch: string): string {
  * `git worktree prune` clears the entry (never run here).
  */
 export class WorktreeBranchInUseError extends Error {
-  constructor(readonly branch: string, readonly worktreePath: string, readonly missing: boolean) {
-    super(missing
-      ? `Branch '${branch}' belongs to a worktree whose folder is gone: ${worktreePath}; git worktree prune clears it`
-      : `Branch '${branch}' is already checked out at ${worktreePath}`);
+  constructor(
+    readonly branch: string,
+    readonly worktreePath: string,
+    readonly missing: boolean,
+  ) {
+    super(
+      missing
+        ? `Branch '${branch}' belongs to a worktree whose folder is gone: ${worktreePath}; git worktree prune clears it`
+        : `Branch '${branch}' is already checked out at ${worktreePath}`,
+    );
   }
 }
 
@@ -459,7 +502,7 @@ export async function addWorktree(cwd: string, branch: string): Promise<{ path: 
   if (!dirName) throw new Error(`Invalid branch name: ${branch}`);
 
   const repoRoot = await getRepoRoot(cwd);
-  // Before the folder check: a branch pi-web already made a worktree for also
+  // Before the folder check: a branch claude-web already made a worktree for also
   // has its folder, and the answer is where that checkout is, not the folder.
   // Missing entries too: a deleted folder's entry still holds the branch.
   const holder = (await listRegisteredWorktrees(repoRoot)).find((worktree) => worktree.branch === trimmed);

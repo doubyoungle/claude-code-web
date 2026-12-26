@@ -18,13 +18,16 @@ export type FontPreferences = Record<FontKind, string> & Record<`${FontKind}Weig
 export const FONT_FAMILY_MAX_LENGTH = 500;
 export const FONT_WEIGHT_DEFAULT: FontWeight = 400;
 export const FONT_STORAGE_KEYS: Record<keyof FontPreferences, string> = {
-  ui: "pi-ui-font-family",
-  mono: "pi-mono-font-family",
-  uiWeight: "pi-ui-font-weight",
-  monoWeight: "pi-mono-font-weight",
+  ui: "claude-ui-font-family",
+  mono: "claude-mono-font-family",
+  uiWeight: "claude-ui-font-weight",
+  monoWeight: "claude-mono-font-weight",
 };
 export const DEFAULT_FONT_PREFERENCES: FontPreferences = {
-  ui: "", mono: "", uiWeight: FONT_WEIGHT_DEFAULT, monoWeight: FONT_WEIGHT_DEFAULT,
+  ui: "",
+  mono: "",
+  uiWeight: FONT_WEIGHT_DEFAULT,
+  monoWeight: FONT_WEIGHT_DEFAULT,
 };
 
 /** Missing, malformed or unsupported weights keep the original Regular (400). */
@@ -39,8 +42,16 @@ export function readFontPreference(value: unknown): string {
 }
 
 const GENERIC_FAMILIES = new Set([
-  "serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui",
-  "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded",
+  "serif",
+  "sans-serif",
+  "monospace",
+  "cursive",
+  "fantasy",
+  "system-ui",
+  "ui-serif",
+  "ui-sans-serif",
+  "ui-monospace",
+  "ui-rounded",
 ]);
 
 /**
@@ -49,13 +60,18 @@ const GENERIC_FAMILIES = new Set([
  * Optional enclosing quotes are accepted; commas always separate names.
  */
 export function fontFamilyCss(value: unknown): string {
-  return readFontPreference(value).split(",").flatMap((part) => {
-    let name = part.trim().replace(/\s+/g, " ");
-    const quoted = name.length >= 2 && (name[0] === '"' || name[0] === "'") && name.endsWith(name[0]);
-    if (quoted) name = name.slice(1, -1).trim();
-    if (!name) return [];
-    return [!quoted && GENERIC_FAMILIES.has(name.toLowerCase()) ? name.toLowerCase() : JSON.stringify(name)];
-  }).join(", ");
+  return readFontPreference(value)
+    .split(",")
+    .flatMap((part) => {
+      let name = part.trim().replace(/\s+/g, " ");
+      const quoted = name.length >= 2 && (name[0] === '"' || name[0] === "'") && name.endsWith(name[0]);
+      if (quoted) name = name.slice(1, -1).trim();
+      if (!name) return [];
+      return [
+        !quoted && GENERIC_FAMILIES.has(name.toLowerCase()) ? name.toLowerCase() : JSON.stringify(name),
+      ];
+    })
+    .join(", ");
 }
 
 /** Custom names come first, but unavailable fonts retain the original fallback stack. */

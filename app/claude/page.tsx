@@ -1,0 +1,1497 @@
+"use client";
+
+import { useEffectEvent, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Panels } from "./Panels";
+import { ComposerTools, useMentions } from "./ComposerTools";
+import { SessionActions, type SessionUiAction } from "./SessionActions";
+import { Settings } from "./Settings";
+import { useAttachments, MessageAttachments } from "./Attachments";
+import { useSlashCommands } from "./SlashCommands";
+import { pendingTask, type TaskInfo, type TaskSnapshot } from "./task-types";
+const labels = {
+  running: "运行中",
+  approval: "待审批",
+  stopping: "停止中",
+  completed: "已完成",
+  failed: "失败",
+  stopped: "已停止",
+};
+import { useClaudeSync } from "./useClaudeSync";
+import { MessageView } from "@/components/MessageView";
+import { ChatMinimap, useMessageRefs } from "@/components/ChatMinimap";
+import { MobileMinimap } from "@/components/MobileMinimap";
+import { DirectoryPicker } from "@/components/DirectoryPicker";
+import { useChatAppearance } from "@/hooks/useChatAppearance";
+import { useEnterSendMode } from "@/hooks/useEnterSendMode";
+import { useIsMobile } from "@/hooks/useIsMobile";
+import { useResizablePanel } from "@/hooks/useResizablePanel";
+import { useScrollbarVisibility } from "@/hooks/useScrollbarVisibility";
+import { formatShortRelativeTime } from "@/lib/i18n/format";
+import { revealHiddenCharacters } from "@/lib/mcp-server-display";
+import { getTurnAnchors, hasTurnRef } from "@/lib/message-display";
+import { openStackedDialog } from "@/lib/stacked-dialog";
+import type { AgentMessage } from "@/lib/types";
+import { TaskProgress } from "./TaskProgress";
+import { MessageActions } from "./MessageActions";
+import { ToolCard } from "./ToolCard";
+import { Approval } from "./Approval";
+import type { ClaudeTool, ClaudeApproval, Message } from "./types";
+import {
+  ChangesIcon,
+  ChevronIcon,
+  CopyIcon,
+  FolderIcon,
+  FolderOpenIcon,
+  ClockIcon,
+  PinIcon,
+  PlusIcon,
+  RefreshIcon,
+  SearchIcon,
+  SpinnerIcon,
+  TerminalIcon,
+} from "@/components/SidebarIcons";
+import { I18nProvider } from "@/hooks/useI18n";
+import { useTheme } from "@/hooks/useTheme";
+import { useViewportHeight } from "@/hooks/useViewportHeight";
+import { copyText } from "@/lib/clipboard";
+import { quoteShellWord } from "@/lib/shell-words";
+import styles from "./page.module.css";
+
+type Session = { sessionId: string; summary: string; cwd: string; lastModified: number };
+type ClaudeUiState = { pinned: string[]; archived: string[] };
+type SearchResult = {
+  sessionId: string;
+  cwd: string;
+  summary: string;
+  kind: "user" | "assistant" | "tool" | "project" | "title";
+  uuid?: string;
+  toolUseId?: string;
+  snippet: string;
+  score: number;
+  lastModified: number;
+};
+type Usage = { used: number; total?: number; model?: string };
+type PanelTab = "files" | "git" | "terminal";
+type StreamEvent = {
+  usage?: Usage;
+  id?: string;
+  cwd?: string;
+  delta?: string;
+  approval?: ClaudeApproval | null;
+  tool?: ClaudeTool;
+};
+type Catalog = {
+  sessions: Session[];
+  tasks?: TaskInfo[];
+  uiState?: ClaudeUiState;
+  defaultCwd: string;
+  version: string;
+  models?: string[];
+  defaultModel?: string;
+  defaultEffort?: string;
+};
+const headers = { "x-claude-web": "1" };
+const maxSidebar = () => window.innerWidth - 450;
+const emptyStream = () => null;
+const noHistory = () => {};
+
+// Only streaming rows change identity. Preserve references for memoized Claude Web rows.
+const cachedRows = new WeakMap<Message, AgentMessage>();
+function asPiMessage(message: Message): AgentMessage {
+  const cached = cachedRows.get(message);
+  if (cached) return cached;
+  const { tool, text } = message;
+  const row: AgentMessage =
+    message.role === "user" && !tool
+      ? { role: "user", content: text }
+      : {
+          role: "assistant",
+          model: "Claude Code",
+          provider: "anthropic",
+          content: tool
+            ? [{ type: "toolCall", toolCallId: tool.id, toolName: tool.name, input: tool.input }]
+            : [{ type: "text", text }],
+        };
+  cachedRows.set(message, row);
+  return row;
+}
+const modelNames = { "anthropic:Claude Code": "Claude Code" };
+const searchKindLabels: Record<SearchResult["kind"], string> = {
+  user: "用户",
+  assistant: "Claude",
+  tool: "工具",
+  project: "项目",
+  title: "标题",
+};
+
+function highlightSearch(text: string, query: string) {
+  const terms = [...new Set(query.toLocaleLowerCase().split(/\s+/).filter(Boolean))].sort(
+    (a, b) => b.length - a.length,
+  );
+  if (!terms.length) return text;
+  const expression = new RegExp(
+    "(" + terms.map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")",
+    "gi",
+  );
+  return text.split(expression).map((part, index) => (index % 2 ? <mark key={index}>{part}</mark> : part));
+}
+
+function TrustProject({ cwd, close }: { cwd: string; close: (accept: boolean) => void }) {
+  const dialog = useRef<HTMLDivElement>(null);
+  const cancel = useRef(close);
+  useEffect(() => openStackedDialog(document, dialog.current, () => cancel.current(false)), []);
+  return (
+    <div className="project-trust-backdrop motion-open-backdrop">
+      <div
+        className="project-trust-dialog motion-open-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="trust-title"
+        ref={dialog}
+        tabIndex={-1}
+      >
+        <div className="project-trust-body">
+          <div className="project-trust-content">
+            <div className="project-trust-title" id="trust-title">
+              信任此项目并启用工具？
+            </div>
+            <code className="project-trust-path">{revealHiddenCharacters(cwd)}</code>
+            <p className="project-trust-text">
+              Claude Code 将加载项目配置，Hooks 可能执行本机命令。项目内读取遵循 CLI
+              权限规则，可自动进行。Claude 可委派子代理，可能产生额外用量。Bash、Edit 和 Write 需要逐次确认。
+            </p>
+            <p className="project-trust-text">仅在当前页面信任这个目录，刷新后需要重新确认。</p>
+          </div>
+        </div>
+        <div className="project-trust-footer">
+          <button className="project-trust-button" onClick={() => close(false)}>
+            保持纯对话
+          </button>
+          <button className="project-trust-button is-primary" onClick={() => close(true)}>
+            信任并启用工具
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+async function request(path = "", options?: RequestInit) {
+  const res = await fetch("/api/claude" + path, { cache: "no-store", headers, ...options });
+  if (!res.ok) throw Error((await res.json()).error || "无法连接本地服务");
+  return res;
+}
+
+async function receive(res: Response, onEvent: (event: StreamEvent) => void) {
+  if (!res.body) throw Error("未收到回复");
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) throw Error("连接中断，请刷新会话查看已保存的消息");
+    const lines = (buffer + value).split("\n");
+    buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      const event = JSON.parse(line);
+      if (event.error) throw Error(event.error);
+      onEvent(event);
+      if (event.done) return;
+    }
+  }
+}
+
+export default function ClaudePage() {
+  return (
+    <I18nProvider waitForLocale>
+      <Workspace />
+    </I18nProvider>
+  );
+}
+
+function Workspace() {
+  useViewportHeight();
+  const mobile = useIsMobile();
+  const appearance = useChatAppearance();
+  const sendMode = useEnterSendMode();
+  const sidebarWidth = useRef(288);
+  const panel = useResizablePanel({
+    ariaLabel: "会话栏宽度",
+    cssVariable: "--claude-sidebar",
+    defaultWidth: 288,
+    getMaxWidth: maxSidebar,
+    growthDirection: "right",
+    minWidth: 230,
+    maxWidth: 560,
+    storageKey: "claude-sidebar-width",
+    widthRef: sidebarWidth,
+    persistClamp: false,
+  });
+  const { isDark, setThemePreference } = useTheme();
+  const [catalog, setCatalog] = useState<Catalog>();
+  const [cwd, setCwd] = useState("");
+  const [id, setId] = useState("");
+  const [baseMessages, setMessages] = useState<Message[]>([]);
+  const [activePanel, setActivePanel] = useState<PanelTab | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [model, setModel] = useState("");
+  const [effort, setEffort] = useState("");
+  const [plan, setPlan] = useState(false);
+  const [savedUsage, setUsage] = useState<Usage>();
+  const [draft, setDraft] = useState("");
+  const [search, setSearch] = useState("");
+  const [pinned, setPinned] = useState<Set<string>>(() => new Set());
+  const [archived, setArchived] = useState<Set<string>>(() => new Set());
+  const [showArchived, setShowArchived] = useState(false);
+  const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
+  const [searchTruncated, setSearchTruncated] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState("");
+  const [located, setLocated] = useState("");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [sidebar, setSidebar] = useState<boolean>();
+  const [error, setError] = useState("");
+  const [reading, setReading] = useState(false);
+  const [submitting, setRunning] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [legacyApproval, setApproval] = useState<ClaudeApproval | null>(null);
+  const [showTrust, setShowTrust] = useState(false);
+  const [trustedPath, setTrustedPath] = useState<string>();
+  const [picker, setPicker] = useState(false);
+  const [away, setAway] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const trusted = !!cwd && trustedPath === cwd;
+  const drafts = useRef(new Map<string, string>());
+  const draftKey = id || "new:" + cwd;
+  const abort = useRef<AbortController | null>(null);
+  const transcript = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const composition = useRef(-Infinity);
+  const searchField = useRef<HTMLInputElement>(null);
+  const [tasks, setTasks] = useState<TaskInfo[]>([]);
+  const [live, setLive] = useState<TaskSnapshot>();
+  const [tasksOpen, setTasksOpen] = useState(false);
+  const [deferred, setDeferred] = useState("");
+  const [planRequested, setPlanRequested] = useState(false);
+  const selected = tasks.find((t) => t.id === id);
+  const activeTask = selected && !selected.ended ? selected : undefined;
+  const snapshot = live && live.id === id && live.runId === activeTask?.runId ? live : undefined;
+  const running = submitting || !!activeTask;
+  const usage = snapshot?.usage ?? savedUsage;
+  const approval = snapshot?.approval ?? legacyApproval;
+  const messages = useMemo(
+    () => (snapshot ? [...baseMessages, ...snapshot.turn] : baseMessages),
+    [baseMessages, snapshot],
+  );
+  const rows = useMemo(() => messages.map(asPiMessage), [messages]);
+  const anchors = useMemo(() => getTurnAnchors(rows), [rows]);
+  // useTurnNavigation consumes a dense list of visible anchors and assistant rows.
+  const navigation = useMemo(() => {
+    let count = 0;
+    const indices = rows.map((row, i) => (hasTurnRef(row, anchors[i]) ? count++ : -1));
+    return { indices, count };
+  }, [rows, anchors]);
+  const messageRefs = useMessageRefs(navigation.count);
+  const hasTurns = anchors.includes(true);
+  const minimap = !mobile && hasTurns;
+  const [directoryOpen, setDirectoryOpen] = useState(false);
+  const navigationProps = {
+    messages: rows,
+    getStreamingMessage: emptyStream,
+    scrollContainer: transcript,
+    messageRefs,
+    onRevealHistory: noHistory,
+    turnsBefore: 0,
+    turnAnchors: anchors,
+  };
+  const prompts = useMemo(
+    () => [...new Set(messages.filter((m) => m.role === "user" && !m.tool).map((m) => m.text))].reverse(),
+    [messages],
+  );
+  useScrollbarVisibility(transcript);
+
+  async function refresh(signal?: AbortSignal) {
+    const data: Catalog = await (await request("", { signal })).json();
+    if (signal?.aborted) return;
+    setCatalog(data);
+    if (data.uiState) {
+      setPinned(new Set(data.uiState.pinned ?? []));
+      setArchived(new Set(data.uiState.archived ?? []));
+    }
+    setCwd((prev) => prev || data.defaultCwd);
+    return data;
+  }
+
+  useEffect(() => {
+    document.title = "Claude Code · Claude Web";
+    const initial = new AbortController();
+    const { signal } = initial;
+    const selected = new URLSearchParams(location.hash.slice(1)).get("session");
+    void refresh(signal)
+      .then(async (data) => {
+        const pending = data?.tasks?.find((t) => t.id === selected && !t.ended);
+        const saved =
+          data?.sessions.find((item) => item.sessionId === selected) ??
+          (pending && { sessionId: pending.id, cwd: pending.cwd });
+        if (!saved || signal.aborted) return;
+        setReading(true);
+        const path = "?" + new URLSearchParams({ id: saved.sessionId, cwd: saved.cwd });
+        const history = await (await request(path, { signal })).json();
+        if (signal.aborted) return;
+        setId(saved.sessionId);
+        setCwd(saved.cwd);
+        setMessages(history.messages);
+        setUsage(history.usage);
+      })
+      .catch((e) => {
+        if (!signal.aborted) setError(e.message);
+      })
+      .finally(() => {
+        if (!signal.aborted) setReading(false);
+      });
+    return () => {
+      initial.abort();
+      abort.current?.abort();
+    };
+  }, []);
+
+  const stopSelected = useEffectEvent(() => stop());
+  useEffect(() => {
+    const keys = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || showTrust || picker || (mobile && directoryOpen))
+        return;
+      if (event.key === "Escape") {
+        if (historyOpen) setHistoryOpen(false);
+        else if (!approval && !document.querySelector("dialog[open]") && !activePanel) stopSelected();
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k" && !approval) {
+        event.preventDefault();
+        setSidebar(true);
+        requestAnimationFrame(() => searchField.current?.focus());
+      }
+    };
+    window.addEventListener("keydown", keys);
+    return () => window.removeEventListener("keydown", keys);
+  }, [showTrust, picker, approval, historyOpen, mobile, directoryOpen, activePanel]);
+
+  useEffect(() => {
+    if (!submitting) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    const stop = () => abort.current?.abort();
+    window.addEventListener("beforeunload", warn);
+    window.addEventListener("pagehide", stop);
+    window.addEventListener("offline", stop);
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+      window.removeEventListener("pagehide", stop);
+      window.removeEventListener("offline", stop);
+    };
+  }, [submitting]);
+
+  useEffect(() => {
+    if (follow.current && transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
+  }, [messages, approval]);
+
+  useEffect(() => {
+    if (input.current) {
+      input.current.style.height = "auto";
+      input.current.style.height = input.current.scrollHeight + "px";
+    }
+  }, [draft]);
+
+  useEffect(() => {
+    const query = search.trim();
+    if (query.length < 2) {
+      setSearchResults([]);
+      setSearchTruncated(false);
+      setSearching(false);
+      setSearchError("");
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      setSearching(true);
+      setSearchError("");
+      const path = "/search?" + new URLSearchParams({ q: query, archived: showArchived ? "1" : "0" });
+      void request(path, { signal: controller.signal })
+        .then((response) => response.json())
+        .then((data: { matches?: SearchResult[]; truncated?: boolean }) => {
+          if (controller.signal.aborted) return;
+          setSearchResults(Array.isArray(data.matches) ? data.matches : []);
+          setSearchTruncated(data.truncated === true);
+        })
+        .catch((reason: Error) => {
+          if (controller.signal.aborted) return;
+          setSearchResults([]);
+          setSearchTruncated(false);
+          setSearchError(reason.message);
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setSearching(false);
+        });
+    }, 220);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [search, showArchived, archived, refreshKey]);
+
+  useEffect(() => {
+    if (!located) return;
+    const frame = requestAnimationFrame(() => {
+      const target = [
+        ...(transcript.current?.querySelectorAll<HTMLElement>("[data-claude-locator]") ?? []),
+      ].find((element) => element.dataset.claudeLocator === located);
+      if (!target) return;
+      follow.current = false;
+      setAway(true);
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+    const clear = setTimeout(() => setLocated(""), 2400);
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(clear);
+    };
+  }, [located, id, reading]);
+
+  const busy = running || reading;
+  const navigating = submitting || reading;
+  const attachments = useAttachments(draftKey, busy);
+  async function taskAction(task: TaskInfo) {
+    try {
+      await request("/tasks", {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ action: task.ended ? "dismiss" : "stop", id: task.id, runId: task.runId }),
+      });
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+  function adoptTask(task: TaskInfo) {
+    setTasks((prev) => [
+      prev.find((item) => item.runId === task.runId) ?? task,
+      ...prev.filter((item) => item.id !== task.id),
+    ]);
+    setLive({ id: task.id, runId: task.runId, turn: [] });
+    setId(task.id);
+    rememberSession(task.id);
+    setCwd(task.cwd);
+    if (trusted) setTrustedPath(task.cwd);
+  }
+  function stop() {
+    if (activeTask) void taskAction(activeTask);
+    else abort.current?.abort();
+  }
+  const slash = useSlashCommands({
+    cwd,
+    trusted,
+    draft,
+    setDraft,
+    input,
+    disabled: busy || picker || showTrust,
+    onLocal(name, args) {
+      switch (name) {
+        case "new":
+        case "clear":
+          if (!id) attachments.clear();
+          void open("", cwd, true);
+          break;
+        case "resume":
+          setSidebar(true);
+          requestAnimationFrame(() => searchField.current?.focus());
+          break;
+        case "tasks":
+          setSidebar(true);
+          setTasksOpen(true);
+          break;
+        case "terminal":
+          setActivePanel("terminal");
+          break;
+        case "context":
+          window.alert(
+            usage
+              ? "上下文已使用 " + usage.used + " / " + (usage.total ?? "未知") + " tokens"
+              : "当前会话暂无上下文用量",
+          );
+          break;
+        case "plan":
+          if (trusted) setPlan(!plan);
+          else {
+            setPlanRequested(true);
+            setShowTrust(true);
+          }
+          break;
+        case "model":
+          if (args) setModel(args === "default" ? "" : args);
+          else document.querySelector<HTMLElement>('[aria-label="模型"]')?.click();
+          break;
+        case "effort": {
+          const select = document.querySelector<HTMLSelectElement>('select[aria-label="Effort"]');
+          if (!args) {
+            select?.focus();
+            try {
+              select?.showPicker();
+            } catch {}
+          } else if (args === "default" || Array.from(select?.options ?? []).some((o) => o.value === args))
+            setEffort(args === "default" ? "" : args);
+          else setError("不支持的 Effort 等级");
+          break;
+        }
+      }
+    },
+  });
+  const mentions = useMentions(cwd, draft, setDraft, input, busy || picker || showTrust);
+  const [syncIssue, setSyncIssue] = useState(false);
+  const connected = useClaudeSync({
+    id,
+    cwd,
+    busy,
+    onTasks(update) {
+      setTasks((prev) =>
+        prev.length === update.tasks.length &&
+        prev.every(
+          (t, i) =>
+            t.runId === update.tasks[i].runId &&
+            t.status === update.tasks[i].status &&
+            t.error === update.tasks[i].error,
+        )
+          ? prev
+          : update.tasks,
+      );
+      setLive(update.live);
+    },
+    onList(signal) {
+      void refresh(signal)
+        .then(() => {
+          if (!signal.aborted) setSyncIssue(false);
+        })
+        .catch(() => {
+          if (!signal.aborted) setSyncIssue(true);
+        });
+    },
+    onHistory(signal) {
+      if (!id) return;
+      const query = "?" + new URLSearchParams({ id, cwd });
+      void request(query, { signal })
+        .then((res) => res.json())
+        .then((data) => {
+          if (signal.aborted || abort.current) return;
+          setMessages(data.messages);
+          setUsage(data.usage);
+          setRefreshKey((v) => v + 1);
+        })
+        .catch(() => {
+          if (!signal.aborted) setSyncIssue(true);
+        });
+    },
+  });
+  const current = catalog?.sessions.find((session) => session.sessionId === id);
+  const archivedCount = useMemo(
+    () => (catalog?.sessions ?? []).filter((session) => archived.has(session.sessionId)).length,
+    [archived, catalog],
+  );
+  const groups = useMemo(() => {
+    const groups = new Map<string, Session[]>();
+    const sessions = (catalog?.sessions ?? []).filter(
+      (session) => archived.has(session.sessionId) === showArchived,
+    );
+    if (!showArchived)
+      for (const t of tasks)
+        if (!t.ended && !sessions.some((s) => s.sessionId === t.id))
+          sessions.unshift({ sessionId: t.id, cwd: t.cwd, summary: t.summary, lastModified: t.started });
+    const needle = search.trim().toLowerCase();
+    for (const item of sessions) {
+      if (![item.cwd, item.summary, item.sessionId].join(" ").toLowerCase().includes(needle)) continue;
+      if (!groups.has(item.cwd)) groups.set(item.cwd, []);
+      groups.get(item.cwd)!.push(item);
+    }
+    for (const items of groups.values())
+      items.sort(
+        (a, b) =>
+          Number(pinned.has(b.sessionId)) - Number(pinned.has(a.sessionId)) ||
+          b.lastModified - a.lastModified,
+      );
+    return groups;
+  }, [archived, catalog, pinned, search, showArchived, tasks]);
+
+  async function changeUiState(action: SessionUiAction, key: string) {
+    const response = await request("/ui-state", {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ action, id: key }),
+    });
+    const state: ClaudeUiState = await response.json();
+    setPinned(new Set(state.pinned ?? []));
+    setArchived(new Set(state.archived ?? []));
+  }
+
+  async function open(nextId: string, path: string, force = false, locate?: string) {
+    if (navigating) return;
+    if (!force && !nextId && !id && draft.trim() && !window.confirm("清空当前草稿并新建会话？")) return;
+    setReading(true);
+    setError("");
+    try {
+      const data = nextId
+        ? await (await request("?" + new URLSearchParams({ id: nextId, cwd: path }))).json()
+        : { messages: [] };
+      if (nextId !== id) {
+        if (force) drafts.current.delete(draftKey);
+        else drafts.current.set(draftKey, draft);
+        setDraft(drafts.current.get(nextId || "new:" + path) || "");
+      } else if (!nextId) setDraft("");
+      if (path !== cwd) {
+        setTrustedPath(undefined);
+        setPlan(false);
+        setActivePanel(null);
+      }
+      setHistoryOpen(false);
+      setCopied(false);
+      setDeferred("");
+      setId(nextId);
+      rememberSession(nextId);
+      setCwd(path);
+      follow.current = true;
+      setAway(false);
+      setMessages(data.messages);
+      setUsage(data.usage);
+      setLocated(locate ?? "");
+      if (matchMedia("(max-width: 720px)").matches) setSidebar(false);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setReading(false);
+    }
+  }
+
+  async function openSearchResult(result: SearchResult) {
+    const locator =
+      result.kind === "tool" && result.toolUseId
+        ? "tool:" + result.toolUseId
+        : result.uuid
+          ? "message:" + result.uuid
+          : undefined;
+    await open(result.sessionId, result.cwd, false, locator);
+  }
+
+  async function send() {
+    const files = attachments.files;
+    const prompt = draft.trim() || (files.length ? "请查看所附文件。" : "");
+    if (attachments.loading || busy || abort.current || !prompt || !cwd || !catalog || picker || showTrust)
+      return;
+    if (slash.handleSubmit(prompt)) return;
+    const ctrl = new AbortController();
+    abort.current = ctrl;
+    setRunning(true);
+    setError("");
+    setDraft("");
+    drafts.current.delete(draftKey);
+    setHistoryOpen(false);
+    setAway(false);
+    follow.current = true;
+    const history = [...messages, { role: "user", text: prompt, attachments: files }];
+    setMessages(history);
+    const turn: Message[] = [];
+    let started = false;
+    try {
+      const res = await request("", {
+        method: "POST",
+        signal: ctrl.signal,
+        headers: { ...headers, "x-claude-background": "1", "Content-Type": "application/json" },
+        body: JSON.stringify({
+          attachments: files.length ? files : undefined,
+          id: id || undefined,
+          cwd,
+          prompt,
+          trusted,
+          model: model || undefined,
+          effort: effort || undefined,
+          plan: (trusted && plan) || undefined,
+        }),
+      });
+      if (res.status === 202) {
+        const { task }: { task: TaskInfo } = await res.json();
+        adoptTask(task);
+        attachments.clear();
+        return;
+      }
+      attachments.clear();
+      await receive(res, (event) => {
+        if (event.usage) setUsage(event.usage);
+        if (event.cwd) {
+          setCwd(event.cwd);
+          if (trusted) setTrustedPath(event.cwd);
+        }
+        if (event.id) {
+          started = true;
+          setId(event.id);
+          rememberSession(event.id);
+        }
+        if (event.approval !== undefined) setApproval(event.approval);
+        if (event.tool) {
+          const tool = event.tool;
+          const index = turn.findIndex((row) => row.tool?.id === tool.id);
+          turn[index === -1 ? turn.length : index] = { role: "assistant", text: "", tool };
+        }
+        if (event.delta) {
+          const last = turn.at(-1);
+          if (last && !last.tool) turn[turn.length - 1] = { ...last, text: last.text + event.delta };
+          else turn.push({ role: "assistant", text: event.delta });
+        }
+        if (event.tool || event.delta) setMessages([...history, ...turn]);
+      });
+    } catch (e) {
+      if (!started) {
+        setMessages(messages);
+        setDraft(prompt);
+      } else {
+        setMessages([
+          ...history,
+          ...turn.map((row): Message => {
+            const tool = row.tool;
+            if (tool && (tool.status === "running" || tool.status === "pending"))
+              return {
+                ...row,
+                tool: { ...tool, status: "error", output: "会话中断，未收到工具结果。请检查项目状态。" },
+              };
+            return row;
+          }),
+        ]);
+      }
+      setError(ctrl.signal.aborted ? "已停止，刷新可查看已保存的消息。" : (e as Error).message);
+      ctrl.abort();
+    } finally {
+      setApproval(null);
+      abort.current = null;
+      setRunning(false);
+      setRefreshKey((v) => v + 1);
+      void refresh().catch((e) => setError(e.message));
+    }
+  }
+
+  function rememberSession(sessionId: string) {
+    const url = new URL(location.href);
+    url.hash = sessionId ? new URLSearchParams({ session: sessionId }).toString() : "";
+    window.history.replaceState(window.history.state, "", url);
+  }
+
+  async function decide(allow: boolean, answers?: Record<string, string>) {
+    const requestId = approval?.requestId;
+    if (!requestId) throw Error("审批请求已结束");
+    await request("/approval", {
+      method: "POST",
+      signal: abort.current?.signal,
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ requestId, allow, answers }),
+    });
+    setApproval((prev) => (prev?.requestId === requestId ? null : prev));
+  }
+
+  function copyResume() {
+    void copyText("cd -- " + quoteShellWord(cwd) + " && claude --resume " + quoteShellWord(id))
+      .then(() => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      })
+      .catch(() => setError("复制失败，请检查剪贴板权限。"));
+  }
+
+  return (
+    <div
+      ref={panel.panelRef}
+      className={styles.shell}
+      data-sidebar={sidebar}
+      data-panel={activePanel ?? undefined}
+      lang="zh-CN"
+      style={
+        {
+          "--chat-content-max-width": appearance.width + "px",
+          "--chat-content-font-size": appearance.fontSize + "px",
+          "--chat-font-size-offset": appearance.fontSize - 14 + "px",
+        } as CSSProperties
+      }
+    >
+      {approval && deferred !== approval.requestId && (
+        <Approval
+          key={approval.requestId}
+          request={approval}
+          onDecision={decide}
+          onStop={stop}
+          onLater={activeTask ? () => setDeferred(approval.requestId) : undefined}
+        />
+      )}
+      {showTrust && (
+        <TrustProject
+          cwd={cwd}
+          close={(accepted) => {
+            if (accepted) {
+              setTrustedPath(cwd);
+              if (planRequested) setPlan(true);
+            }
+            setPlanRequested(false);
+            setShowTrust(false);
+          }}
+        />
+      )}
+      {picker && (
+        <DirectoryPicker
+          initialPath={cwd}
+          onCancel={() => setPicker(false)}
+          onSelect={(path) => {
+            setCwd(path);
+            setActivePanel(null);
+            setPlan(false);
+            setTrustedPath(undefined);
+            setPicker(false);
+          }}
+        />
+      )}
+      {settingsOpen && <Settings onClose={() => setSettingsOpen(false)} busy={busy} />}
+      <aside className={"session-sidebar " + styles.sidebar}>
+        <div className="sidebar-header">
+          <strong className={styles.brand}>
+            Claude Code{" "}
+            <span
+              className={styles.sync}
+              data-online={connected && !syncIssue}
+              title={connected && !syncIssue ? "CLI 会话同步在线" : "CLI 同步连接中或暂不可用"}
+              aria-label={connected && !syncIssue ? "同步在线" : "同步暂不可用"}
+            />
+          </strong>
+          <button className="sidebar-new-button" disabled={navigating} onClick={() => open("", cwd)}>
+            <PlusIcon />
+            新建
+          </button>
+          <button
+            className="sidebar-search-toggle"
+            title="刷新会话和消息"
+            disabled={navigating}
+            onClick={() => {
+              setError("");
+              void refresh().catch((e) => setError(e.message));
+              if (id) void open(id, cwd);
+            }}
+          >
+            <RefreshIcon />
+          </button>
+        </div>
+        <div className="sidebar-search">
+          <input
+            ref={searchField}
+            className="sidebar-search-input"
+            type="search"
+            aria-label="搜索会话"
+            placeholder={showArchived ? "搜索已归档会话与内容" : "搜索会话、消息、工具与项目  ⌘ K"}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === "Enter" && searchResults.length > 0) {
+                e.preventDefault();
+                void openSearchResult(searchResults[0]);
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                if (search) setSearch("");
+                else e.currentTarget.blur();
+              }
+            }}
+          />
+        </div>
+        <div className={styles.sidebarModes} role="group" aria-label="会话视图">
+          <button
+            type="button"
+            data-session-view="active"
+            aria-pressed={!showArchived}
+            onClick={() => setShowArchived(false)}
+          >
+            会话
+          </button>
+          <button
+            type="button"
+            data-session-view="archived"
+            aria-pressed={showArchived}
+            disabled={!archivedCount && !showArchived}
+            onClick={() => setShowArchived(true)}
+          >
+            已归档{archivedCount ? " " + archivedCount : ""}
+          </button>
+        </div>
+        <div className={styles.tasks}>
+          <button aria-expanded={tasksOpen} onClick={() => setTasksOpen(!tasksOpen)}>
+            {tasksOpen ? "▾" : "▸"} 后台任务 · {tasks.filter(pendingTask).length}
+            {tasks.some((t) => t.status === "approval") ? " · 待审批" : ""}
+          </button>
+          {tasksOpen && (
+            <section>
+              {!tasks.length && "暂无任务"}
+              {tasks.map((t) => (
+                <div key={t.runId}>
+                  <button
+                    disabled={navigating}
+                    title={t.error || t.summary}
+                    onClick={() => void open(t.id, t.cwd)}
+                  >
+                    {labels[t.status]} · {t.summary}
+                  </button>
+                  <button disabled={t.status === "stopping"} onClick={() => void taskAction(t)}>
+                    {t.ended ? "移除" : "停止"}
+                  </button>
+                </div>
+              ))}
+            </section>
+          )}
+        </div>
+        <div className="session-tree">
+          <nav className="session-tree-scroll scrollbar-subtle">
+            {search.trim().length >= 2 && (
+              <section className={styles.searchResults} aria-label="全文搜索结果">
+                <div className={styles.searchResultsHead}>
+                  <strong>全文搜索</strong>
+                  <span>
+                    {searching
+                      ? "搜索中…"
+                      : searchError
+                        ? "不可用"
+                        : searchResults.length
+                          ? searchResults.length + (searchTruncated ? "+" : "") + " 条"
+                          : "无匹配"}
+                  </span>
+                </div>
+                {searchError && <p role="alert">{searchError}</p>}
+                {!searching && !searchError && !searchResults.length && (
+                  <p>{showArchived ? "当前归档中未找到相关内容" : "当前会话中未找到相关内容"}</p>
+                )}
+                {searchResults.map((result, index) => (
+                  <button
+                    type="button"
+                    className={styles.searchResult}
+                    data-search-result={result.kind}
+                    key={
+                      result.sessionId +
+                      ":" +
+                      result.kind +
+                      ":" +
+                      (result.toolUseId ?? result.uuid ?? "") +
+                      ":" +
+                      index
+                    }
+                    disabled={navigating}
+                    title={result.snippet}
+                    onClick={() => void openSearchResult(result)}
+                  >
+                    <span className={styles.searchResultKind} data-kind={result.kind}>
+                      {searchKindLabels[result.kind]}
+                    </span>
+                    <span className={styles.searchResultBody}>
+                      <strong>{result.summary || "未命名会话"}</strong>
+                      <span dir="auto">{highlightSearch(result.snippet, search)}</span>
+                    </span>
+                    <span className={styles.searchResultMeta}>
+                      {archived.has(result.sessionId) ? "已归档 · " : ""}
+                      {formatShortRelativeTime(new Date(result.lastModified), "zh-CN")}
+                    </span>
+                  </button>
+                ))}
+              </section>
+            )}
+            {!groups.size && search.trim().length < 2 && (
+              <div className="session-tree-message">
+                {catalog
+                  ? showArchived
+                    ? "暂无已归档会话"
+                    : "暂无匹配的会话"
+                  : error || "正在读取本机会话…"}
+              </div>
+            )}
+            {[...groups].map(([path, items]) => (
+              <details key={path} open className={styles.group}>
+                <summary className="session-tree-row session-tree-group" title={path}>
+                  <span className="session-tree-group-toggle">
+                    <ChevronIcon size={12} className="session-tree-chevron" />
+                    <span className="session-tree-group-name">{path.split("/").pop() || path}</span>
+                  </span>
+                  <button
+                    className="sidebar-tool-button"
+                    title={"在此项目新建会话 · " + path}
+                    disabled={navigating}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      void open("", path);
+                    }}
+                  >
+                    <PlusIcon />
+                  </button>
+                </summary>
+                {items.map((item) => (
+                  <div
+                    className={
+                      "session-tree-row session-tree-session" +
+                      (id === item.sessionId ? " is-selected" : "") +
+                      (archived.has(item.sessionId) ? " is-archived" : "")
+                    }
+                    key={item.sessionId}
+                  >
+                    <button
+                      className="session-tree-main"
+                      disabled={navigating}
+                      onClick={() => open(item.sessionId, path)}
+                      title={item.summary}
+                      aria-current={id === item.sessionId}
+                    >
+                      {pinned.has(item.sessionId) && (
+                        <PinIcon size={11} className={styles.pinIndicator} label="已置顶" />
+                      )}
+                      <span className="session-tree-title">{item.summary || "未命名会话"}</span>
+                      <span className="session-tree-meta">
+                        {tasks.some((t) => t.id === item.sessionId && !t.ended) ? (
+                          labels[tasks.find((t) => t.id === item.sessionId)!.status]
+                        ) : running && item.sessionId === id ? (
+                          approval ? (
+                            <span className="session-tree-awaiting" aria-label="等待审批" />
+                          ) : (
+                            <SpinnerIcon />
+                          )
+                        ) : (
+                          formatShortRelativeTime(new Date(item.lastModified), "zh-CN")
+                        )}
+                      </span>
+                    </button>
+                    <SessionActions
+                      session={item}
+                      pinned={pinned.has(item.sessionId)}
+                      archived={archived.has(item.sessionId)}
+                      onState={changeUiState}
+                      busy={navigating || tasks.some((t) => t.id === item.sessionId && !t.ended)}
+                      onChange={async (action, key) => {
+                        if (action === "delete") {
+                          drafts.current.delete(key);
+                          if (id === key) {
+                            attachments.clear();
+                            await open("", path, true);
+                            drafts.current.delete(key);
+                          }
+                        }
+                        await refresh();
+                        if (action === "fork") await open(key, path);
+                      }}
+                    />
+                  </div>
+                ))}
+              </details>
+            ))}
+          </nav>
+        </div>
+      </aside>
+      <div
+        className={"panel-resize-handle " + styles.handle + (panel.isResizing ? " is-resizing" : "")}
+        {...panel.separatorProps}
+      />
+      <button className={styles.shade} aria-label="收起会话" onClick={() => setSidebar(false)} />
+      <main className={styles.main} {...attachments.dropProps}>
+        <header className="sidebar-header">
+          <button
+            className="sidebar-search-toggle"
+            title="切换会话列表"
+            aria-label="切换会话列表"
+            onClick={() =>
+              setSidebar(sidebar === undefined ? matchMedia("(max-width: 720px)").matches : !sidebar)
+            }
+          >
+            <SearchIcon />
+            <span className={styles.label}>会话</span>
+          </button>
+          <span className={styles.brand} title={cwd}>
+            {current?.summary || (id ? "Claude Code" : "新会话")}
+          </span>
+          {mobile && (
+            <button
+              className="sidebar-search-toggle"
+              aria-label="打开对话目录"
+              aria-controls="chat-minimap-panel"
+              aria-expanded={directoryOpen}
+              data-mobile-toolbar-minimap="true"
+              disabled={!hasTurns}
+              onClick={() => setDirectoryOpen(true)}
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                aria-hidden="true"
+              >
+                <path d="M4 7h.1M4 12h.1M4 17h.1M8 7h12M8 12h12M8 17h12" />
+              </svg>
+            </button>
+          )}
+          {(
+            [
+              ["files", "文件", FolderIcon],
+              ["git", "Git Diff", ChangesIcon],
+              ["terminal", "终端", TerminalIcon],
+            ] as const
+          ).map(([tab, label, Icon]) => (
+            <button
+              className="sidebar-search-toggle"
+              key={tab}
+              title={label}
+              aria-label={label}
+              aria-pressed={activePanel === tab}
+              disabled={!cwd.startsWith("/") || reading}
+              onClick={() => {
+                setActivePanel((prev) => (prev === tab ? null : tab));
+                if (mobile) setSidebar(false);
+              }}
+            >
+              <Icon size={15} />
+              <span className={styles.label}>{label}</span>
+            </button>
+          ))}
+          {id && (
+            <button
+              disabled={busy}
+              className="sidebar-search-toggle"
+              onClick={copyResume}
+              title="复制 Claude Code 续聊命令"
+              aria-label={copied ? "已复制" : "复制续聊命令"}
+            >
+              <CopyIcon />
+              <span className={styles.label}>{copied ? "已复制" : "复制续聊命令"}</span>
+            </button>
+          )}
+          <button
+            className="sidebar-search-toggle"
+            aria-label="设置"
+            title="Claude Code 设置"
+            onClick={() => setSettingsOpen(true)}
+          >
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4V21a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 3 14H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.6v-.2h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1Z" />
+            </svg>
+            <span className={styles.label}>设置</span>
+          </button>
+          <button
+            className="sidebar-search-toggle"
+            onClick={() => setThemePreference(isDark ? "light" : "dark")}
+          >
+            {isDark ? "浅色" : "深色"}
+          </button>
+        </header>
+        <div className={styles.work} data-rail={minimap}>
+          <div
+            ref={transcript}
+            className={styles.scroll + " scrollbar-subtle"}
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+              setAway(!follow.current);
+            }}
+          >
+            <div className={"chat-transcript " + styles.column}>
+              {messages.map((message, index) => (
+                <div
+                  key={message.tool?.id ?? index}
+                  data-claude-locator={
+                    message.tool
+                      ? "tool:" + message.tool.id
+                      : message.uuid
+                        ? "message:" + message.uuid
+                        : undefined
+                  }
+                  className={
+                    (message.tool
+                      ? "tool:" + message.tool.id
+                      : message.uuid
+                        ? "message:" + message.uuid
+                        : undefined) === located
+                      ? styles.located
+                      : undefined
+                  }
+                  ref={(el) => {
+                    const refIndex = navigation.indices[index];
+                    if (refIndex >= 0) messageRefs.current[refIndex] = el;
+                  }}
+                >
+                  <MessageAttachments files={message.attachments} />
+                  {message.tool ? (
+                    <ToolCard tool={message.tool} />
+                  ) : (
+                    <MessageView
+                      message={rows[index]}
+                      modelNames={modelNames}
+                      isStreaming={running && index === messages.length - 1 && message.role === "assistant"}
+                    />
+                  )}
+                  {id && message.uuid && (
+                    <MessageActions
+                      key={message.uuid}
+                      id={id}
+                      cwd={cwd}
+                      busy={busy}
+                      messages={messages}
+                      index={index}
+                      trusted={trusted}
+                      model={model}
+                      effort={effort}
+                      plan={plan}
+                      onTask={(task) => {
+                        adoptTask(task);
+                        setMessages([]);
+                      }}
+                      onRestored={() => setRefreshKey((value) => value + 1)}
+                      onOpen={async (nextId) => {
+                        await open(nextId, cwd);
+                        await refresh();
+                      }}
+                    />
+                  )}
+                </div>
+              ))}
+              {selected?.error && <div role="alert">{selected.error}</div>}
+              {busy && (
+                <div className={styles.status}>
+                  <SpinnerIcon />
+                  {reading ? (
+                    "正在读取会话…"
+                  ) : approval ? (
+                    <button onClick={() => setDeferred("")}>等待你的审批… 处理审批</button>
+                  ) : (
+                    "Claude 正在回复…"
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+          {minimap && (
+            <div className={styles.rail}>
+              <ChatMinimap key={id} {...navigationProps} />
+            </div>
+          )}
+          {mobile && (
+            <MobileMinimap
+              {...navigationProps}
+              open={directoryOpen}
+              onClose={() => setDirectoryOpen(false)}
+            />
+          )}
+          <div className={styles.bottom + " chat-input-shell"}>
+            {away && (
+              <button
+                className={styles.latest}
+                title="回到底部"
+                onClick={() => {
+                  follow.current = true;
+                  if (transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
+                  setAway(false);
+                }}
+              >
+                ↓
+              </button>
+            )}
+            <div className={styles.column}>
+              <TaskProgress key={id} messages={messages} />
+              {!id && !messages.length && (
+                <div className="new-session-brand">
+                  <TerminalIcon size={38} />
+                  <div className="new-session-brand-text">
+                    <span className="new-session-brand-name">Claude Code</span>
+                    <span className="new-session-meta">{catalog?.version || "本地工作区"}</span>
+                  </div>
+                </div>
+              )}
+              <div className={styles.path}>
+                {id ? (
+                  <FolderIcon />
+                ) : (
+                  <button
+                    className="sidebar-tool-button"
+                    disabled={busy}
+                    title="选择项目目录"
+                    onClick={() => setPicker(true)}
+                  >
+                    <FolderOpenIcon size={16} />
+                  </button>
+                )}
+                <input
+                  aria-label="项目绝对路径"
+                  placeholder="输入可信项目的绝对路径"
+                  value={cwd}
+                  title={cwd}
+                  readOnly={!!id || busy || !!activePanel}
+                  onChange={(e) => {
+                    setCwd(e.target.value);
+                    setPlan(false);
+                    setTrustedPath(undefined);
+                  }}
+                />
+                {!id && (
+                  <button className={styles.action} disabled={busy} onClick={() => setPicker(true)}>
+                    选择目录
+                  </button>
+                )}
+              </div>
+              {error && (
+                <p role="alert" className="text-danger text-xs py-2">
+                  {error}
+                </p>
+              )}
+              {historyOpen && (
+                <div className={styles.history + " motion-open-up"}>
+                  {prompts.map((prompt, i) => (
+                    <button
+                      key={i}
+                      title={prompt}
+                      onClick={() => {
+                        setDraft(prompt);
+                        setHistoryOpen(false);
+                        input.current?.focus();
+                      }}
+                    >
+                      {prompt}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {attachments.preview}
+              <form
+                className={"chat-composer-row " + styles.composer}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void send();
+                }}
+              >
+                {slash.menu}
+                {mentions.menu}
+                {attachments.button}
+                <textarea
+                  onPaste={attachments.onPaste}
+                  onSelect={mentions.onSelect}
+                  ref={input}
+                  rows={1}
+                  className="chat-input-textarea"
+                  value={draft}
+                  disabled={busy}
+                  aria-label="消息"
+                  placeholder={
+                    running
+                      ? "正在执行，Esc 停止"
+                      : sendMode === "ctrlEnter"
+                        ? "输入消息，Ctrl / ⌘ + Enter 发送"
+                        : "输入消息，Shift + Enter 换行"
+                  }
+                  onChange={(e) => setDraft(e.target.value)}
+                  onCompositionEnd={() => {
+                    composition.current = performance.now();
+                  }}
+                  onKeyDown={(e) => {
+                    if (slash.onKeyDown(e) || mentions.onKeyDown(e)) return;
+                    if (e.key === "ArrowUp" && !draft && prompts.length && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      setHistoryOpen(true);
+                      return;
+                    }
+                    if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229)
+                      return;
+                    if (!e.metaKey && !e.ctrlKey && sendMode === "ctrlEnter") return;
+                    e.preventDefault();
+                    if (performance.now() - composition.current > 100) void send();
+                  }}
+                />
+                {running ? (
+                  <button type="button" aria-label="停止" onClick={stop}>
+                    ■
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    aria-label="发送"
+                    disabled={
+                      busy ||
+                      attachments.loading ||
+                      (!draft.trim() && !attachments.files.length) ||
+                      !cwd ||
+                      !catalog
+                    }
+                  >
+                    ↑
+                  </button>
+                )}
+              </form>
+              <ComposerTools
+                catalog={catalog}
+                usage={usage}
+                model={model}
+                effort={effort}
+                trusted={trusted}
+                busy={busy}
+                plan={trusted && plan}
+                onModel={setModel}
+                onEffort={setEffort}
+                onPlan={setPlan}
+              />
+              <div className={styles.status + " chat-input-controls"}>
+                <button
+                  className={styles.action}
+                  disabled={busy || !cwd.startsWith("/")}
+                  aria-pressed={trusted}
+                  onClick={() => {
+                    if (trusted) {
+                      setPlan(false);
+                      setTrustedPath(undefined);
+                    } else setShowTrust(true);
+                  }}
+                  title={trusted ? "关闭工具并撤销此项目的信任" : "确认信任后启用 Claude Code 工具"}
+                >
+                  <TerminalIcon size={14} /> {trusted ? "已启用工具" : "启用工具"}
+                </button>
+                <span>{trusted ? "项目配置" : "纯对话"}</span>
+                <span className={styles.warning}>{id && "请先结束同一会话的 CLI 任务"}</span>
+                {!!prompts.length && (
+                  <button
+                    className={styles.action}
+                    disabled={busy}
+                    aria-expanded={historyOpen}
+                    onClick={() => setHistoryOpen(!historyOpen)}
+                  >
+                    <ClockIcon />
+                    输入历史
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+      <Panels
+        cwd={cwd}
+        sessionId={id}
+        active={activePanel}
+        onChange={setActivePanel}
+        refreshKey={refreshKey}
+        onMention={(path) => {
+          if (mobile) setActivePanel(null);
+          mentions.insert(path);
+        }}
+      />
+    </div>
+  );
+}

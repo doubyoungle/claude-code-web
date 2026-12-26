@@ -13,29 +13,33 @@ import { RECENT_SECTIONS, type RecentSection, type SidebarListMode } from "./ses
  * quota errors fall back to defaults.
  */
 
-const SIDEBAR_TAB_STORAGE_KEY = "pi-web:sidebar-tab";
-const GROUP_EXPANSION_STORAGE_KEY = "pi-web:sidebar-groups-v2";
+const SIDEBAR_TAB_STORAGE_KEY = "claude-web:sidebar-tab";
+const GROUP_EXPANSION_STORAGE_KEY = "claude-web:sidebar-groups-v2";
 /**
  * The group choices before v2. A group that stopped being current was saved
  * there as open, so every project ever visited came back expanded; its
  * `true` entries cannot be told from the user's own, and only its collapses
  * move to v2 (loadGroupExpansion).
  */
-const LEGACY_GROUP_EXPANSION_STORAGE_KEY = "pi-web:sidebar-groups";
-const ARCHIVE_COLLAPSED_STORAGE_KEY = "pi-web:sidebar-archive-collapsed";
-const PINNED_COLLAPSED_STORAGE_KEY = "pi-web:sidebar-pins-collapsed";
-const LIST_MODE_STORAGE_KEY = "pi-web:sidebar-list-mode";
-const RECENT_COLLAPSED_STORAGE_KEY = "pi-web:sidebar-recent-collapsed";
-const SHOW_IGNORED_FILES_STORAGE_KEY = "pi-web:sidebar-files-show-ignored";
-const FILES_COLLAPSED_STORAGE_KEY = "pi-web:sidebar-files-collapsed";
-const CHANGES_VIEW_MODE_STORAGE_KEY = "pi-web:sidebar-changes-view-mode";
-const NON_GIT_CWDS_STORAGE_KEY = "pi-web:sidebar-non-git-cwds";
+const LEGACY_GROUP_EXPANSION_STORAGE_KEY = "claude-web:sidebar-groups";
+const ARCHIVE_COLLAPSED_STORAGE_KEY = "claude-web:sidebar-archive-collapsed";
+const PINNED_COLLAPSED_STORAGE_KEY = "claude-web:sidebar-pins-collapsed";
+const LIST_MODE_STORAGE_KEY = "claude-web:sidebar-list-mode";
+const RECENT_COLLAPSED_STORAGE_KEY = "claude-web:sidebar-recent-collapsed";
+const SHOW_IGNORED_FILES_STORAGE_KEY = "claude-web:sidebar-files-show-ignored";
+const FILES_COLLAPSED_STORAGE_KEY = "claude-web:sidebar-files-collapsed";
+const CHANGES_VIEW_MODE_STORAGE_KEY = "claude-web:sidebar-changes-view-mode";
+const NON_GIT_CWDS_STORAGE_KEY = "claude-web:sidebar-non-git-cwds";
 /**
  * Keys nothing reads now: the sessions/explorer split's, which the two tabs
  * replaced, and the group choices before v2 (loadGroupExpansion reads them
  * only while v2 is missing).
  */
-const RETIRED_STORAGE_KEYS = ["pi-web:file-explorer:open", "pi-web:sidebar-session-pane-height", LEGACY_GROUP_EXPANSION_STORAGE_KEY];
+const RETIRED_STORAGE_KEYS = [
+  "claude-web:file-explorer:open",
+  "claude-web:sidebar-session-pane-height",
+  LEGACY_GROUP_EXPANSION_STORAGE_KEY,
+];
 
 /** Oldest choices are dropped beyond this many project keys. */
 const MAX_GROUP_EXPANSION_ENTRIES = 300;
@@ -89,7 +93,9 @@ function cleanGroupExpansion(value: unknown): Record<string, boolean> {
  * expansions are dropped: the defaults (current and pinned projects open)
  * come back once.
  */
-export function loadGroupExpansion(storage: StorageLike | null = getBrowserStorage()): Record<string, boolean> {
+export function loadGroupExpansion(
+  storage: StorageLike | null = getBrowserStorage(),
+): Record<string, boolean> {
   if (!storage) return {};
   try {
     const raw = storage.getItem(GROUP_EXPANSION_STORAGE_KEY);
@@ -122,9 +128,10 @@ export function saveGroupExpansion(
   if (!storage) return;
   try {
     const entries = Object.entries(cleanGroupExpansion(value));
-    const kept = entries.length > MAX_GROUP_EXPANSION_ENTRIES
-      ? entries.slice(entries.length - MAX_GROUP_EXPANSION_ENTRIES)
-      : entries;
+    const kept =
+      entries.length > MAX_GROUP_EXPANSION_ENTRIES
+        ? entries.slice(entries.length - MAX_GROUP_EXPANSION_ENTRIES)
+        : entries;
     storage.setItem(GROUP_EXPANSION_STORAGE_KEY, JSON.stringify(Object.fromEntries(kept)));
   } catch {
     // Persistence is best-effort.
@@ -156,7 +163,10 @@ export function saveArchiveCollapsed(
 ): void {
   if (!storage) return;
   try {
-    storage.setItem(ARCHIVE_COLLAPSED_STORAGE_KEY, JSON.stringify([...new Set(keys)].slice(-MAX_GROUP_EXPANSION_ENTRIES)));
+    storage.setItem(
+      ARCHIVE_COLLAPSED_STORAGE_KEY,
+      JSON.stringify([...new Set(keys)].slice(-MAX_GROUP_EXPANSION_ENTRIES)),
+    );
   } catch {
     // Persistence is best-effort.
   }
@@ -215,10 +225,16 @@ export function loadRecentCollapsed(storage: StorageLike | null = getBrowserStor
   }
 }
 
-export function saveRecentCollapsed(sections: readonly RecentSection[], storage: StorageLike | null = getBrowserStorage()): void {
+export function saveRecentCollapsed(
+  sections: readonly RecentSection[],
+  storage: StorageLike | null = getBrowserStorage(),
+): void {
   if (!storage) return;
   try {
-    storage.setItem(RECENT_COLLAPSED_STORAGE_KEY, JSON.stringify(RECENT_SECTIONS.filter((section) => sections.includes(section))));
+    storage.setItem(
+      RECENT_COLLAPSED_STORAGE_KEY,
+      JSON.stringify(RECENT_SECTIONS.filter((section) => sections.includes(section))),
+    );
   } catch {
     // Persistence is best-effort.
   }
@@ -234,10 +250,7 @@ export function loadShowIgnoredFiles(storage: StorageLike | null = getBrowserSto
   }
 }
 
-export function saveShowIgnoredFiles(
-  show: boolean,
-  storage: StorageLike | null = getBrowserStorage(),
-): void {
+export function saveShowIgnoredFiles(show: boolean, storage: StorageLike | null = getBrowserStorage()): void {
   if (!storage) return;
   try {
     storage.setItem(SHOW_IGNORED_FILES_STORAGE_KEY, String(show));
@@ -270,7 +283,6 @@ export function saveFilesCollapsed(
     // Persistence is best-effort.
   }
 }
-
 
 /** Flat list unless the browser saved tree mode for the Git changes panel. */
 export function loadChangesViewMode(storage: StorageLike | null = getBrowserStorage()): ChangesViewMode {
@@ -306,7 +318,9 @@ export function loadNonGitCwds(storage: StorageLike | null = getBrowserStorage()
     const raw = storage.getItem(NON_GIT_CWDS_STORAGE_KEY);
     const value: unknown = raw === null ? [] : JSON.parse(raw);
     if (!Array.isArray(value)) return [];
-    return value.filter((cwd): cwd is string => typeof cwd === "string" && cwd !== "").slice(-MAX_NON_GIT_CWDS);
+    return value
+      .filter((cwd): cwd is string => typeof cwd === "string" && cwd !== "")
+      .slice(-MAX_NON_GIT_CWDS);
   } catch {
     return [];
   }

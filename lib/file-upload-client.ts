@@ -79,10 +79,7 @@ export function uploadFiles(
     for (const item of items) formData.append("paths", item.path);
 
     const xhr = new XMLHttpRequest();
-    xhr.open(
-      "POST",
-      `/api/files/${encodeFilePathForApi(targetDirectory)}?type=upload&conflict=${strategy}`,
-    );
+    xhr.open("POST", `/api/files/${encodeFilePathForApi(targetDirectory)}?type=upload&conflict=${strategy}`);
     xhr.upload.onprogress = (event) => {
       if (onProgress && event.lengthComputable && event.total > 0) {
         onProgress(Math.round((event.loaded / event.total) * 100));
@@ -113,17 +110,24 @@ export interface DroppedFileEntry extends DroppedEntry {
   file(success: (file: File) => void, failure?: (error: unknown) => void): void;
 }
 export interface DroppedFolderEntry extends DroppedEntry {
-  createReader(): { readEntries(success: (entries: DroppedEntry[]) => void, failure?: (error: unknown) => void): void };
+  createReader(): {
+    readEntries(success: (entries: DroppedEntry[]) => void, failure?: (error: unknown) => void): void;
+  };
 }
 
 /** One file or folder dropped onto the chat or the explorer. */
-export type DroppedItem = { kind: "file"; file: File } | { kind: "folder"; name: string; entry: DroppedFolderEntry };
+export type DroppedItem =
+  | { kind: "file"; file: File }
+  | { kind: "folder"; name: string; entry: DroppedFolderEntry };
 
 /**
  * Every file below a dropped folder, at `folder/…/name`. Dot entries are left
  * out. A reader answers in batches (Chrome: 100) until an empty one.
  */
-export async function readDroppedFolder(entry: DroppedFolderEntry, prefix = entry.name): Promise<UploadItem[]> {
+export async function readDroppedFolder(
+  entry: DroppedFolderEntry,
+  prefix = entry.name,
+): Promise<UploadItem[]> {
   const items: UploadItem[] = [];
   const reader = entry.createReader();
   for (;;) {
@@ -133,9 +137,11 @@ export async function readDroppedFolder(entry: DroppedFolderEntry, prefix = entr
       if (isHiddenEntryName(child.name)) continue;
       const childPath = `${prefix}/${child.name}`;
       if (child.isDirectory) {
-        items.push(...await readDroppedFolder(child as DroppedFolderEntry, childPath));
+        items.push(...(await readDroppedFolder(child as DroppedFolderEntry, childPath)));
       } else if (child.isFile) {
-        const file = await new Promise<File>((resolve, reject) => (child as DroppedFileEntry).file(resolve, reject));
+        const file = await new Promise<File>((resolve, reject) =>
+          (child as DroppedFileEntry).file(resolve, reject),
+        );
         items.push({ file, path: childPath });
       }
     }
@@ -212,7 +218,9 @@ export function uploadTopEntries(paths: readonly string[]): Array<{ path: string
  */
 export function dropMentionText(items: readonly UploadItem[], present: string[]): string {
   const paths = new Set(present);
-  return buildAtMentionsText(uploadTopEntries(items.filter((item) => paths.has(item.path)).map((item) => item.path)));
+  return buildAtMentionsText(
+    uploadTopEntries(items.filter((item) => paths.has(item.path)).map((item) => item.path)),
+  );
 }
 
 /**

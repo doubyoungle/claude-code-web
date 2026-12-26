@@ -15,7 +15,13 @@ export interface SidebarIconProps {
   label?: string;
 }
 
-function SidebarIcon({ size = 13, className, label, strokeWidth = 2, children }: SidebarIconProps & { strokeWidth?: number; children: ReactNode }) {
+function SidebarIcon({
+  size = 13,
+  className,
+  label,
+  strokeWidth = 2,
+  children,
+}: SidebarIconProps & { strokeWidth?: number; children: ReactNode }) {
   return (
     <svg
       width={size}
@@ -35,7 +41,11 @@ function SidebarIcon({ size = 13, className, label, strokeWidth = 2, children }:
 }
 
 export function PlusIcon(props: SidebarIconProps) {
-  return <SidebarIcon {...props}><path d="M12 5v14M5 12h14" /></SidebarIcon>;
+  return (
+    <SidebarIcon {...props}>
+      <path d="M12 5v14M5 12h14" />
+    </SidebarIcon>
+  );
 }
 
 /** Horizontal dots: the "⋯" of a row or group. */
@@ -95,7 +105,11 @@ export function PinOffIcon(props: SidebarIconProps) {
  * pickers) it keeps the stroke of the icons beside it.
  */
 export function ChevronIcon({ strokeWidth, ...props }: SidebarIconProps & { strokeWidth?: number }) {
-  return <SidebarIcon {...props} strokeWidth={strokeWidth}><path d="m9 6 6 6-6 6" /></SidebarIcon>;
+  return (
+    <SidebarIcon {...props} strokeWidth={strokeWidth}>
+      <path d="m9 6 6 6-6 6" />
+    </SidebarIcon>
+  );
 }
 
 export function BranchIcon(props: SidebarIconProps) {
@@ -145,29 +159,53 @@ export function TrashIcon(props: SidebarIconProps) {
 }
 
 export function PencilIcon(props: SidebarIconProps) {
-  return <SidebarIcon {...props}><path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" /></SidebarIcon>;
+  return (
+    <SidebarIcon {...props}>
+      <path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
+    </SidebarIcon>
+  );
 }
 
 /** Filled dot: "mark as unread". */
 export function DotIcon(props: SidebarIconProps) {
-  return <SidebarIcon {...props}><circle cx="12" cy="12" r="4.5" fill="currentColor" stroke="none" /></SidebarIcon>;
+  return (
+    <SidebarIcon {...props}>
+      <circle cx="12" cy="12" r="4.5" fill="currentColor" stroke="none" />
+    </SidebarIcon>
+  );
 }
 
 /** Hollow dot: "mark as read". */
 export function DotOutlineIcon(props: SidebarIconProps) {
-  return <SidebarIcon {...props}><circle cx="12" cy="12" r="4.5" /></SidebarIcon>;
+  return (
+    <SidebarIcon {...props}>
+      <circle cx="12" cy="12" r="4.5" />
+    </SidebarIcon>
+  );
 }
 
 export function CheckIcon(props: SidebarIconProps) {
-  return <SidebarIcon {...props}><path d="M20 6 9 17l-5-5" /></SidebarIcon>;
+  return (
+    <SidebarIcon {...props}>
+      <path d="M20 6 9 17l-5-5" />
+    </SidebarIcon>
+  );
 }
 
 export function CloseIcon(props: SidebarIconProps) {
-  return <SidebarIcon {...props}><path d="M18 6 6 18M6 6l12 12" /></SidebarIcon>;
+  return (
+    <SidebarIcon {...props}>
+      <path d="M18 6 6 18M6 6l12 12" />
+    </SidebarIcon>
+  );
 }
 
 export function FolderIcon(props: SidebarIconProps) {
-  return <SidebarIcon {...props}><path d="M3 8a2 2 0 0 1 2-2h3.4l1.9 1.9H19a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" /></SidebarIcon>;
+  return (
+    <SidebarIcon {...props}>
+      <path d="M3 8a2 2 0 0 1 2-2h3.4l1.9 1.9H19a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+    </SidebarIcon>
+  );
 }
 
 export function FileIcon(props: SidebarIconProps) {
@@ -188,7 +226,7 @@ export function FolderPlusIcon(props: SidebarIconProps) {
   );
 }
 
-/** The folder with an arrow out of it: in the OS file manager, outside Pi Web. */
+/** The folder with an arrow out of it: in the OS file manager, outside Claude Web. */
 export function FolderOpenIcon(props: SidebarIconProps) {
   return (
     <SidebarIcon {...props}>
@@ -284,7 +322,11 @@ export function EyeIcon(props: SidebarIconProps) {
 }
 
 export function MessageIcon(props: SidebarIconProps) {
-  return <SidebarIcon {...props}><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></SidebarIcon>;
+  return (
+    <SidebarIcon {...props}>
+      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+    </SidebarIcon>
+  );
 }
 
 /** "@ mention in chat": the files tab's and the file viewer's insert-a-reference button. */
@@ -295,7 +337,18 @@ export function MessageIcon(props: SidebarIconProps) {
  */
 export function MentionPathIcon({ size = 13, className }: { size?: number; className?: string }) {
   return (
-    <svg width={Math.round((size * 40) / 24)} height={size} viewBox="0 0 40 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden>
+    <svg
+      width={Math.round((size * 40) / 24)}
+      height={size}
+      viewBox="0 0 40 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2.2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden
+    >
       <circle cx="12" cy="12" r="4" />
       <path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8" />
       <path d="M28 9h10M28 15h7" />
@@ -318,7 +371,11 @@ export function MentionIcon({ size = 11, ...props }: SidebarIconProps) {
  */
 export function SpinnerIcon({ className, ...props }: SidebarIconProps) {
   return (
-    <SidebarIcon {...props} strokeWidth={2.8} className={className ? `sidebar-spin ${className}` : "sidebar-spin"}>
+    <SidebarIcon
+      {...props}
+      strokeWidth={2.8}
+      className={className ? `sidebar-spin ${className}` : "sidebar-spin"}
+    >
       <path d="M21 12a9 9 0 1 1-3.8-7.4" />
     </SidebarIcon>
   );

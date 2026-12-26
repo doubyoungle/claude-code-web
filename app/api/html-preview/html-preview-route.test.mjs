@@ -6,29 +6,28 @@ import test from "node:test";
 import { NextRequest } from "next/server.js";
 import { createJiti } from "jiti";
 
-const original = { password: process.env.PI_WEB_PASSWORD, agentDir: process.env.PI_CODING_AGENT_DIR };
-const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-html-preview-route-")));
-process.env.PI_CODING_AGENT_DIR = path.join(base, "agent");
+const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "claude-web-html-preview-route-")));
 test.after(() => {
-  if (original.password === undefined) delete process.env.PI_WEB_PASSWORD;
-  else process.env.PI_WEB_PASSWORD = original.password;
-  if (original.agentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
-  else process.env.PI_CODING_AGENT_DIR = original.agentDir;
   fs.rmSync(base, { recursive: true, force: true });
 });
 
 const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() }, moduleCache: false });
 const files = await jiti.import("../files/[...path]/route.ts");
 const preview = await jiti.import("./[token]/[...path]/route.ts");
-const { proxy } = await jiti.import("../../../proxy.ts");
 const { allowFileRoot } = await jiti.import("../../../lib/allowed-roots.ts");
 const { HTML_PREVIEW_SANDBOX } = await jiti.import("../../../lib/html-preview-sandbox.ts");
 
 const project = path.join(base, "project");
 fs.mkdirSync(path.join(project, "site"), { recursive: true });
-fs.writeFileSync(path.join(project, "site/index.html"), "<!doctype html><html><head><link rel=stylesheet href=style.css></head></html>");
+fs.writeFileSync(
+  path.join(project, "site/index.html"),
+  "<!doctype html><html><head><link rel=stylesheet href=style.css></head></html>",
+);
 fs.writeFileSync(path.join(project, "site/style.css"), "body{color:red}");
-fs.writeFileSync(path.join(project, "site/pic.svg"), "<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>");
+fs.writeFileSync(
+  path.join(project, "site/pic.svg"),
+  "<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>",
+);
 fs.writeFileSync(path.join(project, ".env"), "SECRET=1");
 fs.writeFileSync(path.join(base, "loose.html"), "<p>outside</p>");
 allowFileRoot(project);
@@ -67,7 +66,10 @@ test("the page and its files come back sandboxed, the page with the storage shim
   assert.equal(page.headers.get("content-security-policy"), `sandbox ${HTML_PREVIEW_SANDBOX}`);
   assert.equal(page.headers.get("access-control-allow-origin"), "*");
   assert.equal(page.headers.get("x-content-type-options"), "nosniff");
-  assert.match(await page.text(), /^<!doctype html><html data-pi-l="1"><head data-pi-l="1"><script data-pi-web-polyfill="storage">[\s\S]*<script data-pi-web-polyfill="pick">[\s\S]*<link data-pi-l="1" rel=stylesheet href=style.css>/);
+  assert.match(
+    await page.text(),
+    /^<!doctype html><html data-claude-l="1"><head data-claude-l="1"><script data-claude-web-polyfill="storage">[\s\S]*<script data-claude-web-polyfill="pick">[\s\S]*<link data-claude-l="1" rel=stylesheet href=style.css>/,
+  );
   assert.equal(fs.readFileSync(path.join(project, "site/index.html"), "utf8").includes("polyfill"), false);
 
   const css = await serve(body.url.replace("index.html", "style.css"));
@@ -79,7 +81,9 @@ test("the page and its files come back sandboxed, the page with the storage shim
   assert.equal(svg.headers.get("content-type"), "image/svg+xml");
   assert.equal(svg.headers.get("content-security-policy"), `sandbox ${HTML_PREVIEW_SANDBOX}`);
 
-  const ranged = await serve(body.url.replace("index.html", "style.css"), { headers: { range: "bytes=0-3" } });
+  const ranged = await serve(body.url.replace("index.html", "style.css"), {
+    headers: { range: "bytes=0-3" },
+  });
   assert.equal(ranged.status, 206);
   assert.equal(await ranged.text(), "body");
 });
@@ -95,24 +99,5 @@ test("unknown tokens, dot files and missing files are not found", async () => {
     const response = await serve(url);
     assert.equal(response.status, 404, url);
     assert.equal(response.headers.get("content-security-policy"), `sandbox ${HTML_PREVIEW_SANDBOX}`);
-  }
-});
-
-test("the proxy lets the sandboxed page's own requests through, Host check included", () => {
-  process.env.PI_WEB_PASSWORD = "secret";
-  try {
-    const frameRequest = (url, init = {}) => new NextRequest(url, {
-      ...init,
-      headers: { host: new URL(url).host, "sec-fetch-site": "cross-site", origin: "null", ...init.headers },
-    });
-    // No cookie and cross-site, as the frame's module scripts and fetches arrive.
-    assert.equal(proxy(frameRequest("http://localhost/api/html-preview/t/app.js")).status, 200);
-    assert.equal(proxy(frameRequest("http://evil.example/api/html-preview/t/app.js")).status, 403);
-    // Only reads: anything else, and any other route, goes through the usual checks.
-    assert.equal(proxy(frameRequest("http://localhost/api/html-preview/t/x", { method: "POST" })).status, 403);
-    assert.equal(proxy(frameRequest("http://localhost/api/files/x?type=read")).status, 403);
-    assert.equal(proxy(new NextRequest("http://localhost/api/html-previewx/t", { headers: { host: "localhost" } })).status, 401);
-  } finally {
-    delete process.env.PI_WEB_PASSWORD;
   }
 });

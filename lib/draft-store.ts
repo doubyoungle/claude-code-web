@@ -1,12 +1,6 @@
-import {
-  MAX_ATTACHED_IMAGES,
-  isBase64ImageWithinLimits,
-} from "./image-attachments";
+import { MAX_ATTACHED_IMAGES, isBase64ImageWithinLimits } from "./image-attachments";
 import { getBrowserStorage } from "./browser-storage";
-import {
-  MAX_SESSION_REFERENCES,
-  type SessionReferenceTarget,
-} from "./session-reference-target";
+import { MAX_SESSION_REFERENCES, type SessionReferenceTarget } from "./session-reference-target";
 
 export interface ChatDraftImage {
   data: string;
@@ -48,14 +42,14 @@ export function newSessionDraftKeyFor(draftId: string, cwd: string): string {
 // One storage key per draft, so a write rewrites only the draft that changed.
 // A fresh composer's draft is stored as its cwd's parked draft: after a reload
 // the next fresh composer there takes it back, as a parked draft is taken.
-const STORAGE_PREFIX = "pi-web:draft:";
+const STORAGE_PREFIX = "claude-web:draft:";
 /** Stored drafts kept, the most recently written first. */
 export const MAX_STORED_DRAFTS = 50;
 /**
  * Longer text stays in memory only, and its older stored copy is removed: a cut
  * prompt would come back looking whole. 20,000 UTF-16 units is pages of typed
  * prompt; 50 such drafts stay near 1M units, about a fifth of the ~5M a browser
- * grants an origin, which pi-web's other stored preferences share.
+ * grants an origin, which claude-web's other stored preferences share.
  */
 export const MAX_STORED_DRAFT_LENGTH = 20_000;
 /** Changed drafts are written at most this often while typing goes on. */
@@ -331,11 +325,7 @@ export function mergeRestoredSubmissionDraft(
       };
 }
 
-export function restoreDraftSubmission(
-  key: string,
-  text: string,
-  images?: ChatDraftImage[],
-): ChatDraft {
+export function restoreDraftSubmission(key: string, text: string, images?: ChatDraftImage[]): ChatDraft {
   const current = getDraft(key) ?? { value: "", images: [] };
   const restored = mergeRestoredSubmissionDraft(
     text,
@@ -349,17 +339,11 @@ export function restoreDraftSubmission(
   return restored;
 }
 
-export function rekeyDraft(
-  previousKey: string,
-  nextKey: string,
-  currentDraft?: ChatDraft,
-): ChatDraft | null {
+export function rekeyDraft(previousKey: string, nextKey: string, currentDraft?: ChatDraft): ChatDraft | null {
   if (previousKey === nextKey) return currentDraft ? cloneDraft(currentDraft) : getDraft(nextKey);
 
   const storedPrevious = getDraft(previousKey);
-  const previous = currentDraft && !isEmptyDraft(currentDraft)
-    ? cloneDraft(currentDraft)
-    : storedPrevious;
+  const previous = currentDraft && !isEmptyDraft(currentDraft) ? cloneDraft(currentDraft) : storedPrevious;
   const next = getDraft(nextKey);
   if (!previous) {
     clearDraft(previousKey);

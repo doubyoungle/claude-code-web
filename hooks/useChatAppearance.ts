@@ -5,11 +5,11 @@ import { useSyncExternalStore } from "react";
 export const CHAT_CONTENT_WIDTH_DEFAULT = 820;
 export const CHAT_CONTENT_WIDTH_MIN = 820;
 export const CHAT_CONTENT_WIDTH_MAX = 2000;
-export const CHAT_CONTENT_WIDTH_STORAGE_KEY = "pi-chat-content-width";
+export const CHAT_CONTENT_WIDTH_STORAGE_KEY = "claude-chat-content-width";
 export const CHAT_CONTENT_FONT_SIZE_DEFAULT = 14;
 export const CHAT_CONTENT_FONT_SIZE_MIN = 12;
 export const CHAT_CONTENT_FONT_SIZE_MAX = 24;
-export const CHAT_CONTENT_FONT_SIZE_STORAGE_KEY = "pi-chat-content-font-size";
+export const CHAT_CONTENT_FONT_SIZE_STORAGE_KEY = "claude-chat-content-font-size";
 export const TERMINAL_FONT_SIZE_DEFAULT = 13;
 
 interface ChatAppearance {
@@ -73,7 +73,9 @@ function getSnapshot(): ChatAppearance {
 /** Also used by the transcript's skipped rows: a new font size leaves them sized for the old one. */
 export function subscribeChatAppearance(listener: () => void): () => void {
   listeners.add(listener);
-  return () => { listeners.delete(listener); };
+  return () => {
+    listeners.delete(listener);
+  };
 }
 
 function setPreference(key: keyof ChatAppearance, value: number): void {

@@ -1,15 +1,41 @@
 "use client";
 
-import { createContext, Fragment, memo, useContext, useMemo, useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
+import {
+  createContext,
+  Fragment,
+  memo,
+  useContext,
+  useMemo,
+  useState,
+  type ComponentProps,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
 import type { Element, Root } from "hast";
 import { useI18n } from "@/hooks/useI18n";
 import { useLazyMarkdownPlugins } from "@/hooks/useLazyMarkdownPlugins";
 import { copyText } from "@/lib/clipboard";
-import { resolveLocalFileHref, resolveLocalFileLink, shouldOpenLocalFileInApp, type FileLinkTarget } from "@/lib/file-links";
+import {
+  resolveLocalFileHref,
+  resolveLocalFileLink,
+  shouldOpenLocalFileInApp,
+  type FileLinkTarget,
+} from "@/lib/file-links";
 import { encodeFilePathForApi } from "@/lib/file-paths";
 import { isAudioPath, isVideoPath } from "@/lib/file-types";
-import { isExternalMarkdownHref, jumpToMarkdownFragment, markdownAppUrlTransform, markdownDocumentRehypePlugins, markdownRehypePlugins, markdownRemarkPlugins, markdownTextLayoutRemarkPlugins, markdownUrlTransform, markdownUserRemarkPlugins, normalizeDisplayMath } from "@/lib/markdown";
+import {
+  isExternalMarkdownHref,
+  jumpToMarkdownFragment,
+  markdownAppUrlTransform,
+  markdownDocumentRehypePlugins,
+  markdownRehypePlugins,
+  markdownRemarkPlugins,
+  markdownTextLayoutRemarkPlugins,
+  markdownUrlTransform,
+  markdownUserRemarkPlugins,
+  normalizeDisplayMath,
+} from "@/lib/markdown";
 import { parseFenceBlock, splitMarkdownBlocks } from "@/lib/markdown-blocks";
 import { isPlantUmlLang } from "@/lib/plantuml";
 import { parseUnifiedPatch } from "@/lib/patch";
@@ -34,25 +60,18 @@ interface MarkdownBodyProps {
   onOpenFile?: (filePath: string, target?: FileLinkTarget) => void;
   /** A document reader's own links: relative paths and `#headings` stay in the reader. */
   onNavigateLink?: (href: string) => void;
-  /** Text the user typed: every line ending is a line break and raw HTML shows as text, as in pi's TUI. */
+  /** Text the user typed: every line ending is a line break and raw HTML shows as text, as in Claude Code's terminal UI. */
   keepLineBreaks?: boolean;
-  /** An extension's custom message: keepLineBreaks, plus each paragraph line's indent, as in pi's TUI. */
+  /** An extension's custom message: keepLineBreaks, plus each paragraph line's indent, as in Claude Code's terminal UI. */
   keepTextLayout?: boolean;
 }
 
-function MarkdownImage({
-  src,
-  alt,
-  cwd,
-  ...props
-}: ComponentProps<"img"> & ExtraProps & { cwd?: string }) {
+function MarkdownImage({ src, alt, cwd, ...props }: ComponentProps<"img"> & ExtraProps & { cwd?: string }) {
   const insideLink = useContext(MarkdownLinkContext);
   delete props.node;
   const href = typeof src === "string" ? src : undefined;
   const filePath = href ? resolveLocalFileHref(href, cwd) : null;
-  const mediaSrc = filePath
-    ? `/api/files/${encodeFilePathForApi(filePath)}?type=read`
-    : href;
+  const mediaSrc = filePath ? `/api/files/${encodeFilePathForApi(filePath)}?type=read` : href;
   // `![](take.wav)` is how a model shows a sound or clip it made, and an <img>
   // cannot play it. The file API already streams both with range requests.
   const mediaPath = filePath ?? href?.split(/[?#]/, 1)[0] ?? "";
@@ -82,19 +101,22 @@ function PatchFence({ lang, code }: { lang: string; code: string }) {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   const copy = () => {
-    copyText(code).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    }, () => {});
+    copyText(code).then(
+      () => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+      },
+      () => {},
+    );
   };
   return (
     <PreviewFrame
       lang={lang}
-      actions={(
+      actions={
         <button type="button" onClick={copy} className="markdown-code-action">
           {copied ? t("i18n.copied") : t("i18n.copy")}
         </button>
-      )}
+      }
     >
       <SplitPatchView text={code} noToolHeader />
     </PreviewFrame>
@@ -112,10 +134,13 @@ function MathDisplay({ source, children }: { source: string; children: ReactNode
   const copy = () => {
     // A refused copy is silent: no "Copied", and the rejection is handled
     // so it never surfaces as an unhandled one (lib/clipboard.ts).
-    copyText(source).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    }, () => {});
+    copyText(source).then(
+      () => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+      },
+      () => {},
+    );
   };
   return (
     <div className="markdown-math-display" dir="ltr">
@@ -136,7 +161,11 @@ function markdownDirectionPlugin() {
       for (const child of parent.children) {
         if (child.type !== "element") continue;
         const { tagName, properties } = child;
-        if (tagName === "span" && Array.isArray(properties.className) && properties.className.includes("katex")) {
+        if (
+          tagName === "span" &&
+          Array.isArray(properties.className) &&
+          properties.className.includes("katex")
+        ) {
           properties.dir = "ltr";
           continue;
         }
@@ -171,7 +200,13 @@ interface MarkdownBlockProps {
 }
 
 /** One parse; skipped while its text and renderers stay the same. */
-const MarkdownBlock = memo(function MarkdownBlock({ markdown, remarkPlugins, urlTransform, rehypePlugins, components }: MarkdownBlockProps) {
+const MarkdownBlock = memo(function MarkdownBlock({
+  markdown,
+  remarkPlugins,
+  urlTransform,
+  rehypePlugins,
+  components,
+}: MarkdownBlockProps) {
   const mathPlugins = useLazyMarkdownPlugins(rehypePlugins);
   return (
     <ReactMarkdown
@@ -190,7 +225,12 @@ const MarkdownBlock = memo(function MarkdownBlock({ markdown, remarkPlugins, url
  * code block. `fenceStreaming`: the fence may still grow (no closing line yet, or a streaming block
  * that is not the fence alone).
  */
-function renderFence(lang: string, code: string, isStreaming: boolean | undefined, fenceStreaming = isStreaming) {
+function renderFence(
+  lang: string,
+  code: string,
+  isStreaming: boolean | undefined,
+  fenceStreaming = isStreaming,
+) {
   if (lang === "mermaid") return <MermaidBlock code={code} isStreaming={fenceStreaming} defaultPreview />;
   if (lang === "svg") return <SvgBlock code={code} isStreaming={fenceStreaming} />;
   if (isPlantUmlLang(lang)) return <PlantUmlBlock code={code} lang={lang} isStreaming={fenceStreaming} />;
@@ -205,7 +245,16 @@ function renderFence(lang: string, code: string, isStreaming: boolean | undefine
   return <CodeBlock code={code} lang={lang} isStreaming={isStreaming} />;
 }
 
-export const MarkdownBody = memo(function MarkdownBody({ children, className, isStreaming, cwd, onOpenFile, onNavigateLink, keepLineBreaks, keepTextLayout }: MarkdownBodyProps) {
+export const MarkdownBody = memo(function MarkdownBody({
+  children,
+  className,
+  isStreaming,
+  cwd,
+  onOpenFile,
+  onNavigateLink,
+  keepLineBreaks,
+  keepTextLayout,
+}: MarkdownBodyProps) {
   const normalizedMarkdown = useMemo(() => normalizeDisplayMath(children), [children]);
   // A streaming reply grows by a few characters per chunk; parsing all of it
   // each time made a long reply quadratic. Its finished blocks keep their
@@ -215,103 +264,117 @@ export const MarkdownBody = memo(function MarkdownBody({ children, className, is
     [isStreaming, normalizedMarkdown],
   );
   // Stable renderer identities keep stateful blocks mounted across message hover updates.
-  const components = useMemo<Components>(() => ({
-    code({ className, children, ...props }) {
-      const lang = className?.replace("language-", "").toLowerCase() ?? "";
-      const raw = String(children);
-      const isBlock = className?.includes("language-") || raw.includes("\n");
-      if (isBlock) return renderFence(lang, raw.replace(/\n$/, ""), isStreaming);
-      return (
-        <code
-          className="markdown-inline-code"
-          dir="ltr"
-          {...props}
-        >
-          {children}
-        </code>
-      );
-    },
-    pre({ children }) {
-      return <>{children}</>;
-    },
-    a({ href, children, ...props }) {
-      // `node` is react-markdown metadata, not a DOM attribute.
-      delete props.node;
-      if (onNavigateLink && href && !isExternalMarkdownHref(href)) {
-        // No href: a middle-click or "Open in new tab" would load the path on the app's own URL.
-        const navigate = () => onNavigateLink(href);
+  const components = useMemo<Components>(
+    () => ({
+      code({ className, children, ...props }) {
+        const lang = className?.replace("language-", "").toLowerCase() ?? "";
+        const raw = String(children);
+        const isBlock = className?.includes("language-") || raw.includes("\n");
+        if (isBlock) return renderFence(lang, raw.replace(/\n$/, ""), isStreaming);
         return (
-          <MarkdownLinkContext.Provider value={true}>
-            <a {...props} role="link" tabIndex={0} onClick={navigate} onKeyDown={(event) => { if (event.key === "Enter") navigate(); }}>
-              {children}
-            </a>
-          </MarkdownLinkContext.Provider>
-        );
-      }
-      if (href?.startsWith("#")) {
-        // An in-page link: never a second tab of Pi Web.
-        return (
-          <MarkdownLinkContext.Provider value={true}>
-            <a href={href} {...props} onClick={jumpToMarkdownFragment}>
-              {children}
-            </a>
-          </MarkdownLinkContext.Provider>
-        );
-      }
-      const fileLink = onOpenFile ? resolveLocalFileLink(href, cwd) : null;
-      const openFile = onOpenFile;
-      if (!fileLink || !openFile) {
-        return (
-          <MarkdownLinkContext.Provider value={true}>
-            <a href={href} {...props} target="_blank" rel="noopener noreferrer">
-              {children}
-            </a>
-          </MarkdownLinkContext.Provider>
-        );
-      }
-
-      const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
-        if (!shouldOpenLocalFileInApp(event)) return;
-        const target = event.currentTarget.getAttribute("target");
-        if (target && target !== "_self") return;
-        event.preventDefault();
-        openFile(fileLink.path, fileLink.target);
-      };
-
-      return (
-        <MarkdownLinkContext.Provider value={true}>
-          <a href={href} {...props} onClick={handleClick}>
+          <code className="markdown-inline-code" dir="ltr" {...props}>
             {children}
-          </a>
-        </MarkdownLinkContext.Provider>
-      );
-    },
-    img(props) {
-      return <MarkdownImage cwd={cwd} {...props} />;
-    },
-    ol({ node, start, style, ...props }) {
-      // An outside marker wider than the list's start padding is clipped by
-      // .markdown-body's overflow-x, so the padding follows the largest number.
-      const items = node?.children.filter((child) => child.type === "element" && child.tagName === "li").length ?? 0;
-      const digits = String(Math.abs((start ?? 1) + Math.max(items, 1) - 1)).length;
-      return <ol start={start} style={{ ...style, ["--ol-marker-digits" as string]: Math.max(digits, 2) }} {...props} />;
-    },
-    div({ node, children, ...props }) {
-      const source = node?.properties?.dataMathSource;
-      if (typeof source === "string") return <MathDisplay source={source}>{children}</MathDisplay>;
-      return <div {...props}>{children}</div>;
-    },
-    table({ children, dir }) {
-      // Put the direction on the frame so both the scroller and table follow it.
-      return (
-        <div className="markdown-table-frame" dir={dir}>
-          <div className="markdown-table-wrap">
-            <table>{children}</table>
+          </code>
+        );
+      },
+      pre({ children }) {
+        return <>{children}</>;
+      },
+      a({ href, children, ...props }) {
+        // `node` is react-markdown metadata, not a DOM attribute.
+        delete props.node;
+        if (onNavigateLink && href && !isExternalMarkdownHref(href)) {
+          // No href: a middle-click or "Open in new tab" would load the path on the app's own URL.
+          const navigate = () => onNavigateLink(href);
+          return (
+            <MarkdownLinkContext.Provider value={true}>
+              <a
+                {...props}
+                role="link"
+                tabIndex={0}
+                onClick={navigate}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") navigate();
+                }}
+              >
+                {children}
+              </a>
+            </MarkdownLinkContext.Provider>
+          );
+        }
+        if (href?.startsWith("#")) {
+          // An in-page link: never a second tab of Claude Web.
+          return (
+            <MarkdownLinkContext.Provider value={true}>
+              <a href={href} {...props} onClick={jumpToMarkdownFragment}>
+                {children}
+              </a>
+            </MarkdownLinkContext.Provider>
+          );
+        }
+        const fileLink = onOpenFile ? resolveLocalFileLink(href, cwd) : null;
+        const openFile = onOpenFile;
+        if (!fileLink || !openFile) {
+          return (
+            <MarkdownLinkContext.Provider value={true}>
+              <a href={href} {...props} target="_blank" rel="noopener noreferrer">
+                {children}
+              </a>
+            </MarkdownLinkContext.Provider>
+          );
+        }
+
+        const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
+          if (!shouldOpenLocalFileInApp(event)) return;
+          const target = event.currentTarget.getAttribute("target");
+          if (target && target !== "_self") return;
+          event.preventDefault();
+          openFile(fileLink.path, fileLink.target);
+        };
+
+        return (
+          <MarkdownLinkContext.Provider value={true}>
+            <a href={href} {...props} onClick={handleClick}>
+              {children}
+            </a>
+          </MarkdownLinkContext.Provider>
+        );
+      },
+      img(props) {
+        return <MarkdownImage cwd={cwd} {...props} />;
+      },
+      ol({ node, start, style, ...props }) {
+        // An outside marker wider than the list's start padding is clipped by
+        // .markdown-body's overflow-x, so the padding follows the largest number.
+        const items =
+          node?.children.filter((child) => child.type === "element" && child.tagName === "li").length ?? 0;
+        const digits = String(Math.abs((start ?? 1) + Math.max(items, 1) - 1)).length;
+        return (
+          <ol
+            start={start}
+            style={{ ...style, ["--ol-marker-digits" as string]: Math.max(digits, 2) }}
+            {...props}
+          />
+        );
+      },
+      div({ node, children, ...props }) {
+        const source = node?.properties?.dataMathSource;
+        if (typeof source === "string") return <MathDisplay source={source}>{children}</MathDisplay>;
+        return <div {...props}>{children}</div>;
+      },
+      table({ children, dir }) {
+        // Put the direction on the frame so both the scroller and table follow it.
+        return (
+          <div className="markdown-table-frame" dir={dir}>
+            <div className="markdown-table-wrap">
+              <table>{children}</table>
+            </div>
           </div>
-        </div>
-      );
-    },
-  }), [cwd, isStreaming, onOpenFile, onNavigateLink]);
+        );
+      },
+    }),
+    [cwd, isStreaming, onOpenFile, onNavigateLink],
+  );
 
   return (
     <div className={["markdown-body", "markdown-bidi", className].filter(Boolean).join(" ")}>
@@ -321,16 +384,23 @@ export const MarkdownBody = memo(function MarkdownBody({ children, className, is
         // each time was most of a streamed reply's work. A closed diagram fence
         // previews straight away while code blocks keep skipping Prism (#433).
         const fence = isStreaming ? parseFenceBlock(block) : null;
-        if (fence) return <Fragment key={index}>{renderFence(fence.lang, fence.code, true, !fence.closed)}</Fragment>;
+        if (fence)
+          return <Fragment key={index}>{renderFence(fence.lang, fence.code, true, !fence.closed)}</Fragment>;
         return (
-        <MarkdownBlock
-          key={index}
-          markdown={block}
-          remarkPlugins={keepTextLayout ? markdownTextLayoutRemarkPlugins : keepLineBreaks ? markdownUserRemarkPlugins : markdownRemarkPlugins}
-          urlTransform={onOpenFile ? markdownUrlTransform : markdownAppUrlTransform}
-          rehypePlugins={onNavigateLink ? markdownBidiDocumentRehypePlugins : markdownBidiRehypePlugins}
-          components={components}
-        />
+          <MarkdownBlock
+            key={index}
+            markdown={block}
+            remarkPlugins={
+              keepTextLayout
+                ? markdownTextLayoutRemarkPlugins
+                : keepLineBreaks
+                  ? markdownUserRemarkPlugins
+                  : markdownRemarkPlugins
+            }
+            urlTransform={onOpenFile ? markdownUrlTransform : markdownAppUrlTransform}
+            rehypePlugins={onNavigateLink ? markdownBidiDocumentRehypePlugins : markdownBidiRehypePlugins}
+            components={components}
+          />
         );
       })}
     </div>

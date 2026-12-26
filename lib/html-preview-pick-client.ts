@@ -7,15 +7,15 @@ import { getRelativeFilePath, normalizeFilePathSlashes } from "./file-paths";
 import { HTML_PREVIEW_PATH_PREFIX } from "./html-preview-sandbox";
 
 /** Viewer → frame: answer with `PICK_READY` when the page can pick. */
-export const PICK_HELLO = "pi-web/pick-hello";
+export const PICK_HELLO = "claude-web/pick-hello";
 /** Frame → viewer: the page carries the picker. */
-export const PICK_READY = "pi-web/pick-ready";
+export const PICK_READY = "claude-web/pick-ready";
 /** Viewer → frame: `{ on }` turns picking on or off. */
-export const PICK_SET = "pi-web/pick";
+export const PICK_SET = "claude-web/pick";
 /** Frame → viewer: `{ lines, page, keep }` for a pick. */
-export const PICK_DONE = "pi-web/picked";
+export const PICK_DONE = "claude-web/picked";
 /** Frame → viewer: Escape inside the page. */
-export const PICK_CANCEL = "pi-web/pick-cancel";
+export const PICK_CANCEL = "claude-web/pick-cancel";
 
 /** The `start-end` (or `start`) a tagged element carries, as numbers. */
 export function parsePickedLines(value: unknown): { startLine: number; endLine: number } | null {
@@ -54,7 +54,12 @@ export function pickedPagePath(entryFile: string, entryUrl: string, pagePathname
   if (!pagePathname.startsWith(prefix)) return null;
   const entry = urlSegments(entryUrl.slice(prefix.length));
   const page = urlSegments(pagePathname.slice(prefix.length));
-  if (!entry || !page || page.some((segment) => !segment || segment === "." || segment === ".." || /[\0-\x1f\x7f"]/.test(segment))) return null;
+  if (
+    !entry ||
+    !page ||
+    page.some((segment) => !segment || segment === "." || segment === ".." || /[\0-\x1f\x7f"]/.test(segment))
+  )
+    return null;
   if (!/\.html?$/i.test(page[page.length - 1])) return null;
   const entryDir = entry.slice(0, -1);
   let shared = 0;
@@ -66,7 +71,12 @@ export function pickedPagePath(entryFile: string, entryUrl: string, pagePathname
 }
 
 /** The picked page's path as the mention names it. */
-export function pickedMentionPath(entryFile: string, entryUrl: string, pagePathname: unknown, cwd?: string): string | null {
+export function pickedMentionPath(
+  entryFile: string,
+  entryUrl: string,
+  pagePathname: unknown,
+  cwd?: string,
+): string | null {
   const page = pickedPagePath(entryFile, entryUrl, pagePathname);
   return page === null ? null : getRelativeFilePath(page, cwd);
 }

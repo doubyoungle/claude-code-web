@@ -179,10 +179,13 @@ export function parseUnifiedPatch(text: string): SplitDiffFile[] | null {
  * whole. An edit keeps unchanged lines on both sides, even one that only adds.
  */
 export function isOneSidedPatch(patch: string): boolean {
-  const rows = (parseUnifiedPatch(patch) ?? []).flatMap((file) => file.rows)
+  const rows = (parseUnifiedPatch(patch) ?? [])
+    .flatMap((file) => file.rows)
     .filter((row): row is Extract<SplitDiffRow, { type: "line" }> => row.type === "line");
-  return rows.length > 0
-    && (rows.every((row) => row.left.type === "empty") || rows.every((row) => row.right.type === "empty"));
+  return (
+    rows.length > 0 &&
+    (rows.every((row) => row.left.type === "empty") || rows.every((row) => row.right.type === "empty"))
+  );
 }
 
 /** One line of a single-column diff: old and new numbering, whichever applies. */

@@ -1,7 +1,7 @@
 import type { SessionInfo } from "./types";
 
 /** The hidden message at the end of a side chat's inherited history; the chat draws its line there. */
-export const SIDE_BOUNDARY_MESSAGE_TYPE = "pi-web:side-boundary";
+export const SIDE_BOUNDARY_MESSAGE_TYPE = "claude-web:side-boundary";
 
 /** Collapse a side chat's inherited parent messages by default until the user expands them. */
 export function getSideChatHistoryState(
@@ -27,7 +27,9 @@ export function sideChatNameFromText(text: string): string | null {
   const line = text.trim().split("\n")[0].trim();
   if (!line) return null;
   const points = Array.from(line);
-  return points.length > SIDE_NAME_MAX_LENGTH ? `${points.slice(0, SIDE_NAME_MAX_LENGTH).join("").trimEnd()}…` : line;
+  return points.length > SIDE_NAME_MAX_LENGTH
+    ? `${points.slice(0, SIDE_NAME_MAX_LENGTH).join("").trimEnd()}…`
+    : line;
 }
 
 /** A side chat's name from a message it is sent. Commands name nothing. */
@@ -37,9 +39,14 @@ export function sideChatNameFrom(message: string): string | null {
 }
 
 /** An unnamed side chat has the same number in the tab and the Agents family. */
-export function sideChatTitle(session: Pick<SessionInfo, "id" | "name">, untitled: string, family: readonly SessionInfo[]): string {
+export function sideChatTitle(
+  session: Pick<SessionInfo, "id" | "name">,
+  untitled: string,
+  family: readonly SessionInfo[],
+): string {
   if (session.name && session.name !== SIDE_SESSION_NAME) return session.name;
-  const sides = family.filter((item) => item.relation?.kind === "side")
+  const sides = family
+    .filter((item) => item.relation?.kind === "side")
     .sort((a, b) => a.created.localeCompare(b.created) || a.id.localeCompare(b.id));
   const index = sides.findIndex((item) => item.id === session.id);
   return index < 0 ? untitled : `${untitled} ${index + 1}`;
@@ -127,10 +134,12 @@ export function getSessionFamily(
   sessionId: string | null | undefined,
 ): SessionFamily | null {
   if (!sessionId) return null;
-  return listSessionFamilies(sessions).find((family) => (
-    family.root.id === sessionId
-    || family.subagents.some((session) => session.id === sessionId)
-  )) ?? null;
+  return (
+    listSessionFamilies(sessions).find(
+      (family) =>
+        family.root.id === sessionId || family.subagents.some((session) => session.id === sessionId),
+    ) ?? null
+  );
 }
 
 /**
@@ -167,7 +176,10 @@ export function countRunningSubagents(
  * settled. A run still starting, queued or running is part of the parent's
  * turn, so its row shows that instead (#1893).
  */
-export function canDeleteFamilyMember(session: Pick<SessionInfo, "id" | "relation">, runningSessionIds: ReadonlySet<string>): boolean {
+export function canDeleteFamilyMember(
+  session: Pick<SessionInfo, "id" | "relation">,
+  runningSessionIds: ReadonlySet<string>,
+): boolean {
   const relation = session.relation;
   if (relation?.kind === "side") return true;
   if (relation?.kind !== "subagent" || runningSessionIds.has(session.id)) return false;

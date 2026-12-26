@@ -54,19 +54,23 @@ export function SvgBlock({ code, isStreaming }: { code: string; isStreaming?: bo
   const previewVisible = showPreview && !isStreaming;
   // undefined: not parsed (a server render has no DOMParser).
   const source = useMemo(
-    () => (previewVisible && typeof DOMParser !== "undefined" ? svgImageSource(code, new DOMParser()) : undefined),
+    () =>
+      previewVisible && typeof DOMParser !== "undefined" ? svgImageSource(code, new DOMParser()) : undefined,
     [code, previewVisible],
   );
   const url = useMemo(() => (source ? svgDataUrl(source) : null), [source]);
 
-  const previewButton = useMemo(() => (
-    <PreviewToggleButton
-      isStreaming={isStreaming}
-      previewVisible={previewVisible}
-      onToggle={() => setShowPreview((v) => !v)}
-      title={previewVisible ? t("i18n.showSvgSource") : t("i18n.previewSvg")}
-    />
-  ), [isStreaming, previewVisible, t]);
+  const previewButton = useMemo(
+    () => (
+      <PreviewToggleButton
+        isStreaming={isStreaming}
+        previewVisible={previewVisible}
+        onToggle={() => setShowPreview((v) => !v)}
+        title={previewVisible ? t("i18n.showSvgSource") : t("i18n.previewSvg")}
+      />
+    ),
+    [isStreaming, previewVisible, t],
+  );
 
   if (!previewVisible) {
     return <CodeBlock code={code} lang="svg" headerAction={previewButton} isStreaming={isStreaming} />;
@@ -116,7 +120,11 @@ export function SvgBlock({ code, isStreaming }: { code: string; isStreaming?: bo
             </button>
           )}
           {zoomOpen && (
-            <DiagramZoomDialog title={t("i18n.svgImage")} label={t("i18n.svgViewer")} onClose={() => setZoomOpen(false)}>
+            <DiagramZoomDialog
+              title={t("i18n.svgImage")}
+              label={t("i18n.svgViewer")}
+              onClose={() => setZoomOpen(false)}
+            >
               {image("svg-zoom-image")}
             </DiagramZoomDialog>
           )}

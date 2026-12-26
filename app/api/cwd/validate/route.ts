@@ -19,7 +19,7 @@ function normalizeCwd(cwd: string): string {
 // Validates a candidate workspace before the UI selects it.
 export async function POST(req: Request) {
   try {
-    const body = await req.json() as { cwd?: unknown };
+    const body = (await req.json()) as { cwd?: unknown };
     const cwd = typeof body.cwd === "string" ? body.cwd.trim() : "";
 
     if (!cwd) {
@@ -34,7 +34,8 @@ export async function POST(req: Request) {
       // Typed only when nothing is there: the page forgets such a folder
       // (#1879), and must not forget one it merely could not read.
       const code = (error as NodeJS.ErrnoException).code;
-      if (code === "ENOENT" || code === "ENOTDIR") return NextResponse.json(cwdMissingBody(cwd), { status: 400 });
+      if (code === "ENOENT" || code === "ENOTDIR")
+        return NextResponse.json(cwdMissingBody(cwd), { status: 400 });
       return NextResponse.json({ error: errorMessage(error) }, { status: 400 });
     }
 

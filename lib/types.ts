@@ -1,34 +1,32 @@
-// Session file entries are pi's own (the SDK's session-manager types): what `SessionManager`
-// reads and writes, raw. The message and content types below are pi-web's display shape, the
-// one the page renders after normalizeToolCalls() converts a raw message: tool calls by
-// `toolCallId` / `toolName` / `input`; an image in pi's inline shape or a `source` pi-web built.
-export type {
-  BranchSummaryEntry,
-  CompactionEntry,
-  ContextEditEntry,
-  CustomEntry,
-  CustomMessageEntry,
-  FileEntry,
-  ModelChangeEntry,
-  SessionEntry,
-  SessionEntryBase,
-  SessionHeader,
-  SessionInfoEntry,
-  SessionMessageEntry,
-  ThinkingLevelChangeEntry,
-} from "@earendil-works/pi-coding-agent";
-import type { SessionEntry } from "@earendil-works/pi-coding-agent";
-
-/** pi's package root does not export these two entry types; the union holds them. */
-export type LabelEntry = Extract<SessionEntry, { type: "label" }>;
-export type UsageEntry = Extract<SessionEntry, { type: "usage" }>;
+// Generic display types shared by the standalone Claude Web interface.
+export interface SessionEntryBase {
+  type: string;
+  id?: string;
+  parentId?: string | null;
+  timestamp?: string;
+  [key: string]: unknown;
+}
+export type SessionEntry = SessionEntryBase;
+export type SessionHeader = SessionEntryBase;
+export type SessionInfoEntry = SessionEntry;
+export type SessionMessageEntry = SessionEntry;
+export type CompactionEntry = SessionEntry;
+export type BranchSummaryEntry = SessionEntry;
+export type ContextEditEntry = SessionEntry;
+export type ModelChangeEntry = SessionEntry;
+export type ThinkingLevelChangeEntry = SessionEntry;
+export type CustomEntry = SessionEntry;
+export type CustomMessageEntry = SessionEntry;
+export type LabelEntry = SessionEntry;
+export type UsageEntry = SessionEntry;
+export type FileEntry = SessionEntry;
 
 export interface TextContent {
   type: "text";
   text: string;
 }
 
-/** An image as pi stores it (pi-ai's `ImageContent`): inline base64 data and its MIME type. */
+/** An image as Claude Code stores it (the model's `ImageContent`): inline base64 data and its MIME type. */
 export interface InlineImageContent {
   type: "image";
   data: string;
@@ -99,7 +97,7 @@ export interface AssistantMessage {
   errorMessage?: string;
   /** When the request started. */
   timestamp?: number;
-  /** From `timestamp` until the response ended, measured by pi (pi 1.1); absent for older messages. */
+  /** From `timestamp` until the response ended, measured by Claude Code (Claude Code 1.1); absent for older messages. */
   durationMs?: number;
   usage?: AgentUsage;
 }
@@ -112,7 +110,7 @@ export interface ToolResultMessage {
   isError?: boolean;
   details?: unknown;
   timestamp?: number;
-  /** How long the tool ran, measured by pi with a monotonic clock (pi 1.1); absent for older results. */
+  /** How long the tool ran, measured by Claude Code with a monotonic clock (Claude Code 1.1); absent for older results. */
   durationMs?: number;
   usage?: AgentUsage;
 }
@@ -134,13 +132,18 @@ export interface BashExecutionMessage {
   cancelled?: boolean;
   truncated?: boolean;
   fullOutputPath?: string;
-  /** Why a truncated output could not be saved to a temp file (pi 1.6.1). */
+  /** Why a truncated output could not be saved to a temp file (Claude Code 1.6.1). */
   fullOutputError?: string;
   excludeFromContext?: boolean;
   timestamp?: number;
 }
 
-export type AgentMessage = UserMessage | AssistantMessage | ToolResultMessage | CustomMessage | BashExecutionMessage;
+export type AgentMessage =
+  | UserMessage
+  | AssistantMessage
+  | ToolResultMessage
+  | CustomMessage
+  | BashExecutionMessage;
 
 export type ExtensionUiRequest =
   | {
@@ -214,21 +217,19 @@ export type ExtensionUiRequest =
       lines: string[];
       closed?: boolean;
       /**
-       * pi-web's own: no run waits for this one, so messages go to the agent beside it. A command
+       * claude-web's own: no run waits for this one, so messages go to the agent beside it. A command
        * opened it for itself, or it is an overlay that leaves the keys to the editor.
        */
       besideRun?: true;
       /**
-       * pi-web's own: a web card answers this request (ADR 0008), and `lines` are its fallback.
+       * claude-web's own: a web card answers this request (ADR 0008), and `lines` are its fallback.
        * A tool call's card, or the card a command's `custom()` named: its placement and the
        * JSON its `props()` returned at this render.
        */
       webCard?: WebCardOnRequest;
     };
 
-export type WebCardOnRequest =
-  | { toolCallId: string }
-  | { placement: "float" | "panel"; props?: unknown };
+export type WebCardOnRequest = { toolCallId: string } | { placement: "float" | "panel"; props?: unknown };
 
 export type BlockingExtensionUiRequest = Extract<
   ExtensionUiRequest,

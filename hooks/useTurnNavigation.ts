@@ -15,7 +15,7 @@ export interface TurnInfo {
   scrollTop: number | null;
   /** Tool calls issued anywhere in this turn's assistant replies. */
   toolCount: number;
-  /** pi's entry labels on this turn's messages, in order. */
+  /** Claude Code's entry labels on this turn's messages, in order. */
   labels: string[];
 }
 
@@ -38,10 +38,7 @@ export function getUserPreview(message: UserMessage | CustomMessage): string {
  *  tools, so this counts blocks rather than text-less messages. */
 export function countToolCalls(message: AgentMessage | Partial<AgentMessage>): number {
   if (message.role !== "assistant" || !Array.isArray(message.content)) return 0;
-  return message.content.reduce(
-    (total, block) => total + (block.type === "toolCall" ? 1 : 0),
-    0,
-  );
+  return message.content.reduce((total, block) => total + (block.type === "toolCall" ? 1 : 0), 0);
 }
 
 export function getAssistantAnswerMarkdown(message: AgentMessage | Partial<AgentMessage>): string {
@@ -151,12 +148,14 @@ export function useTurnNavigation({
       return;
     }
     const focusTop = scrollEl.scrollTop + scrollEl.clientHeight * 0.3;
-    const nextActiveNode = measuredNodes.reduce((bestNode, node) => (
-      Math.abs((node.targetTurn.scrollTop ?? 0) - focusTop)
-        < Math.abs((bestNode.targetTurn.scrollTop ?? 0) - focusTop)
-        ? node
-        : bestNode
-    ), measuredNodes[0]);
+    const nextActiveNode = measuredNodes.reduce(
+      (bestNode, node) =>
+        Math.abs((node.targetTurn.scrollTop ?? 0) - focusTop) <
+        Math.abs((bestNode.targetTurn.scrollTop ?? 0) - focusTop)
+          ? node
+          : bestNode,
+      measuredNodes[0],
+    );
     setActiveIndex(nextActiveNode.index);
   }, []);
 
@@ -207,9 +206,7 @@ export function useTurnNavigation({
         currentTurn = {
           userMessage: message as UserMessage | CustomMessage,
           assistantPreviews: [],
-          scrollTop: elementRect
-            ? elementRect.top - containerRect.top + scrollEl.scrollTop
-            : null,
+          scrollTop: elementRect ? elementRect.top - containerRect.top + scrollEl.scrollTop : null,
           toolCount: 0,
           labels: labels ? [...labels] : [],
         };
@@ -240,31 +237,25 @@ export function useTurnNavigation({
     syncActiveNode(scrollEl, nextNodes);
 
     const pendingNavigation = pendingNavigationRef.current;
-    const pendingNode = pendingNavigation
-      ? nextNodes[pendingNavigation.nodeIndex]
-      : null;
+    const pendingNode = pendingNavigation ? nextNodes[pendingNavigation.nodeIndex] : null;
     if (pendingNavigation && pendingNode) {
-      const assistant = pendingNavigation.assistantIndex === undefined
-        ? null
-        : pendingNode.targetTurn.assistantPreviews[pendingNavigation.assistantIndex];
+      const assistant =
+        pendingNavigation.assistantIndex === undefined
+          ? null
+          : pendingNode.targetTurn.assistantPreviews[pendingNavigation.assistantIndex];
       let targetTop: number | null = pendingNode.targetTurn.scrollTop;
       if (pendingNavigation.target === "assistant") {
         const assistantRect = assistant?.element?.getBoundingClientRect();
-        targetTop = assistantRect
-          ? assistantRect.top - containerRect.top + scrollEl.scrollTop
-          : null;
+        targetTop = assistantRect ? assistantRect.top - containerRect.top + scrollEl.scrollTop : null;
       } else if (pendingNavigation.target === "heading") {
-        const heading = (
+        const heading =
           pendingNavigation.headingIndex === undefined
             ? null
             : assistant?.element
-              ?.querySelectorAll<HTMLElement>("h1, h2, h3")
-              .item(pendingNavigation.headingIndex)
-        );
+                ?.querySelectorAll<HTMLElement>("h1, h2, h3")
+                .item(pendingNavigation.headingIndex);
         const headingRect = heading?.getBoundingClientRect();
-        targetTop = headingRect
-          ? headingRect.top - containerRect.top + scrollEl.scrollTop
-          : null;
+        targetTop = headingRect ? headingRect.top - containerRect.top + scrollEl.scrollTop : null;
       }
       if (targetTop === null) return;
       pendingNavigationRef.current = null;
@@ -324,81 +315,78 @@ export function useTurnNavigation({
     return () => el.removeEventListener("scroll", updateScroll);
   }, [active, scrollContainer, updateScroll]);
 
-  const revealPending = useCallback((pendingNavigation: PendingNavigation) => {
-    pendingNavigationRef.current = pendingNavigation;
-    setPending(true);
-    onRevealHistory();
-  }, [onRevealHistory]);
+  const revealPending = useCallback(
+    (pendingNavigation: PendingNavigation) => {
+      pendingNavigationRef.current = pendingNavigation;
+      setPending(true);
+      onRevealHistory();
+    },
+    [onRevealHistory],
+  );
 
-  const scrollToNode = useCallback((node: NodeInfo, behavior: ScrollBehavior) => {
-    const scrollEl = scrollContainer.current;
-    if (!scrollEl) return;
-    lockActiveNode(node.index);
-    if (node.targetTurn.scrollTop === null) {
-      revealPending({ nodeIndex: node.index, target: "user" });
-      return;
-    }
-    const targetTop = Math.max(
-      0,
-      node.targetTurn.scrollTop - scrollEl.clientHeight * 0.3,
-    );
-    scrollEl.scrollTo({ top: targetTop, behavior });
-  }, [lockActiveNode, revealPending, scrollContainer]);
+  const scrollToNode = useCallback(
+    (node: NodeInfo, behavior: ScrollBehavior) => {
+      const scrollEl = scrollContainer.current;
+      if (!scrollEl) return;
+      lockActiveNode(node.index);
+      if (node.targetTurn.scrollTop === null) {
+        revealPending({ nodeIndex: node.index, target: "user" });
+        return;
+      }
+      const targetTop = Math.max(0, node.targetTurn.scrollTop - scrollEl.clientHeight * 0.3);
+      scrollEl.scrollTo({ top: targetTop, behavior });
+    },
+    [lockActiveNode, revealPending, scrollContainer],
+  );
 
-  const scrollToAssistant = useCallback((node: NodeInfo, assistantIndex: number) => {
-    const scrollEl = scrollContainer.current;
-    if (!scrollEl) return;
-    const assistantElement = node.targetTurn.assistantPreviews[assistantIndex]?.element;
-    if (!assistantElement) {
-      revealPending({
-        nodeIndex: node.index,
-        target: "assistant",
-        assistantIndex,
-      });
-      return;
-    }
-    const containerRect = scrollEl.getBoundingClientRect();
-    const assistantRect = assistantElement.getBoundingClientRect();
-    const targetTop = (
-      assistantRect.top
-      - containerRect.top
-      + scrollEl.scrollTop
-      - scrollEl.clientHeight * 0.3
-    );
-    lockActiveNode(node.index);
-    scrollEl.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
-  }, [lockActiveNode, revealPending, scrollContainer]);
+  const scrollToAssistant = useCallback(
+    (node: NodeInfo, assistantIndex: number) => {
+      const scrollEl = scrollContainer.current;
+      if (!scrollEl) return;
+      const assistantElement = node.targetTurn.assistantPreviews[assistantIndex]?.element;
+      if (!assistantElement) {
+        revealPending({
+          nodeIndex: node.index,
+          target: "assistant",
+          assistantIndex,
+        });
+        return;
+      }
+      const containerRect = scrollEl.getBoundingClientRect();
+      const assistantRect = assistantElement.getBoundingClientRect();
+      const targetTop =
+        assistantRect.top - containerRect.top + scrollEl.scrollTop - scrollEl.clientHeight * 0.3;
+      lockActiveNode(node.index);
+      scrollEl.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
+    },
+    [lockActiveNode, revealPending, scrollContainer],
+  );
 
-  const scrollToHeading = useCallback((
-    node: NodeInfo,
-    assistantIndex: number,
-    headingIndex: number,
-  ) => {
-    const scrollEl = scrollContainer.current;
-    if (!scrollEl) return;
-    const answerElement = node.targetTurn.assistantPreviews[assistantIndex]?.element;
-    if (!answerElement) {
-      revealPending({
-        nodeIndex: node.index,
-        target: "heading",
-        assistantIndex,
-        headingIndex,
-      });
-      return;
-    }
-    const heading = answerElement.querySelectorAll<HTMLElement>("h1, h2, h3").item(headingIndex);
-    if (!heading) return;
-    const containerRect = scrollEl.getBoundingClientRect();
-    const headingRect = heading.getBoundingClientRect();
-    const targetTop = (
-      headingRect.top
-      - containerRect.top
-      + scrollEl.scrollTop
-      - scrollEl.clientHeight * 0.3
-    );
-    lockActiveNode(node.index);
-    scrollEl.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
-  }, [lockActiveNode, revealPending, scrollContainer]);
+  const scrollToHeading = useCallback(
+    (node: NodeInfo, assistantIndex: number, headingIndex: number) => {
+      const scrollEl = scrollContainer.current;
+      if (!scrollEl) return;
+      const answerElement = node.targetTurn.assistantPreviews[assistantIndex]?.element;
+      if (!answerElement) {
+        revealPending({
+          nodeIndex: node.index,
+          target: "heading",
+          assistantIndex,
+          headingIndex,
+        });
+        return;
+      }
+      const heading = answerElement.querySelectorAll<HTMLElement>("h1, h2, h3").item(headingIndex);
+      if (!heading) return;
+      const containerRect = scrollEl.getBoundingClientRect();
+      const headingRect = heading.getBoundingClientRect();
+      const targetTop =
+        headingRect.top - containerRect.top + scrollEl.scrollTop - scrollEl.clientHeight * 0.3;
+      lockActiveNode(node.index);
+      scrollEl.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
+    },
+    [lockActiveNode, revealPending, scrollContainer],
+  );
 
   return {
     allNodes,

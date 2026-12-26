@@ -13,7 +13,9 @@ import { scrollParent } from "@/lib/scroll-parent";
  *
  * Call `holdPlace()` in the click that folds; `ref` goes on the control.
  */
-export function useFoldInPlace<T extends HTMLElement>(expanded: boolean): { ref: RefObject<T | null>; holdPlace: () => void } {
+export function useFoldInPlace<T extends HTMLElement>(
+  expanded: boolean,
+): { ref: RefObject<T | null>; holdPlace: () => void } {
   const ref = useRef<T>(null);
   const fromTopRef = useRef<number | null>(null);
   useLayoutEffect(() => {

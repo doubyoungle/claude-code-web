@@ -27,10 +27,17 @@ export function touchPastePosition(
   screen: { left: number; top: number },
 ): { x: number; y: number } {
   const half = TOUCH_PASTE_TARGET_PX / 2;
-  return { x: Math.round(touch.clientX - screen.left - half), y: Math.round(touch.clientY - screen.top - half) };
+  return {
+    x: Math.round(touch.clientX - screen.left - half),
+    y: Math.round(touch.clientY - screen.top - half),
+  };
 }
 
-export function attachTouchPaste(root: HTMLElement, screen: HTMLElement, textarea: HTMLTextAreaElement): () => void {
+export function attachTouchPaste(
+  root: HTMLElement,
+  screen: HTMLElement,
+  textarea: HTMLTextAreaElement,
+): () => void {
   root.classList.add(TOUCH_PASTE_CLASS);
   const release = () => root.classList.remove(TOUCH_PASTE_HELD_CLASS);
   const onTouchStart = (event: TouchEvent) => {
@@ -78,5 +85,9 @@ export function keepPasteOutOfTextarea(textarea: HTMLTextAreaElement): () => voi
 
 /** Reading the clipboard from a button needs a secure page (https or localhost). */
 export function canReadClipboard(): boolean {
-  return typeof window !== "undefined" && window.isSecureContext && typeof navigator.clipboard?.readText === "function";
+  return (
+    typeof window !== "undefined" &&
+    window.isSecureContext &&
+    typeof navigator.clipboard?.readText === "function"
+  );
 }

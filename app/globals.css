@@ -1,13 +1,5 @@
 @import "@xterm/xterm/css/xterm.css";
 @import "tailwindcss";
-/* demo/ is a separate project; keep its sources out of this app's class scan. */
-@source not "../demo";
-/* site/ is the home page, with its own CSS. */
-@source not "../site";
-/* Agent worktrees: scanning them makes webpack snapshot their symlinked
-   node_modules, which crashes `next build` with "reading 'length'". */
-@source not "../.claude";
-
 @theme {
   --color-bg: var(--bg);
   --color-bg-panel: var(--bg-panel);
@@ -32,6 +24,7 @@
 :root,
 [data-theme="light"] {
   color-scheme: light;
+  --font-noto-mono: "SFMono-Regular", "Menlo", "Consolas", ui-monospace, monospace;
   --bg: #ffffff;
   --bg-panel: #f5f5f5;
   --bg-hover: #eeeeee;
@@ -525,7 +518,7 @@ html.dark {
 
 /* The ANSI palette extension output is drawn in (components/AnsiText.tsx): the
    terminal's light and dark palettes (lib/terminal-theme.ts), by the app's scheme.
-   Extension UI gets pi's theme for a terminal that reports no colors, which
+   Extension UI gets the selected theme for a terminal that reports no colors, which
    paints with these 16 (lib/extension-ui-theme.ts). */
 :root {
   --ansi-black: #24292f;
@@ -600,7 +593,7 @@ html.dark {
 /* Reverse video (SGR 7): the default colours swapped. A reversed run's own
    colours are already on the other plane (splitReverseVideo() in lib/ansi.ts). */
 .ansi-reverse { color: var(--bg); background-color: var(--text); }
-/* A character in pi's terminal columns takes exactly its cells (`wrapTerminalCells()`). */
+/* A character in Claude Code's terminal columns takes exactly its cells (`wrapTerminalCells()`). */
 .ansi-cell-1, .ansi-cell-2 { display: inline-block; text-align: center; text-decoration: inherit; }
 .ansi-cell-1 { width: 1ch; }
 .ansi-cell-2 { width: 2ch; }
@@ -1763,7 +1756,7 @@ pre, code {
   size-adjust: 109.09%;
 }
 
-/* Monospace with kept spaces, as an extension's text is laid out for pi's TUI:
+/* Monospace with kept spaces, as an extension's text is laid out for Claude Code's terminal UI:
    a status box and its bars only line up in columns. */
 .markdown-custom-message {
   font-family: "Terminal Drawing", "Terminal Drawing Windows", var(--font-mono);
@@ -1874,7 +1867,7 @@ pre, code {
   background: var(--bg);
   box-shadow: 0 1px 0 color-mix(in srgb, var(--border) 42%, transparent);
 }
-/* Code fences wrap long lines, as pi's TUI does: a line is a row of its number
+/* Code fences wrap long lines, as Claude Code's terminal UI does: a line is a row of its number
    and its text (CodeBlock's renderer), so a wrapped line goes on under its
    text, and `anywhere` breaks a URL or path that has no space to break at. */
 .markdown-code-line {
@@ -2560,7 +2553,7 @@ pre, code {
 }
 
 /* The empty new-session page's header above the composer (ChatWindow), on
-   the composer's left edge: the brand (the logo, "Pi Web" and its versions
+   the composer's left edge: the brand (the logo, "Claude Web" and its versions
    line), then the project and worktree row (NewSessionContextBar) right
    above the composer card. Nothing on the right. */
 .new-session-hero-inner {
@@ -2597,8 +2590,8 @@ pre, code {
   white-space: nowrap;
 }
 
-/* "web v<app> → v<latest> ↗ · pi v<pi>", on one line: where it is narrow,
-   pi's version gives way (its ellipsis); the version in use and the update
+/* "web v<app> → v<latest> ↗ · Claude Code v<Claude Code>", on one line: where it is narrow,
+   the version gives way (its ellipsis); the version in use and the update
    link are never cut. */
 .new-session-meta {
   display: flex;
@@ -2615,12 +2608,6 @@ pre, code {
   flex: none;
 }
 
-.new-session-meta > .new-session-meta-pi {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 
 /* Its box shows on hover and focus; the negative margins keep it off the
    line's layout, and on a coarse pointer they grow the tap target the same

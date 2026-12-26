@@ -3,13 +3,13 @@ import type { ChatDraftImage } from "@/lib/draft-store";
 import { MAX_ATTACHED_IMAGES, isBase64ImageWithinLimits } from "@/lib/image-attachments";
 import { inlineImageData } from "@/lib/image-content";
 
-// Images attached in the composer: read for pi, kept in drafts, restored from a
+// Images attached in the composer: read for Claude Code, kept in drafts, restored from a
 // message being edited.
 
-// Attached images go to pi as they are: pi resizes prompt images itself, following
+// Attached images go to Claude Code as they are: Claude Code resizes prompt images itself, following
 // images.autoResize and the model's inputLimits.images.resize.
 export interface AttachedImage {
-  data: string;   // base64, no prefix
+  data: string; // base64, no prefix
   mimeType: string;
   previewUrl: string; // object URL for display
 }
@@ -81,16 +81,25 @@ export function isUploadUrl(src: string): boolean {
 
 export async function restoreHistoryUploads(message: UserMessage, signal: AbortSignal): Promise<UserMessage> {
   if (typeof message.content === "string") return message;
-  const content = await Promise.all(message.content.map(async block => {
-    if (block.type !== "image" || !("source" in block) || block.source.type !== "url" || typeof block.source.uploadBytes !== "number") return block;
-    const { url, media_type: mime } = block.source;
-    if (!url || !isUploadUrl(url) || !mime) throw new Error("Invalid image reference");
-    const response = await fetch(url, { signal, mode: "same-origin", redirect: "error" });
-    if (!response.ok || response.headers.get("Content-Type")?.split(";")[0] !== mime) throw new Error("Cannot restore image");
-    const image = await readImageFile(await response.blob(), mime);
-    if (!isBase64ImageWithinLimits(image)) throw new Error("Invalid attachment");
-    return { type: "image" as const, ...image };
-  }));
+  const content = await Promise.all(
+    message.content.map(async (block) => {
+      if (
+        block.type !== "image" ||
+        !("source" in block) ||
+        block.source.type !== "url" ||
+        typeof block.source.uploadBytes !== "number"
+      )
+        return block;
+      const { url, media_type: mime } = block.source;
+      if (!url || !isUploadUrl(url) || !mime) throw new Error("Invalid image reference");
+      const response = await fetch(url, { signal, mode: "same-origin", redirect: "error" });
+      if (!response.ok || response.headers.get("Content-Type")?.split(";")[0] !== mime)
+        throw new Error("Cannot restore image");
+      const image = await readImageFile(await response.blob(), mime);
+      if (!isBase64ImageWithinLimits(image)) throw new Error("Invalid attachment");
+      return { type: "image" as const, ...image };
+    }),
+  );
   return { ...message, content };
 }
 

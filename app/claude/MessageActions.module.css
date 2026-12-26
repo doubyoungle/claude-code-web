@@ -1,0 +1,63 @@
+.actions,
+.editor {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--text-dim);
+  margin: 2px 0 8px;
+}
+.actions[data-role="user"] {
+  justify-content: flex-end;
+}
+.actions > button,
+.editor > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 5px;
+  padding: 4px 6px;
+  cursor: pointer;
+  color: inherit;
+}
+.actions button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.actions > button:hover:not(:disabled),
+.editor > button:hover:not(:disabled) {
+  background: var(--border);
+  color: var(--text);
+}
+.editor {
+  width: 100%;
+  align-items: flex-end;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-subtle);
+}
+.editor > span {
+  width: 100%;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.editor textarea {
+  width: 100%;
+  font: inherit;
+  font-size: 14px;
+  padding: 8px;
+  resize: vertical;
+  border-radius: 6px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+.actions [role="alert"] {
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+.actions [role="status"] {
+  color: var(--text-dim);
+}

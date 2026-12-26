@@ -1,0 +1,88 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createPermissions, registry } from "../app/api/claude/permissions.ts";
+import { Transcript } from "../app/api/claude/messages.ts";
+
+function setup() {
+  const events = [],
+    ctrl = new AbortController();
+  const gate = createPermissions(
+    "/tmp",
+    ctrl.signal,
+    (e) => events.push(e.approval),
+    () => {},
+  );
+  const opts = (id) => ({ toolUseID: id, signal: ctrl.signal });
+  const command = { command: "printf ok" };
+  const preflight = (id) =>
+    gate.hooks.PreToolUse[0].hooks[0](
+      {
+        hook_event_name: "PreToolUse",
+        tool_name: "Bash",
+        tool_use_id: id,
+        tool_input: command,
+      },
+      id,
+      opts(id),
+    );
+  const decide = (allow) => registry.pending.get(events.at(-1).requestId)({ allow });
+  return { gate, ctrl, events, opts, preflight, decide, command };
+}
+
+test("serial approvals use single-use requests and a grant is bound to the exact input", async () => {
+  const { gate, events, opts, preflight, decide, command } = setup();
+  const first = preflight("1"),
+    second = preflight("2");
+  assert.equal(events.length, 1);
+  const firstId = events[0].requestId;
+  decide(true);
+  assert.deepEqual(await first, {});
+  assert(!registry.pending.has(firstId));
+  assert.equal(events.at(-1).tool.id, "2");
+  decide(false);
+  assert.equal((await second).hookSpecificOutput.permissionDecision, "deny");
+  assert.equal((await gate.canUseTool("Bash", command, opts("1"))).behavior, "allow");
+  const changed = preflight("3");
+  decide(true);
+  await changed;
+  const pending = gate.canUseTool("Bash", { command: "printf different" }, opts("3"));
+  assert.equal(events.at(-1).tool.input.command, "printf different");
+  decide(false);
+  assert.equal((await pending).behavior, "deny");
+  assert.equal(registry.pending.size, 0);
+  gate.close();
+});
+test("disconnect cancels all outstanding approvals", async () => {
+  const { ctrl, preflight } = setup();
+  const pending = [preflight("a"), preflight("b")];
+  ctrl.abort();
+  for (const item of await Promise.all(pending))
+    assert.equal(item.hookSpecificOutput.permissionDecision, "deny");
+  assert.equal(registry.pending.size, 0);
+});
+test("timeout rejects instead of authorizing", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { preflight } = setup();
+  const pending = preflight("timeout");
+  t.mock.timers.tick(300000);
+  assert.equal((await pending).hookSpecificOutput.permissionDecision, "deny");
+  assert.equal(registry.pending.size, 0);
+});
+test("out-of-order results stay attached to their calls", () => {
+  const history = new Transcript();
+  history.accept("assistant", {
+    content: ["a", "b", "c"].map((id) => ({ type: "tool_use", name: "Read", id, input: {} })),
+  });
+  history.accept("user", {
+    content: [
+      { type: "tool_result", tool_use_id: "b", content: "fail", is_error: true },
+      { type: "tool_result", tool_use_id: "a", content: [{ type: "text", text: "ok" }] },
+    ],
+  });
+  const messages = history.finish();
+  assert.deepEqual(
+    messages.map((m) => m.tool.status),
+    ["done", "error", "error"],
+  );
+  assert.equal(messages[0].tool.output, "ok");
+});

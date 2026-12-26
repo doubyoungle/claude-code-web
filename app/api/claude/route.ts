@@ -1,0 +1,294 @@
+import { randomUUID } from "node:crypto";
+import { startJob, completeJob, currentJob, publish, taskList } from "./tasks/store";
+import { attachmentPrompt, validateAttachments } from "./attachments";
+import type { TaskEvent } from "@/app/claude/task-types";
+import { isEffort, isModel, messageUsage, modelSettings } from "./options";
+import { allowed } from "./access";
+import { registry, createPermissions } from "./permissions";
+import { Transcript } from "./messages";
+import { claudeEnvironment } from "@/lib/claude-env.mjs";
+import { getClaudeUiState } from "@/lib/claude-ui-state";
+import { getSessionInfo, getSessionMessages, listSessions, query } from "@anthropic-ai/claude-agent-sdk";
+import { execFileSync } from "node:child_process";
+import { isAbsolute } from "node:path";
+import { stat, realpath } from "node:fs/promises";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+const { active } = registry;
+const windows = new Map<string, number>();
+const rememberWindow = (id: string, model: string | undefined, total: number | undefined) => {
+  if (!model || !total) return;
+  if (windows.size >= 256) windows.delete(windows.keys().next().value!);
+  windows.set(id + "|" + model, total);
+};
+const json = (body: unknown, status = 200) =>
+  Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
+const failure = (error: string, status = 400) => json({ error }, status);
+let versionCache: { until: number; value: string } | undefined;
+function cli() {
+  return execFileSync("which", ["claude"], {
+    encoding: "utf8",
+    timeout: 3000,
+  }).trim();
+}
+async function valid(id: string, cwd: string) {
+  return (
+    /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id) &&
+    isAbsolute(cwd) &&
+    (await getSessionInfo(id, { dir: cwd }))?.cwd === cwd
+  );
+}
+export async function GET(req: Request) {
+  if (!allowed(req)) return failure("仅限本机工作区", 403);
+  try {
+    const params = new URL(req.url).searchParams;
+    const id = params.get("id"),
+      cwd = params.get("cwd") ?? "";
+    if (id !== null) {
+      const job = currentJob(id);
+      if (job && job.info.cwd === cwd) return json({ messages: job.base, usage: job.live.usage });
+      if (!(await valid(id, cwd))) return failure("找不到此项目的会话", 404);
+      const history = await getSessionMessages(id, { dir: cwd });
+      const transcript = new Transcript();
+      let usage;
+      for (const m of history) {
+        transcript.accept(m.type, m.message, m.uuid, m.parent_tool_use_id);
+        if (m.type === "assistant") usage = messageUsage(m.message) ?? usage;
+      }
+      await transcript.restoreSubagents(id, cwd);
+      if (usage?.model) usage.total = windows.get(id + "|" + usage.model);
+      return json({ messages: transcript.finish(), usage });
+    }
+    const sessions = (await listSessions())
+      .filter((s) => s.cwd)
+      .map(({ sessionId, cwd, summary, lastModified }) => ({
+        sessionId,
+        cwd,
+        summary,
+        lastModified,
+      }));
+    if (!versionCache || versionCache.until < Date.now()) {
+      const value = execFileSync(cli(), ["--version"], { encoding: "utf8", timeout: 5000 }).trim();
+      versionCache = { value, until: Date.now() + 60000 };
+    }
+    const version = versionCache.value;
+    return json({
+      sessions,
+      tasks: taskList(),
+      uiState: await getClaudeUiState(),
+      version,
+      defaultCwd: process.cwd(),
+      ...modelSettings(),
+    });
+  } catch {
+    return failure("读取失败，请检查本机 Claude Code 和会话目录", 500);
+  }
+}
+
+export async function POST(req: Request) {
+  if (!allowed(req)) return failure("仅限本机工作区", 403);
+  try {
+    const { id, cwd: rawPath, prompt, trusted, model, effort, plan, attachments } = await req.json();
+    let files;
+    try {
+      files = validateAttachments(attachments);
+    } catch (error) {
+      return failure(error instanceof Error ? error.message : "无效附件");
+    }
+    if (model !== undefined && !isModel(model)) return failure("模型名称无效");
+    if (effort !== undefined && !isEffort(effort)) return failure("不支持的 Effort 等级");
+    if (plan !== undefined && typeof plan !== "boolean") return failure("无效的计划模式");
+    if (plan && trusted !== true) return failure("请先确认项目信任再使用计划模式");
+    if (typeof rawPath !== "string" || !isAbsolute(rawPath)) return failure("请输入绝对路径");
+    const cwd = await realpath(rawPath);
+    if (
+      typeof cwd !== "string" ||
+      !isAbsolute(cwd) ||
+      !(await stat(cwd)).isDirectory() ||
+      typeof prompt !== "string" ||
+      (!prompt.trim() && !files.length) ||
+      prompt.length > 100000
+    )
+      return failure("请检查项目路径和消息");
+    if (id !== undefined && (typeof id !== "string" || !id)) return failure("会话与项目不匹配", 404);
+    const env = claudeEnvironment();
+    const executable = cli();
+    if (id && active.has(id)) return failure("会话正在运行", 409);
+    const managed = req.headers.get("x-claude-background") === "1";
+    const sessionId: string = id || randomUUID();
+    const abortController = new AbortController();
+    active.add(sessionId);
+    if (id && !(await valid(id, cwd).catch(() => false))) {
+      active.delete(sessionId);
+      return failure("会话与项目不匹配", 404);
+    }
+    const execute = async (send: (event: TaskEvent) => void) => {
+      const transcript = new Transcript((tool) => send({ tool }));
+      const permissions = createPermissions(cwd, abortController.signal, send, transcript.update);
+      let usage: ReturnType<typeof messageUsage>;
+      let current = sessionId,
+        partial = false,
+        finished = false;
+      try {
+        const run = query({
+          prompt: attachmentPrompt(prompt, files, sessionId),
+          options: {
+            cwd,
+            env,
+            resume: id,
+            sessionId: id ? undefined : sessionId,
+            model,
+            effort,
+            pathToClaudeCodeExecutable: executable,
+            settingSources: trusted === true ? ["user", "project", "local"] : ["user"],
+            systemPrompt: { type: "preset", preset: "claude_code" },
+            tools: plan
+              ? ["Read", "Glob", "Grep", "AskUserQuestion"]
+              : trusted === true
+                ? [
+                    "Read",
+                    "Write",
+                    "Edit",
+                    "Bash",
+                    "Glob",
+                    "Grep",
+                    "AskUserQuestion",
+                    "Agent",
+                    "TaskCreate",
+                    "TaskUpdate",
+                    "TaskList",
+                    "TaskGet",
+                    "TodoWrite",
+                  ]
+                : [],
+            ...(trusted === true
+              ? {
+                  canUseTool: permissions.canUseTool,
+                  hooks: permissions.hooks,
+                }
+              : {}),
+            strictMcpConfig: true,
+            permissionMode: plan ? "plan" : trusted === true ? "default" : "dontAsk",
+            includePartialMessages: true,
+            enableFileCheckpointing: true,
+            persistSession: true,
+            abortController,
+          },
+        });
+        for await (const m of run) {
+          if (transcript.handleSubagent(m)) continue;
+          if (m.type === "system" && m.subtype === "init") {
+            current = m.session_id;
+            active.add(current);
+            send({ id: current, cwd, model: m.model, mode: m.permissionMode });
+          }
+          if (
+            m.type === "stream_event" &&
+            m.event.type === "content_block_delta" &&
+            m.event.delta.type === "text_delta"
+          ) {
+            partial = true;
+            send({ delta: m.event.delta.text });
+          }
+          if (m.type === "assistant" || m.type === "user") {
+            const content = m.message.content;
+            const singleResult =
+              m.type === "user" &&
+              Array.isArray(content) &&
+              content.filter((block) => block?.type === "tool_result").length === 1;
+            transcript.accept(
+              m.type,
+              m.message,
+              m.uuid,
+              m.parent_tool_use_id,
+              singleResult && m.type === "user" ? m.tool_use_result : undefined,
+            );
+          }
+          if (m.type === "assistant") {
+            usage = messageUsage(m.message) ?? usage;
+            if (usage) send({ usage });
+          }
+          if (m.type === "result") {
+            transcript.finish();
+            if (m.subtype !== "success" || m.is_error) throw Error();
+            if (!partial) send({ delta: m.result });
+            // Some CLI builds fill in usage only as the turn is persisted.
+            // SDK limit counts from the start, not the tail of the transcript.
+            if (!usage) {
+              const rows = await getSessionMessages(m.session_id, { dir: cwd }).catch(() => []);
+              for (let i = rows.length - 1; i >= 0; i--) {
+                if (rows[i].type !== "assistant") continue;
+                usage = messageUsage(rows[i].message);
+                if (usage) break;
+              }
+            }
+            const entries = Object.entries(m.modelUsage ?? {});
+            const model = usage?.model ?? entries[0]?.[0];
+            const stats = m.modelUsage?.[model ?? ""] ?? (entries.length === 1 ? entries[0][1] : undefined);
+            const total = stats?.contextWindow;
+            // Result.usage sums tool turns, so it cannot stand in for the context size.
+            if (usage && total) usage.total = total;
+            const snapshot = await Promise.race([
+              run.getContextUsage({ detail: "summary" }).catch(() => null),
+              new Promise<null>((resolve) => setTimeout(() => resolve(null), 1200)),
+            ]);
+            if (snapshot?.totalTokens && snapshot.rawMaxTokens)
+              usage = { used: snapshot.totalTokens, total: snapshot.rawMaxTokens, model: snapshot.model };
+            rememberWindow(m.session_id, model, usage?.total);
+            send({ id: m.session_id, usage, done: true });
+            finished = true;
+          }
+        }
+        if (!finished) throw Error();
+      } catch {
+        if (!abortController.signal.aborted)
+          send({ error: "Claude Code 请求失败，请检查认证、模型和网络。" });
+      } finally {
+        permissions.close();
+        active.delete(current);
+        active.delete(sessionId);
+      }
+    };
+    if (managed) {
+      const base = new Transcript();
+      try {
+        if (id)
+          for (const m of await getSessionMessages(id, { dir: cwd }))
+            base.accept(m.type, m.message, m.uuid, m.parent_tool_use_id);
+        if (id) await base.restoreSubagents(id, cwd);
+      } catch {
+        active.delete(sessionId);
+        return failure("无法读取原会话", 409);
+      }
+      const messages = base.finish();
+      const text = prompt.trim() || "请查看所附文件。";
+      messages.push({ role: "user", text, attachments: files });
+      const job = startJob(sessionId, cwd, messages, text.slice(0, 90), abortController);
+      void execute((event) => publish(job, event)).finally(() => completeJob(job));
+      return json({ task: job.info }, 202);
+    }
+    if (req.signal.aborted) abortController.abort();
+    req.signal.addEventListener("abort", () => abortController.abort(), { once: true });
+    const stream = new ReadableStream({
+      cancel() {
+        abortController.abort();
+      },
+      async start(controller) {
+        await execute((event) => {
+          if (!abortController.signal.aborted)
+            controller.enqueue(new TextEncoder().encode(JSON.stringify(event) + "\n"));
+        });
+        if (!abortController.signal.aborted) controller.close();
+      },
+    });
+    return new Response(stream, {
+      headers: {
+        "Content-Type": "application/x-ndjson",
+        "Cache-Control": "no-store",
+      },
+    });
+  } catch {
+    return failure("请检查项目目录、Claude Code 路径及用户配置");
+  }
+}

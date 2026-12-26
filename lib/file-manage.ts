@@ -1,6 +1,11 @@
 import fs from "fs";
 import path from "path";
-import { hasParentDirectorySegment, hasWindowsStreamSegment, isPathWithinRoots, resolveRealRoots } from "./path-security";
+import {
+  hasParentDirectorySegment,
+  hasWindowsStreamSegment,
+  isPathWithinRoots,
+  resolveRealRoots,
+} from "./path-security";
 import { isGitName, validateUploadFileNames } from "./file-upload";
 
 /**
@@ -10,7 +15,10 @@ import { isGitName, validateUploadFileNames } from "./file-upload";
  * so a link is moved or deleted itself, never what it points to.
  */
 export class FileManageError extends Error {
-  constructor(readonly status: number, message: string) {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
     super(message);
   }
 }
@@ -82,11 +90,11 @@ export function resolveManagedEntry(entryPath: string, allowedRoots: Set<string>
   const name = path.basename(entryPath);
   if (isGitName(name)) throw new FileManageError(403, "Cannot change .git");
   if (
-    !name
-    || name === "."
-    || name === ".."
-    || hasParentDirectorySegment(entryPath)
-    || hasWindowsStreamSegment(entryPath)
+    !name ||
+    name === "." ||
+    name === ".." ||
+    hasParentDirectorySegment(entryPath) ||
+    hasWindowsStreamSegment(entryPath)
   ) {
     throw new FileManageError(403, "Access denied");
   }
@@ -114,7 +122,11 @@ function foldName(value: string): string {
   return value.normalize("NFC").toLowerCase();
 }
 
-export async function createDirectory(parent: string, name: unknown, allowedRoots: Set<string>): Promise<string> {
+export async function createDirectory(
+  parent: string,
+  name: unknown,
+  allowedRoots: Set<string>,
+): Promise<string> {
   const directory = resolveManagedDirectory(parent, allowedRoots);
   const target = path.join(directory, validateEntryName(name));
   try {
@@ -152,10 +164,11 @@ export async function moveEntry(
   // is allowed. Only a name that differs in case (or Unicode form) can be the
   // entry itself; another name on the same inode is a hard link, and
   // rename() onto it would do nothing and report success.
-  const sameEntry = existing !== null
-    && existing.ino === entry.stat.ino
-    && existing.dev === entry.stat.dev
-    && foldName(target) === foldName(entry.path);
+  const sameEntry =
+    existing !== null &&
+    existing.ino === entry.stat.ino &&
+    existing.dev === entry.stat.dev &&
+    foldName(target) === foldName(entry.path);
   if (existing && !sameEntry) {
     throw new FileManageError(409, `${path.basename(target)} already exists there`);
   }

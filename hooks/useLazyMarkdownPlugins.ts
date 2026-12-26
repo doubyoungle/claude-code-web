@@ -13,8 +13,12 @@ export function useLazyMarkdownPlugins(plugins: Options["rehypePlugins"]): Optio
   const [loads, setLoads] = useState(0);
   return useMemo(() => {
     const options = { onLoaded: () => setLoads(loads + 1) };
-    return plugins?.map((plugin) => plugin === rehypeMath ? [rehypeMath, options]
-      : plugin === rehypeRawHtml ? [rehypeRawHtml, options]
-      : plugin);
+    return plugins?.map((plugin) =>
+      plugin === rehypeMath
+        ? [rehypeMath, options]
+        : plugin === rehypeRawHtml
+          ? [rehypeRawHtml, options]
+          : plugin,
+    );
   }, [loads, plugins]);
 }

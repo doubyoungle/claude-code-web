@@ -35,7 +35,9 @@ export function droppedItems(dataTransfer: DataTransfer): DroppedItem[] {
   return Array.from(dataTransfer.files).map((file) => ({ kind: "file", file }));
 }
 
-export function useDragDrop(onDrop: (items: DroppedItem[], session?: SessionReferenceTarget, mention?: string) => void) {
+export function useDragDrop(
+  onDrop: (items: DroppedItem[], session?: SessionReferenceTarget, mention?: string) => void,
+) {
   const [isDragOver, setIsDragOver] = useState(false);
   const counterRef = useRef(0);
 
@@ -60,16 +62,23 @@ export function useDragDrop(onDrop: (items: DroppedItem[], session?: SessionRefe
     }
   }, []);
 
-  const handleDrop = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    counterRef.current = 0;
-    setIsDragOver(false);
-    // A dragged session row quotes that session, an explorer row mentions its
-    // file; anything else is files.
-    const session = readSessionDrag(e.dataTransfer);
-    const mention = session ? null : readFileEntryMention(e.dataTransfer);
-    onDrop(session || mention ? [] : droppedItems(e.dataTransfer), session ?? undefined, mention ?? undefined);
-  }, [onDrop]);
+  const handleDrop = useCallback(
+    (e: React.DragEvent) => {
+      e.preventDefault();
+      counterRef.current = 0;
+      setIsDragOver(false);
+      // A dragged session row quotes that session, an explorer row mentions its
+      // file; anything else is files.
+      const session = readSessionDrag(e.dataTransfer);
+      const mention = session ? null : readFileEntryMention(e.dataTransfer);
+      onDrop(
+        session || mention ? [] : droppedItems(e.dataTransfer),
+        session ?? undefined,
+        mention ?? undefined,
+      );
+    },
+    [onDrop],
+  );
 
   return { isDragOver, handleDragEnter, handleDragOver, handleDragLeave, handleDrop };
 }

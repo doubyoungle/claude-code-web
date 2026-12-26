@@ -3,12 +3,12 @@ import { sliceText } from "./text-cut";
 
 /**
  * A diff preview of an `edit` call built from its arguments alone, for the
- * card while the call waits for its result (#1625). pi's TUI does the same in
+ * card while the call waits for its result (#1625). Claude Code's terminal UI does the same in
  * `renderCall` once the arguments are complete (`computeEditsDiff()`), but it
  * reads the file; the browser cannot, so each edit is a hunk of its own
  * without line numbers: its oldText's lines removed, its newText's added.
  * Lines the two texts share at their start and end are context, of which at
- * most EDIT_PREVIEW_CONTEXT_LINES next to the change are shown, as pi's own
+ * most EDIT_PREVIEW_CONTEXT_LINES next to the change are shown, as Claude Code's own
  * diff keeps 4 (`generateDiffString()`); the rest is a gap row.
  */
 
@@ -30,7 +30,7 @@ function isEditPair(value: unknown): value is EditPair {
 }
 
 /**
- * The call's edits as pi's `prepareEditArguments()` reads them: `edits` as an
+ * The call's edits as Claude Code's `prepareEditArguments()` reads them: `edits` as an
  * array, a JSON string of one, or a single edit object, plus the legacy
  * top-level `oldText` / `newText`. Null unless there is at least one and every
  * one has string oldText and newText, as the TUI's preview requires.
@@ -44,7 +44,7 @@ export function editPreviewEdits(input: unknown): EditPair[] | null {
       const parsed: unknown = JSON.parse(edits);
       edits = isEditPair(parsed) ? [parsed] : parsed;
     } catch {
-      // Left as it was: pi's validation refuses it, unless legacy fields stand in.
+      // Left as it was: Claude Code's validation refuses it, unless legacy fields stand in.
     }
   } else if (isEditPair(edits)) {
     edits = [edits];
@@ -95,7 +95,12 @@ export function editPreviewFile(input: unknown): SplitDiffFile | null {
   const edits = editPreviewEdits(input);
   if (!edits) return null;
   const args = input as Record<string, unknown>;
-  const path = typeof args.path === "string" ? args.path : typeof args.file_path === "string" ? args.file_path : undefined;
+  const path =
+    typeof args.path === "string"
+      ? args.path
+      : typeof args.file_path === "string"
+        ? args.file_path
+        : undefined;
 
   const rows: SplitDiffRow[] = [];
   let lineRows = 0;
@@ -132,7 +137,8 @@ export function editPreviewFile(input: unknown): SplitDiffFile | null {
     const oldLines = oldText.lines;
     const newLines = newText.lines;
     let start = 0;
-    while (start < oldLines.length && start < newLines.length && sameLine(oldText, start, newText, start)) start++;
+    while (start < oldLines.length && start < newLines.length && sameLine(oldText, start, newText, start))
+      start++;
     let oldEnd = oldLines.length;
     let newEnd = newLines.length;
     while (oldEnd > start && newEnd > start && sameLine(oldText, oldEnd - 1, newText, newEnd - 1)) {
@@ -148,8 +154,10 @@ export function editPreviewFile(input: unknown): SplitDiffFile | null {
     for (let i = 0; i < changed; i++) {
       const removed = start + i < oldEnd ? oldLines[start + i] : null;
       const added = start + i < newEnd ? newLines[start + i] : null;
-      const left: SplitDiffCell = removed === null ? emptyCell() : { lineNo: null, text: clipLine(removed), type: "removed" };
-      const right: SplitDiffCell = added === null ? emptyCell() : { lineNo: null, text: clipLine(added), type: "added" };
+      const left: SplitDiffCell =
+        removed === null ? emptyCell() : { lineNo: null, text: clipLine(removed), type: "removed" };
+      const right: SplitDiffCell =
+        added === null ? emptyCell() : { lineNo: null, text: clipLine(added), type: "added" };
       if (!pushLine(left, right)) break;
     }
 

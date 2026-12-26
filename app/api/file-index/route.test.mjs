@@ -6,32 +6,32 @@ import path from "node:path";
 import test from "node:test";
 import { createJiti } from "jiti";
 
-const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-file-index-")));
-const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
-const previousRootsCache = globalThis.__piAllowedRootsCache;
-const previousAdditionalRoots = globalThis.__piAdditionalAllowedRoots;
-delete globalThis.__piAllowedRootsCache;
-delete globalThis.__piAdditionalAllowedRoots;
-process.env.PI_CODING_AGENT_DIR = path.join(base, "agent");
-fs.mkdirSync(process.env.PI_CODING_AGENT_DIR);
+const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "claude-web-file-index-")));
+const previousRootsCache = globalThis.__claudeWebAllowedRootsCache;
+const previousAdditionalRoots = globalThis.__claudeWebAdditionalAllowedRoots;
+delete globalThis.__claudeWebAllowedRootsCache;
+delete globalThis.__claudeWebAdditionalAllowedRoots;
 test.after(() => {
-  if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
-  else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
-  globalThis.__piAllowedRootsCache = previousRootsCache;
-  globalThis.__piAdditionalAllowedRoots = previousAdditionalRoots;
-  delete globalThis.__piFileIndexCache;
+  globalThis.__claudeWebAllowedRootsCache = previousRootsCache;
+  globalThis.__claudeWebAdditionalAllowedRoots = previousAdditionalRoots;
+  delete globalThis.__claudeWebFileIndexCache;
   fs.rmSync(base, { recursive: true, force: true });
 });
 
 const jiti = createJiti(import.meta.url, {
-  alias: { "@": process.cwd() }, interopDefault: true, moduleCache: false,
+  alias: { "@": process.cwd() },
+  interopDefault: true,
+  moduleCache: false,
 });
 const { GET } = await jiti.import("./route.ts");
 const { allowFileRoot } = await jiti.import("../../../lib/file-access.ts");
 const { NextRequest } = await jiti.import("next/server");
 
 function git(cwd, ...args) {
-  return execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8", stdio: "pipe" });
+  return execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", ...args], {
+    encoding: "utf8",
+    stdio: "pipe",
+  });
 }
 
 async function list(cwd) {
@@ -97,7 +97,8 @@ function breadthFirst(root) {
   return files;
 }
 
-const readsIn = (mock, root) => mock.mock.calls.map((call) => String(call.arguments[0])).filter((dir) => dir.startsWith(root));
+const readsIn = (mock, root) =>
+  mock.mock.calls.map((call) => String(call.arguments[0])).filter((dir) => dir.startsWith(root));
 
 test("a folder outside git is listed breadth first, without synchronous reads", async (t) => {
   const root = createPlainFolder();

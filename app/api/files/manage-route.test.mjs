@@ -5,14 +5,10 @@ import path from "node:path";
 import test from "node:test";
 import { createJiti } from "jiti";
 
-const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-manage-route-")));
-const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
-const previousRoots = globalThis.__piAllowedRootsCache;
-process.env.PI_CODING_AGENT_DIR = path.join(base, "agent");
+const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "claude-web-manage-route-")));
+const previousRoots = globalThis.__claudeWebAllowedRootsCache;
 test.after(() => {
-  if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
-  else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
-  globalThis.__piAllowedRootsCache = previousRoots;
+  globalThis.__claudeWebAllowedRootsCache = previousRoots;
   fs.rmSync(base, { recursive: true, force: true });
 });
 
@@ -26,7 +22,7 @@ function fixture(...extraRoots) {
   fs.mkdirSync(path.join(root, "src"));
   fs.writeFileSync(path.join(root, "src", "a.txt"), "a");
   fs.writeFileSync(path.join(root, "b.txt"), "b");
-  globalThis.__piAllowedRootsCache = {
+  globalThis.__claudeWebAllowedRootsCache = {
     roots: new Set([root, ...extraRoots.map((r) => path.join(root, r))]),
     expiresAt: Date.now() + 60_000,
   };
@@ -35,11 +31,14 @@ function fixture(...extraRoots) {
 
 async function call(target, type, body = {}) {
   const encoded = encodeFilePathForApi(target);
-  const response = await POST(new NextRequest(`http://localhost/api/files/${encoded}?type=${type}`, {
-    method: "POST",
-    headers: { host: "localhost", "content-type": "application/json" },
-    body: JSON.stringify(body),
-  }), { params: Promise.resolve({ path: encoded.split("/").map(decodeURIComponent) }) });
+  const response = await POST(
+    new NextRequest(`http://localhost/api/files/${encoded}?type=${type}`, {
+      method: "POST",
+      headers: { host: "localhost", "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+    { params: Promise.resolve({ path: encoded.split("/").map(decodeURIComponent) }) },
+  );
   return { status: response.status, data: await response.json() };
 }
 
@@ -49,10 +48,17 @@ test("mkdir, rename, move and delete inside the project", async () => {
   assert.ok(fs.statSync(path.join(root, "docs")).isDirectory());
   assert.equal((await call(root, "mkdir", { name: "docs" })).status, 409);
 
-  assert.equal((await call(path.join(root, "b.txt"), "move", { destination: root, name: "c.txt" })).status, 200);
+  assert.equal(
+    (await call(path.join(root, "b.txt"), "move", { destination: root, name: "c.txt" })).status,
+    200,
+  );
   assert.equal(fs.readFileSync(path.join(root, "c.txt"), "utf8"), "b");
 
-  assert.equal((await call(path.join(root, "c.txt"), "move", { destination: path.join(root, "src"), name: "c.txt" })).status, 200);
+  assert.equal(
+    (await call(path.join(root, "c.txt"), "move", { destination: path.join(root, "src"), name: "c.txt" }))
+      .status,
+    200,
+  );
   assert.ok(fs.existsSync(path.join(root, "src", "c.txt")));
 
   assert.equal((await call(path.join(root, "src"), "delete")).status, 200);
@@ -73,7 +79,10 @@ test("a folder is not deleted when the question was about a file", async () => {
 test("a move never replaces an existing entry", async () => {
   const root = fixture();
   fs.writeFileSync(path.join(root, "src", "b.txt"), "other");
-  const { status } = await call(path.join(root, "b.txt"), "move", { destination: path.join(root, "src"), name: "b.txt" });
+  const { status } = await call(path.join(root, "b.txt"), "move", {
+    destination: path.join(root, "src"),
+    name: "b.txt",
+  });
   assert.equal(status, 409);
   assert.equal(fs.readFileSync(path.join(root, "src", "b.txt"), "utf8"), "other");
   assert.equal(fs.readFileSync(path.join(root, "b.txt"), "utf8"), "b");
@@ -82,23 +91,40 @@ test("a move never replaces an existing entry", async () => {
 test("refuses a folder into itself, paths in names, .git and `..`", async () => {
   const root = fixture();
   fs.mkdirSync(path.join(root, "src", "inner"));
-  assert.equal((await call(path.join(root, "src"), "move", { destination: path.join(root, "src", "inner"), name: "src" })).status, 400);
-  assert.equal((await call(path.join(root, "b.txt"), "move", { destination: root, name: "../b.txt" })).status, 400);
+  assert.equal(
+    (
+      await call(path.join(root, "src"), "move", {
+        destination: path.join(root, "src", "inner"),
+        name: "src",
+      })
+    ).status,
+    400,
+  );
+  assert.equal(
+    (await call(path.join(root, "b.txt"), "move", { destination: root, name: "../b.txt" })).status,
+    400,
+  );
   assert.equal((await call(root, "mkdir", { name: ".git" })).status, 400);
-  assert.equal((await call(path.join(root, "b.txt"), "move", { destination: `${root}/src/..`, name: "x.txt" })).status, 403);
+  assert.equal(
+    (await call(path.join(root, "b.txt"), "move", { destination: `${root}/src/..`, name: "x.txt" })).status,
+    403,
+  );
 });
 
 test("refuses writes outside the roots and on the project folder", async () => {
   const root = fixture();
   const outside = fs.mkdtempSync(path.join(base, "outside-"));
-  assert.equal((await call(path.join(root, "b.txt"), "move", { destination: outside, name: "b.txt" })).status, 403);
+  assert.equal(
+    (await call(path.join(root, "b.txt"), "move", { destination: outside, name: "b.txt" })).status,
+    403,
+  );
   assert.equal((await call(outside, "mkdir", { name: "x" })).status, 403);
   assert.ok(fs.existsSync(path.join(root, "b.txt")));
 
   // A project folder nested in another (a worktree) is the sidebar's.
   fs.mkdirSync(path.join(root, "wt"));
   fs.writeFileSync(path.join(root, "wt", "keep.txt"), "keep");
-  globalThis.__piAllowedRootsCache.roots.add(path.join(root, "wt"));
+  globalThis.__claudeWebAllowedRootsCache.roots.add(path.join(root, "wt"));
   assert.equal((await call(path.join(root, "wt"), "delete")).status, 403);
   if (process.platform === "win32") {
     // NTFS `::$INDEX_ALLOCATION` resolves to the folder while keeping the suffix.
@@ -106,7 +132,10 @@ test("refuses writes outside the roots and on the project folder", async () => {
     assert.equal((await call(path.join(root, "wt:$I30:$INDEX_ALLOCATION"), "delete")).status, 403);
     assert.equal((await call(path.join(root, "src::$INDEX_ALLOCATION"), "mkdir", { name: "x" })).status, 403);
     assert.equal((await call(root, "mkdir", { name: "bad:stream" })).status, 400);
-    assert.equal((await call(path.join(root, "b.txt"), "move", { destination: root, name: "b.txt:hidden" })).status, 400);
+    assert.equal(
+      (await call(path.join(root, "b.txt"), "move", { destination: root, name: "b.txt:hidden" })).status,
+      400,
+    );
   }
   assert.ok(fs.existsSync(path.join(root, "wt", "keep.txt")));
 });
@@ -126,7 +155,10 @@ test("a move across disks says so", async (t) => {
   t.mock.method(fs, "renameSync", () => {
     throw Object.assign(new Error("cross-device link not permitted"), { code: "EXDEV" });
   });
-  const { status, data } = await call(path.join(root, "b.txt"), "move", { destination: path.join(root, "src"), name: "b.txt" });
+  const { status, data } = await call(path.join(root, "b.txt"), "move", {
+    destination: path.join(root, "src"),
+    name: "b.txt",
+  });
   assert.equal(status, 400);
   assert.equal(data.error, "Cannot move between disks");
 });
@@ -136,18 +168,51 @@ test(".git and anything in it are refused, in any case", async () => {
   fs.mkdirSync(path.join(root, ".git", "hooks"), { recursive: true });
   fs.writeFileSync(path.join(root, ".git", "HEAD"), "ref");
   // `.GIT`, `.git.`, and NTFS stream forms are `.git` on a case-insensitive disk and on Windows.
-  for (const name of [".git", ".GIT", ".Git", ".git.", ".git::$INDEX_ALLOCATION", ".git:$I30:$INDEX_ALLOCATION", ".git::$DATA", "GIT~1", "git~1."]) {
+  for (const name of [
+    ".git",
+    ".GIT",
+    ".Git",
+    ".git.",
+    ".git::$INDEX_ALLOCATION",
+    ".git:$I30:$INDEX_ALLOCATION",
+    ".git::$DATA",
+    "GIT~1",
+    "git~1.",
+  ]) {
     assert.equal((await call(path.join(root, name), "delete")).status, 403, name);
     assert.equal((await call(root, "mkdir", { name })).status, 400, name);
-    assert.equal((await call(path.join(root, "b.txt"), "move", { destination: root, name })).status, 400, name);
+    assert.equal(
+      (await call(path.join(root, "b.txt"), "move", { destination: root, name })).status,
+      400,
+      name,
+    );
   }
   assert.equal((await call(path.join(root, ".git", "HEAD"), "delete")).status, 403);
   assert.equal((await call(path.join(root, ".GIT", "HEAD"), "delete")).status, 403);
   assert.equal((await call(path.join(root, ".git::$INDEX_ALLOCATION", "HEAD"), "delete")).status, 403);
   assert.equal((await call(path.join(root, ".git:$I30:$INDEX_ALLOCATION", "HEAD"), "delete")).status, 403);
-  assert.equal((await call(path.join(root, ".git", "HEAD"), "move", { destination: root, name: "HEAD" })).status, 403);
-  assert.equal((await call(path.join(root, "b.txt"), "move", { destination: path.join(root, ".git", "hooks"), name: "pre-commit" })).status, 403);
-  assert.equal((await call(path.join(root, "b.txt"), "move", { destination: path.join(root, ".git::$INDEX_ALLOCATION", "hooks"), name: "pre-commit" })).status, 403);
+  assert.equal(
+    (await call(path.join(root, ".git", "HEAD"), "move", { destination: root, name: "HEAD" })).status,
+    403,
+  );
+  assert.equal(
+    (
+      await call(path.join(root, "b.txt"), "move", {
+        destination: path.join(root, ".git", "hooks"),
+        name: "pre-commit",
+      })
+    ).status,
+    403,
+  );
+  assert.equal(
+    (
+      await call(path.join(root, "b.txt"), "move", {
+        destination: path.join(root, ".git::$INDEX_ALLOCATION", "hooks"),
+        name: "pre-commit",
+      })
+    ).status,
+    403,
+  );
   assert.equal((await call(path.join(root, ".git"), "mkdir", { name: "x" })).status, 403);
   assert.equal((await call(path.join(root, ".git::$INDEX_ALLOCATION"), "mkdir", { name: "x" })).status, 403);
   assert.equal(fs.readFileSync(path.join(root, ".git", "HEAD"), "utf8"), "ref");

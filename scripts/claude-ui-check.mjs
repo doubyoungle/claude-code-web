@@ -1,0 +1,143 @@
+// Browser regression test. Intercept every Claude request, including POST.
+import assert from "node:assert/strict";
+import { chromium } from "playwright";
+
+const browser = await chromium.launch({ channel: "chrome", headless: true });
+const id = "00000000-0000-4000-8000-000000000000";
+const cwd = "/tmp/claude-ui-test";
+try {
+  const page = await browser.newPage({ serviceWorkers: "block" });
+  page.setDefaultTimeout(10000);
+  const requests = [];
+  let sessions = [{ sessionId: id, summary: "模拟对话", cwd, lastModified: Date.now() }];
+  const fork = id.slice(0, -1) + "1";
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.name));
+  await page.route("**/api/claude**", async (route) => {
+    const req = route.request();
+    if (req.method() === "POST") {
+      if (req.url().endsWith("/session")) {
+        const body = req.postDataJSON();
+        if (body.action === "rename") sessions[0].summary = body.title;
+        if (body.action === "export") return route.fulfill({ body: "mock" });
+        if (body.action === "fork") sessions.push({ ...sessions[0], sessionId: fork, summary: "新分支" });
+        if (body.action === "delete") {
+          assert.equal(body.confirmId, fork);
+          sessions = sessions.filter((t) => t.sessionId !== body.id);
+        }
+        return route.fulfill({ json: { id: body.action === "fork" ? fork : body.id } });
+      }
+      requests.push(req.postDataJSON());
+      const events = [{ id, cwd }, { delta: "回复" }, { delta: "成功" }, { done: true, id }];
+      return route.fulfill({
+        contentType: "application/x-ndjson",
+        body: events.map((e) => JSON.stringify(e)).join("\n") + "\n",
+      });
+    }
+    if (new URL(req.url()).searchParams.has("id")) {
+      return route.fulfill({
+        json: {
+          messages: [
+            { role: "user", text: "上次提问" },
+            {
+              role: "assistant",
+              text: "",
+              tool: {
+                id: "edit1",
+                name: "Edit",
+                input: { file_path: "src/app.ts", old_string: "let n = 1;", new_string: "let n = 2;" },
+                output: "Updated",
+                status: "done",
+              },
+            },
+          ],
+        },
+      });
+    }
+    return route.fulfill({
+      json: {
+        version: "test",
+        defaultCwd: cwd,
+        sessions,
+      },
+    });
+  });
+  const origin = "http://127.0.0.1:30142";
+  await page.goto(origin + "/claude");
+  await page.getByLabel("搜索会话").waitFor();
+  assert.equal(page.url(), origin + "/claude");
+  await page.goto(origin + "/");
+  await page.getByLabel("搜索会话").fill("claude-ui-test");
+  assert.equal(page.url(), origin + "/");
+  await page.locator(".session-tree-main").click();
+  await page.getByText("上次提问").waitFor();
+  await page.locator("[data-claude-status=done] button[aria-expanded]").click();
+  await page.getByText("Updated", { exact: true }).waitFor();
+  await page.locator("textarea").fill("继续");
+  await page.locator("textarea").press("Enter");
+  await page.getByText("回复成功").waitFor();
+  assert.deepEqual(requests, [{ id, cwd, trusted: false, prompt: "继续" }]);
+  const row = page.locator(".session-tree-main");
+  const option = async (label, locator = row) => {
+    await locator.click({ button: "right" });
+    await page.getByText(label, { exact: true }).click();
+  };
+  await option("重命名");
+  await page.getByLabel("会话名称").fill("已改名");
+  await page.getByText("保存", { exact: true }).click();
+  await row.filter({ hasText: "已改名" }).waitFor();
+  for (const [label, ext] of [
+    ["导出 Markdown", ".md"],
+    ["导出 JSON", ".json"],
+  ]) {
+    const download = page.waitForEvent("download");
+    await option(label);
+    assert.ok((await download).suggestedFilename().endsWith(ext));
+  }
+  await option("创建分支");
+  await page.waitForURL((u) => u.hash.includes(fork));
+  await option("删除会话…", row.filter({ hasText: "新分支" }));
+  await page.getByText("确认删除", { exact: true }).click();
+  await page.waitForURL((u) => !u.hash);
+  await row.filter({ hasText: "新分支" }).waitFor({ state: "hidden" });
+  await row.click();
+  await page.getByText("上次提问").waitFor();
+  for (const type of ["paste", "drop"]) {
+    await page.locator("textarea").evaluate((el, type) => {
+      const data = new DataTransfer();
+      const bytes = Uint8Array.from(
+        atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/HH8AAAAASUVORK5CYII="),
+        (c) => c.charCodeAt(0),
+      );
+      data.items.add(new File([bytes], type + ".png", { type: "image/png" }));
+      el.dispatchEvent(
+        type === "paste"
+          ? new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true })
+          : new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }),
+      );
+    }, type);
+    await page.getByLabel("移除 " + type + ".png").waitFor();
+  }
+  await page.getByLabel("移除 paste.png").click();
+  await page.getByLabel("发送", { exact: true }).click();
+  await page.getByText("回复成功").first().waitFor();
+  assert.equal(requests.at(-1).attachments[0].name, "drop.png");
+  console.log("Rename, fork, both downloads, delete, paste, drop, attachment-only send passed");
+  if (process.env.UI_CAPTURE) await page.screenshot({ path: process.env.UI_CAPTURE });
+  assert.deepEqual(errors, []);
+  await page.getByRole("button", { name: "启用工具", exact: true }).click();
+  await page.getByRole("button", { name: "信任并启用工具", exact: true }).click();
+  await page.reload();
+  await page.getByText("上次提问").waitFor();
+  assert.equal(page.url(), origin + "/#session=" + id);
+  await page.getByRole("button", { name: "启用工具", exact: true }).waitFor();
+  await page.setViewportSize({ width: 390, height: 840 });
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= 390));
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.getByText("新建", { exact: true }).click();
+  await page.setViewportSize({ width: 390, height: 840 });
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= 390));
+  console.log("Mock session search, resume, streamed text, new chat and mobile width passed");
+} finally {
+  await browser.close();
+}

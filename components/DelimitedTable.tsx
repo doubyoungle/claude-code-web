@@ -66,7 +66,10 @@ export function DelimitedTable({
   complete: boolean;
   scrollRef: RefObject<HTMLElement | null>;
 }) {
-  const table = useMemo(() => parseDelimitedTable(content, filePath, complete), [complete, content, filePath]);
+  const table = useMemo(
+    () => parseDelimitedTable(content, filePath, complete),
+    [complete, content, filePath],
+  );
   const widths = useMemo(() => measureColumnWidths(table.columns, table.rows), [table]);
   const totalWidth = useMemo(() => widths.reduce((sum, width) => sum + width, GUTTER_WIDTH), [widths]);
   const [scrollTop, setScrollTop] = useState(0);
@@ -120,7 +123,9 @@ export function DelimitedTable({
         aria-rowindex={index + 2}
         style={{ ...ROW, position: "absolute", top: index * ROW_HEIGHT, left: 0, width: totalWidth }}
       >
-        <div role="rowheader" style={GUTTER}>{table.rowLines[index]}</div>
+        <div role="rowheader" style={GUTTER}>
+          {table.rowLines[index]}
+        </div>
         {widths.map((width, cellIndex) => {
           const value = row[cellIndex] ?? "";
           return (
@@ -162,16 +167,21 @@ export function DelimitedTable({
           fontWeight: 600,
         }}
       >
-        <div role="rowheader" style={GUTTER}>{table.headerLine}</div>
+        <div role="rowheader" style={GUTTER}>
+          {table.headerLine}
+        </div>
         {table.columns.map((column, index) => (
-          <div key={index} role="columnheader" style={{ ...CELL, width: widths[index] }} title={column || undefined}>
+          <div
+            key={index}
+            role="columnheader"
+            style={{ ...CELL, width: widths[index] }}
+            title={column || undefined}
+          >
             {column}
           </div>
         ))}
       </div>
-      <div style={{ position: "relative", height: table.rows.length * ROW_HEIGHT }}>
-        {rows}
-      </div>
+      <div style={{ position: "relative", height: table.rows.length * ROW_HEIGHT }}>{rows}</div>
     </div>
   );
 }

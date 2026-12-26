@@ -6,8 +6,7 @@ import test from "node:test";
 import { NextRequest } from "next/server.js";
 import { createJiti } from "jiti";
 
-const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-backpressure-")));
-process.env.PI_CODING_AGENT_DIR = path.join(root, "agent");
+const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "claude-web-backpressure-")));
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));
 const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() }, moduleCache: false });
 const { GET } = await jiti.import("./[...path]/route.ts");

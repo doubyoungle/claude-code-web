@@ -11,7 +11,10 @@ export interface TerminalStreamListener {
   down(): void;
 }
 
-interface Entry { listener: TerminalStreamListener; attached: boolean }
+interface Entry {
+  listener: TerminalStreamListener;
+  attached: boolean;
+}
 
 type SourceLike = Pick<EventSource, "onopen" | "onmessage" | "onerror" | "close">;
 
@@ -24,7 +27,8 @@ const RETRY_MS = 2_000;
  * output is lost or drawn twice, and a terminal already attached is not told it reconnected.
  */
 export function createTerminalStream(
-  openSource: (url: string) => SourceLike = (url) => trackEventSource("terminal", new EventSource(url), "terminals"),
+  openSource: (url: string) => SourceLike = (url) =>
+    trackEventSource("terminal", new EventSource(url), "terminals"),
   online: () => boolean = () => navigator.onLine,
 ) {
   const entries = new Map<string, Entry>();
@@ -86,7 +90,9 @@ export function createTerminalStream(
   if (typeof window !== "undefined") {
     window.addEventListener("pagehide", drop);
     window.addEventListener("offline", drop);
-    window.addEventListener("pageshow", (event) => { if (event.persisted) open(); });
+    window.addEventListener("pageshow", (event) => {
+      if (event.persisted) open();
+    });
     window.addEventListener("online", open);
   }
 

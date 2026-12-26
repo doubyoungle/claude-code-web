@@ -2,7 +2,12 @@ import fs from "fs";
 import { NextRequest } from "next/server";
 import { streamFile } from "@/lib/file-stream-response";
 import { getWebAssetMime, HTML_PREVIEW_MAX_BYTES } from "@/lib/file-types";
-import { htmlPreviewCharset, htmlPreviewPage, lookupHtmlPreview, resolveHtmlPreviewFile } from "@/lib/html-preview";
+import {
+  htmlPreviewCharset,
+  htmlPreviewPage,
+  lookupHtmlPreview,
+  resolveHtmlPreviewFile,
+} from "@/lib/html-preview";
 import { HTML_PREVIEW_SANDBOX } from "@/lib/html-preview-sandbox";
 
 // A previewed page and the files it loads (lib/html-preview.ts). The frame is
@@ -10,7 +15,7 @@ import { HTML_PREVIEW_SANDBOX } from "@/lib/html-preview-sandbox";
 // `proxy.ts` lets this path through on the token alone.
 //
 // Every answer is sandboxed by its own policy, so even opened outside the
-// viewer's frame (a link, a new tab) a page or SVG never runs in Pi Web's
+// viewer's frame (a link, a new tab) a page or SVG never runs in Claude Web's
 // origin. No frame-ancestors: a page that frames another of its own pages
 // has an opaque ancestor, which no source list matches. The token is the
 // secret, so the page's own requests need CORS (modules, fetch) and the page

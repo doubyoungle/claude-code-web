@@ -1,5 +1,11 @@
 import { stripAnsi } from "./ansi";
-import type { AgentMessage, AssistantContentBlock, AssistantMessage, ThinkingContent, ToolCallContent } from "./types";
+import type {
+  AgentMessage,
+  AssistantContentBlock,
+  AssistantMessage,
+  ThinkingContent,
+  ToolCallContent,
+} from "./types";
 
 interface DisplayOptions {
   isStreaming?: boolean;
@@ -66,7 +72,7 @@ export function splitThinkingPieces(thinking: string): ThinkingPiece[] {
 }
 
 /**
- * pi's TUI renders a custom message only when `display` is set; `display: false`
+ * Claude Code's terminal UI renders a custom message only when `display` is set; `display: false`
  * is how an extension keeps a message for the model alone. The chat skips it too.
  */
 export function isHiddenCustomMessage(message: { role?: AgentMessage["role"]; display?: boolean }): boolean {
@@ -74,16 +80,18 @@ export function isHiddenCustomMessage(message: { role?: AgentMessage["role"]; di
 }
 
 /**
- * A user message with no text and no image, which pi's TUI draws nothing for.
- * An extension sends one to start a run with no words of the user's: pi-context-view's
+ * A user message with no text and no image, which Claude Code's terminal UI draws nothing for.
+ * An extension sends one to start a run with no words of the user's: the legacy extension's
  * `/context` probe, aborted before it reaches the model (#2222).
  */
 export function isBlankUserMessage(message: { role?: AgentMessage["role"]; content?: unknown }): boolean {
   const { content } = message;
   if (message.role !== "user") return false;
   if (typeof content === "string") return content.trim() === "";
-  return Array.isArray(content)
-    && content.every((block) => block?.type === "text" && String(block.text ?? "").trim() === "");
+  return (
+    Array.isArray(content) &&
+    content.every((block) => block?.type === "text" && String(block.text ?? "").trim() === "")
+  );
 }
 
 /** A message the chat renders nothing for, though it may open a turn. */
@@ -91,7 +99,7 @@ export function isHiddenMessage(message: TurnAnchorMessage): boolean {
   return isHiddenCustomMessage(message) || isBlankUserMessage(message);
 }
 
-/** A reply that ended normally with nothing in it: the chat, like pi's TUI, shows no line for it. */
+/** A reply that ended normally with nothing in it: the chat, like Claude Code's terminal UI, shows no line for it. */
 export function isEmptyReply({ role, content, stopReason }: TurnAnchorMessage): boolean {
   return role === "assistant" && stopReason === "stop" && Array.isArray(content) && content.length === 0;
 }
@@ -105,7 +113,8 @@ export function isEmptyReply({ role, content, stopReason }: TurnAnchorMessage): 
 export function getBlankExchanges(messages: readonly TurnAnchorMessage[]): boolean[] {
   const blank = messages.map(() => false);
   for (let idx = 1; idx < messages.length; idx++) {
-    if (isEmptyReply(messages[idx]) && isBlankUserMessage(messages[idx - 1])) blank[idx - 1] = blank[idx] = true;
+    if (isEmptyReply(messages[idx]) && isBlankUserMessage(messages[idx - 1]))
+      blank[idx - 1] = blank[idx] = true;
   }
   return blank;
 }
@@ -121,18 +130,20 @@ export interface TurnAnchorMessage {
 
 /**
  * The turn anchors that need no context: a user message, the compaction summary,
- * and a background subagent completion, pi-web's own and @tintinweb/pi-subagents'
- * (a follow-up that triggers a turn; pi-web's is steered into a parent's running
+ * and a background subagent completion, claude-web's own and legacy subagents'
+ * (a follow-up that triggers a turn; claude-web's is steered into a parent's running
  * run, where it opens a turn as a user's steer does). getTurnAnchors() adds the extension
  * messages that started a run of their own, which only the order shows.
  */
 export function isMessageGroupAnchor(message: TurnAnchorMessage): boolean {
-  return message.role === "user"
-    || (message.role === "custom" && !isHiddenCustomMessage(message) && (
-      message.customType === "compaction"
-      || message.customType === "pi-web:subagent-notification"
-      || message.customType === "subagent-notification"
-    ));
+  return (
+    message.role === "user" ||
+    (message.role === "custom" &&
+      !isHiddenCustomMessage(message) &&
+      (message.customType === "compaction" ||
+        message.customType === "claude-web:subagent-notification" ||
+        message.customType === "subagent-notification"))
+  );
 }
 
 /** A reply its run ended on: a later reply came from a new run. */
@@ -147,7 +158,7 @@ function isConversationMessage(message: TurnAnchorMessage): boolean {
 /**
  * Which of `messages` start a displayed turn: isMessageGroupAnchor()'s, plus
  * an extension message that started a run after the previous one had ended
- * (`sendMessage(…, { triggerTurn: true })` while idle, or a follow-up). pi
+ * (`sendMessage(…, { triggerTurn: true })` while idle, or a follow-up). Claude Code
  * records no trigger flag, so the order tells it: a stretch of other messages
  * (custom messages, `!` commands) after a reply that ended its run (stop, or
  * Stop) and before the next reply. A reply cut at the output limit is
@@ -168,7 +179,7 @@ export function getTurnAnchors(
   options: { openTail?: boolean } = {},
 ): boolean[] {
   const anchors = messages.map(isMessageGroupAnchor);
-  for (let start = 0; start < messages.length;) {
+  for (let start = 0; start < messages.length; ) {
     if (isConversationMessage(messages[start])) {
       start += 1;
       continue;
@@ -207,7 +218,10 @@ export function hasTurnRef(message: TurnAnchorMessage, isAnchor: boolean): boole
   return message.role === "assistant" || (isAnchor && !isHiddenMessage(message));
 }
 
-export function isEmptyThinkingBlock(block: AssistantContentBlock, options: DisplayOptions = {}): block is ThinkingContent {
+export function isEmptyThinkingBlock(
+  block: AssistantContentBlock,
+  options: DisplayOptions = {},
+): block is ThinkingContent {
   return block.type === "thinking" && !block.deferred && !options.isStreaming && block.thinking.trim() === "";
 }
 
@@ -227,15 +241,12 @@ export function getAssistantErrorMessage(
 }
 
 /**
- * A reply cut off by Stop, which pi's TUI marks "Operation aborted" as it ends.
+ * A reply cut off by Stop, which Claude Code's terminal UI marks "Operation aborted" as it ends.
  * Its `errorMessage` is whatever the provider's client threw ("Request aborted",
  * "This operation was aborted", …), so the chat says its own line instead. A
- * tool call it streamed never ran: pi runs no tools after an abort.
+ * tool call it streamed never ran: Claude Code runs no tools after an abort.
  */
-export function isAssistantAborted(
-  message: AssistantMessage,
-  options: DisplayOptions = {},
-): boolean {
+export function isAssistantAborted(message: AssistantMessage, options: DisplayOptions = {}): boolean {
   return !options.isStreaming && message.stopReason === "aborted";
 }
 
@@ -244,10 +255,7 @@ export function isAssistantAborted(
  * (often on reasoning alone) and produced no final answer; without a notice it
  * looks like a hung session. The copy lives in i18n (`chat.truncatedByOutputLimit`).
  */
-export function isAssistantTruncated(
-  message: AssistantMessage,
-  options: DisplayOptions = {},
-): boolean {
+export function isAssistantTruncated(message: AssistantMessage, options: DisplayOptions = {}): boolean {
   return !options.isStreaming && message.stopReason === "length";
 }
 
@@ -289,14 +297,14 @@ export function countToolCallBlocks(blocks: AssistantContentBlock[]): number {
  * last tool call sits in them and would be hidden (#906).
  */
 export function collapsesProcessDetails(answer: AssistantMessage | null): boolean {
-  return (answer?.content ?? []).some((block) => (
-    block.type === "image" || (block.type === "text" && block.text.trim().length > 0)
-  ));
+  return (answer?.content ?? []).some(
+    (block) => block.type === "image" || (block.type === "text" && block.text.trim().length > 0),
+  );
 }
 
 /**
  * How many of a running `!` command's last lines show under its card, and how many rows
- * once wrapped: pi's TUI previews `PREVIEW_LINES` (20) and cuts them to as many visual lines.
+ * once wrapped: Claude Code's terminal UI previews `PREVIEW_LINES` (20) and cuts them to as many visual lines.
  */
 export const LIVE_OUTPUT_PREVIEW_LINES = 20;
 

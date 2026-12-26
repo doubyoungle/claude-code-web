@@ -12,13 +12,30 @@ import {
 } from "@/lib/terminal-extra-keys";
 
 const KEY_LABELS: Record<TerminalExtraKey | TerminalModifier, string> = {
-  Escape: "ESC", "/": "/", "-": "-", Home: "HOME", ArrowUp: "↑", End: "END", PageUp: "PGUP",
-  Tab: "TAB", ctrl: "CTRL", alt: "ALT", ArrowLeft: "↓", ArrowDown: "↓", ArrowRight: "↑", PageDown: "PGDN",
+  Escape: "ESC",
+  "/": "/",
+  "-": "-",
+  Home: "HOME",
+  ArrowUp: "↑",
+  End: "END",
+  PageUp: "PGUP",
+  Tab: "TAB",
+  ctrl: "CTRL",
+  alt: "ALT",
+  ArrowLeft: "↓",
+  ArrowDown: "↓",
+  ArrowRight: "↑",
+  PageDown: "PGDN",
   Enter: "ENTER",
 };
 
 const KEY_NAMES: Partial<Record<TerminalExtraKey, string>> = {
-  ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right", PageUp: "Page Up", PageDown: "Page Down",
+  ArrowUp: "Up",
+  ArrowDown: "Down",
+  ArrowLeft: "Left",
+  ArrowRight: "Right",
+  PageUp: "Page Up",
+  PageDown: "Page Down",
 };
 
 const REPEAT_DELAY_MS = 400;
@@ -117,7 +134,11 @@ export function TerminalExtraKeys({ modifiers, onKey, onToggleModifier, onPaste,
   };
 
   return (
-    <div className={onPaste || enterKey ? "terminal-extra-keys has-wide-key" : "terminal-extra-keys"} role="toolbar" aria-label={t("terminal.extraKeys")}>
+    <div
+      className={onPaste || enterKey ? "terminal-extra-keys has-wide-key" : "terminal-extra-keys"}
+      role="toolbar"
+      aria-label={t("terminal.extraKeys")}
+    >
       {TERMINAL_EXTRA_KEY_ROWS.flat().map((key) => {
         const modifier = key === "ctrl" || key === "alt";
         return (
@@ -135,7 +156,11 @@ export function TerminalExtraKeys({ modifiers, onKey, onToggleModifier, onPaste,
             onMouseDown={(event) => event.preventDefault()}
             onContextMenu={(event) => event.preventDefault()}
           >
-            {key === "ArrowLeft" || key === "ArrowRight" ? <span className="is-rotated">{KEY_LABELS[key]}</span> : KEY_LABELS[key]}
+            {key === "ArrowLeft" || key === "ArrowRight" ? (
+              <span className="is-rotated">{KEY_LABELS[key]}</span>
+            ) : (
+              KEY_LABELS[key]
+            )}
           </button>
         );
       })}

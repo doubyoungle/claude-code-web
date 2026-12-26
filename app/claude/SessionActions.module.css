@@ -1,0 +1,32 @@
+.dialog {
+  margin: auto;
+  padding: 0;
+  background: transparent;
+  color: var(--text);
+  border: 0;
+  white-space: normal;
+  font-size: 14px;
+  max-width: calc(100vw - 24px);
+  overflow-wrap: anywhere;
+}
+.dialog::backdrop {
+  background: rgb(0 0 0 / 40%);
+}
+.name {
+  display: block;
+  max-height: 6em;
+  overflow: auto;
+}
+.input {
+  margin-top: 12px;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: inherit;
+  border-radius: 6px;
+  font: inherit;
+}
+.dialog .danger {
+  color: var(--danger);
+}

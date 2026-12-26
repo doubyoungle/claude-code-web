@@ -21,9 +21,8 @@ interface Props {
  */
 function applyTextareaEdit(textarea: HTMLTextAreaElement, filePath: string, edit: TextareaEdit): void {
   textarea.setSelectionRange(edit.start, edit.end);
-  const inserted = edit.text === ""
-    ? document.execCommand("delete")
-    : document.execCommand("insertText", false, edit.text);
+  const inserted =
+    edit.text === "" ? document.execCommand("delete") : document.execCommand("insertText", false, edit.text);
   if (!inserted) {
     textarea.setRangeText(edit.text, edit.start, edit.end, "end");
     setFileDraftText(filePath, textarea.value);
@@ -53,7 +52,12 @@ export function FileTextEditor({ filePath, draft, label, wrapLines, focusOnMount
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing) return;
     const textarea = event.currentTarget;
-    if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "s") {
+    if (
+      (event.metaKey || event.ctrlKey) &&
+      !event.altKey &&
+      !event.shiftKey &&
+      event.key.toLowerCase() === "s"
+    ) {
       event.preventDefault();
       onSave();
       return;
@@ -64,9 +68,16 @@ export function FileTextEditor({ filePath, draft, label, wrapLines, focusOnMount
       event.preventDefault();
       return;
     }
-    if (event.key !== "Tab" || event.metaKey || event.ctrlKey || event.altKey || tabReleasedRef.current) return;
+    if (event.key !== "Tab" || event.metaKey || event.ctrlKey || event.altKey || tabReleasedRef.current)
+      return;
     event.preventDefault();
-    const edit = indentEdit(textarea.value, textarea.selectionStart, textarea.selectionEnd, indentUnit, event.shiftKey);
+    const edit = indentEdit(
+      textarea.value,
+      textarea.selectionStart,
+      textarea.selectionEnd,
+      indentUnit,
+      event.shiftKey,
+    );
     if (edit) applyTextareaEdit(textarea, filePath, edit);
   };
 
@@ -82,7 +93,9 @@ export function FileTextEditor({ filePath, draft, label, wrapLines, focusOnMount
       autoCapitalize="off"
       autoCorrect="off"
       autoComplete="off"
-      onFocus={() => { tabReleasedRef.current = false; }}
+      onFocus={() => {
+        tabReleasedRef.current = false;
+      }}
       onInput={(event) => setFileDraftText(filePath, event.currentTarget.value)}
       onKeyDown={handleKeyDown}
     />

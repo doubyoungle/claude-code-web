@@ -1,0 +1,129 @@
+// Exercise the real local file, Git and PTY endpoints. Never submit a prompt.
+import assert from "node:assert/strict";
+import { chromium } from "playwright";
+import { mkdtempSync, realpathSync, writeFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { execFileSync } from "node:child_process";
+const cwd = realpathSync(mkdtempSync(join(tmpdir(), "claude-workspace-")));
+const git = (...args) => execFileSync("git", ["-c", "core.hooksPath=/dev/null", ...args], { cwd });
+git("init", "-q");
+writeFileSync(join(cwd, "example.txt"), "original-text\n");
+git("add", "example.txt");
+git(
+  "-c",
+  "user.name=Test",
+  "-c",
+  "user.email=test@example.invalid",
+  "commit",
+  "--no-gpg-sign",
+  "-qm",
+  "fixture",
+);
+writeFileSync(join(cwd, "example.txt"), "updated-text\n");
+writeFileSync(join(cwd, "other file.md"), "preview-text\n");
+const browser = await chromium.launch({ channel: "chrome", headless: true });
+const page = await browser.newPage({
+  locale: "zh-CN",
+  viewport: { width: 1450, height: 900 },
+  serviceWorkers: "block",
+});
+const errors = [];
+page.on("console", (m) => {
+  if (m.type() === "error") errors.push(m.text().slice(0, 80));
+});
+page.on("pageerror", (e) => {
+  errors.push(e.name);
+  console.log(e.name, e.message.slice(0, 150));
+});
+page.on("response", (res) => {
+  if (res.status() >= 400) console.log(res.status(), new URL(res.url()).pathname);
+});
+page.setDefaultTimeout(12000);
+const panel = page.locator("#file-panel");
+const top = (name) => page.locator("main > header").getByRole("button", { name, exact: true });
+const button = (name) => page.getByRole("button", { name, exact: true });
+try {
+  const sent = [];
+  await page.route("**/api/claude", (route) => {
+    if (route.request().method() === "POST") {
+      sent.push(route.request().postDataJSON());
+      const events = [
+        { id: "00000000-0000-4000-8000-000000000000", cwd },
+        { delta: "已检查引用的文件。接下来可以在 Git Diff 中核对修改。" },
+        { usage: { used: 5800, total: 200000, model: "opus" }, done: true },
+      ];
+      return route.fulfill({
+        contentType: "application/x-ndjson",
+        body: events.map((e) => JSON.stringify(e)).join("\n") + "\n",
+      });
+    }
+    return route.fulfill({
+      json: {
+        version: "2.1.358",
+        defaultCwd: cwd,
+        sessions: [],
+        models: ["sonnet", "opus", "haiku"],
+        defaultModel: "sonnet",
+        defaultEffort: "high",
+      },
+    });
+  });
+  await page.goto("http://127.0.0.1:30142/claude", { timeout: 90000 });
+  await page.locator('[aria-label="同步在线"]').waitFor();
+  await button("模型").click();
+  await page.getByText("opus", { exact: true }).first().click();
+  await page.getByLabel("Effort", { exact: true }).selectOption("medium");
+  await button("启用工具").click();
+  await button("信任并启用工具").click();
+  await button("Plan Mode").click();
+  assert.equal(await button("Plan Mode").getAttribute("aria-pressed"), "true");
+  console.log("Model, effort, plan, watch connected");
+  const input = page.getByLabel("消息", { exact: true });
+  await input.fill("分析 @other");
+  await page.getByLabel("引用文件").getByText("other file.md", { exact: true }).first().waitFor();
+  await input.press("Enter");
+  assert.equal((await input.inputValue()).trim(), '分析 @"other file.md"');
+  console.log("@ file inserted");
+  await top("文件").click();
+  await panel.getByText("example.txt", { exact: true }).first().click();
+  await panel.getByText("updated-text", { exact: true }).first().waitFor();
+  console.log("file preview");
+  await top("Git Diff").click();
+  await panel.locator(".sidebar-files-scroll").getByText("example.txt", { exact: true }).first().click();
+  await panel.getByText("original-text", { exact: false }).first().waitFor();
+  console.log("git diff");
+  await button("发送").click();
+  await page.getByText("已检查引用的文件。接下来可以在 Git Diff 中核对修改。").waitFor();
+  assert.deepEqual(sent, [
+    { cwd, model: "opus", effort: "medium", trusted: true, plan: true, prompt: '分析 @"other file.md"' },
+  ]);
+  await page.getByText(/上下文 .*2\.9%/).waitFor();
+  await page
+    .locator("main > header button")
+    .first()
+    .evaluate((el) => el.blur());
+  await page.waitForTimeout(400);
+  if (process.env.UI_CAPTURE) await page.screenshot({ path: process.env.UI_CAPTURE });
+  await top("终端").click();
+  await panel.locator(".terminal-status-dot.is-ready").waitFor({ timeout: 30000 });
+  const term = panel.locator(".xterm-helper-textarea").first();
+  await term.focus();
+  await page.keyboard.type("printf verified > ./pty-check.txt");
+  await page.keyboard.press("Enter");
+  for (let i = 0; i < 60 && !existsSync(join(cwd, "pty-check.txt")); i++) await page.waitForTimeout(100);
+  assert(existsSync(join(cwd, "pty-check.txt")));
+  await top("文件").click();
+  await top("终端").click();
+  await term.focus();
+  await page.keyboard.type("exit");
+  await page.keyboard.press("Enter");
+  console.log("PTY command, cwd and tab restore");
+  assert.deepEqual(errors, []);
+} catch (e) {
+  console.log("Panel text", (await panel.innerText({ timeout: 1000 }).catch(() => "")).slice(0, 350));
+
+  throw e;
+} finally {
+  await browser.close();
+}

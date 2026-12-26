@@ -1,0 +1,52 @@
+import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+const efforts: EffortLevel[] = ["low", "medium", "high", "xhigh", "max"];
+export function isEffort(value: unknown): value is EffortLevel {
+  return efforts.some((e) => e === value);
+}
+export function isModel(value: unknown): value is string {
+  return (
+    typeof value === "string" && value.length <= 200 && /^[a-zA-Z0-9][a-zA-Z0-9._:/@+[\]-]*$/.test(value)
+  );
+}
+export function modelSettings() {
+  // Only return whitelisted model fields, never serialize settings.env.
+  const settings = JSON.parse(readFileSync(join(homedir(), ".claude/settings.json"), "utf8"));
+  const env = settings.env ?? {};
+  const model = settings.model || env.ANTHROPIC_MODEL;
+  const effort = env.CLAUDE_CODE_EFFORT_LEVEL || settings.effortLevel;
+  const models = [
+    model,
+    env.ANTHROPIC_MODEL,
+    env.ANTHROPIC_DEFAULT_OPUS_MODEL,
+    env.ANTHROPIC_DEFAULT_SONNET_MODEL,
+    env.ANTHROPIC_DEFAULT_HAIKU_MODEL,
+    env.ANTHROPIC_DEFAULT_FABLE_MODEL,
+    "sonnet",
+    "opus",
+    "haiku",
+  ];
+  return {
+    models: [...new Set(models.filter(isModel))],
+    defaultModel: isModel(model) ? model : "",
+    defaultEffort: isEffort(effort) ? effort : "",
+  };
+}
+
+type Usage = { used: number; model?: string; total?: number };
+// The most recent model input includes the prior turns. Do not add up
+// successive requests, which would count the same context multiple times.
+export function messageUsage(message: unknown): Usage | undefined {
+  const { usage, model } = message as { usage?: Record<string, number>; model?: string };
+  if (!usage || model === "<synthetic>") return;
+  const used = [
+    "input_tokens",
+    "cache_read_input_tokens",
+    "cache_creation_input_tokens",
+    "output_tokens",
+  ].reduce((sum, k) => sum + (Number.isFinite(usage[k]) ? usage[k] : 0), 0);
+  if (used > 0) return { used, model };
+}

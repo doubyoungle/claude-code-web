@@ -20,7 +20,6 @@ import {
 } from "@/lib/file-types";
 import { resolveDirentIsDirectory } from "@/lib/file-dirent";
 import { getFileTreeHiddenReasons } from "@/lib/file-tree-visibility";
-import { isFilePathReferencedBySession } from "@/lib/session-file-references";
 import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
 import {
   inspectUploadTargets,
@@ -29,7 +28,11 @@ import {
   replaceFileContents,
   validateUploadPaths,
 } from "@/lib/file-upload";
-import { parseFormDataWithinLimit, readBodyWithinLimit, RequestBodyTooLargeError } from "@/lib/bounded-form-data";
+import {
+  parseFormDataWithinLimit,
+  readBodyWithinLimit,
+  RequestBodyTooLargeError,
+} from "@/lib/bounded-form-data";
 import { filePathFromApiSegments, samePath } from "@/lib/paths";
 import { hasParentDirectorySegment } from "@/lib/path-security";
 import { readTextPreviewChunk } from "@/lib/text-preview";
@@ -41,13 +44,19 @@ import { streamFile } from "@/lib/file-stream-response";
 import { grantHtmlPreview, htmlPreviewRoot, htmlPreviewUrl } from "@/lib/html-preview";
 import { languageOfFile } from "@/lib/file-languages";
 import { errorMessage } from "@/lib/errors";
-import { createDirectory, deleteEntry, FileManageError, moveEntry, resolveManagedDirectory } from "@/lib/file-manage";
+import {
+  createDirectory,
+  deleteEntry,
+  FileManageError,
+  moveEntry,
+  resolveManagedDirectory,
+} from "@/lib/file-manage";
 import { MAX_TEXT_EDIT_REQUEST_BYTES, TextEditError } from "@/lib/text-edit";
 import { resolveEditableFile, writeEditedTextFile } from "@/lib/text-edit-write";
 import { compareFileNames } from "@/lib/search-tree";
 
 const FILE_REQUEST_TYPES = ["list", "read", "download", "meta", "preview", "watch", "html-preview"] as const;
-type FileRequestType = typeof FILE_REQUEST_TYPES[number];
+type FileRequestType = (typeof FILE_REQUEST_TYPES)[number];
 const FILE_REQUEST_TYPE_SET = new Set<string>(FILE_REQUEST_TYPES);
 // One limit for a request's files together; a single file may use all of it.
 const MAX_UPLOAD_TOTAL_BYTES = 100 * 1024 * 1024;
@@ -60,11 +69,13 @@ function parseFileRequestType(value: string): FileRequestType | null {
 }
 
 // Uploads and the explorer's other writes check their folder the same way.
-async function getUploadDirectory(segments: string[]): Promise<
-  { directory: string } | { response: NextResponse }
-> {
+async function getUploadDirectory(
+  segments: string[],
+): Promise<{ directory: string } | { response: NextResponse }> {
   try {
-    return { directory: resolveManagedDirectory(filePathFromApiSegments(segments), await getAllowedFileRoots()) };
+    return {
+      directory: resolveManagedDirectory(filePathFromApiSegments(segments), await getAllowedFileRoots()),
+    };
   } catch (error) {
     if (error instanceof FileManageError) {
       return { response: NextResponse.json({ error: error.message }, { status: error.status }) };
@@ -76,16 +87,16 @@ async function getUploadDirectory(segments: string[]): Promise<
 // A directory link whose target is outside the allowed roots is listed but not
 // browsable. Allowing it is the operator's explicit choice, the same one as
 // selecting that directory as a workspace, and lasts until the server restarts.
-async function allowLinkedDirectory(
-  request: NextRequest,
-  segments: string[],
-): Promise<NextResponse> {
+async function allowLinkedDirectory(request: NextRequest, segments: string[]): Promise<NextResponse> {
   if (!hasJsonContentType(request)) {
     return NextResponse.json({ error: "Content-Type must be application/json" }, { status: 415 });
   }
-  const body = await request.json().catch(() => null) as { target?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as { target?: unknown } | null;
   if (typeof body?.target !== "string" || !body.target) {
-    return NextResponse.json({ error: "target must be the link target shown in the listing" }, { status: 400 });
+    return NextResponse.json(
+      { error: "target must be the link target shown in the listing" },
+      { status: 400 },
+    );
   }
   const approval = checkLinkedDirectoryApproval(
     filePathFromApiSegments(segments),
@@ -109,7 +120,11 @@ async function manageEntry(request: NextRequest, segments: string[], type: strin
   if (!hasJsonContentType(request)) {
     return NextResponse.json({ error: "Content-Type must be application/json" }, { status: 415 });
   }
-  const body = await request.json().catch(() => null) as { name?: unknown; destination?: unknown; isDir?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as {
+    name?: unknown;
+    destination?: unknown;
+    isDir?: unknown;
+  } | null;
   const target = filePathFromApiSegments(segments);
   const roots = await getAllowedFileRoots();
   try {
@@ -169,10 +184,7 @@ function parseUploadPaths(value: unknown): string[] | null {
   return value;
 }
 
-export async function POST(
-  request: NextRequest,
-  { params }: { params: Promise<{ path: string[] }> }
-) {
+export async function POST(request: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
   if (!isApiRequestAllowed(request)) {
     return NextResponse.json({ error: "Untrusted API request" }, { status: 403 });
   }
@@ -191,7 +203,7 @@ export async function POST(
     // Each file's path is relative to the upload folder: its name, or
     // `folder/sub/name` for a file of an uploaded folder.
     if (type === "upload-check") {
-      const body = await request.json().catch(() => null) as { paths?: unknown } | null;
+      const body = (await request.json().catch(() => null)) as { paths?: unknown } | null;
       const uploadPaths = parseUploadPaths(body?.paths);
       if (!uploadPaths) {
         return NextResponse.json({ error: "paths must be an array of strings" }, { status: 400 });
@@ -227,10 +239,13 @@ export async function POST(
     }
     // A `paths` entry beside each file; without them, each file's own name.
     const pathEntries = formData.getAll("paths");
-    if (pathEntries.length > 0 && (pathEntries.length !== files.length || pathEntries.some((entry) => typeof entry !== "string"))) {
+    if (
+      pathEntries.length > 0 &&
+      (pathEntries.length !== files.length || pathEntries.some((entry) => typeof entry !== "string"))
+    ) {
       return NextResponse.json({ error: "paths must name each file" }, { status: 400 });
     }
-    const uploadPaths = pathEntries.length > 0 ? pathEntries as string[] : files.map((file) => file.name);
+    const uploadPaths = pathEntries.length > 0 ? (pathEntries as string[]) : files.map((file) => file.name);
     const validationError = validateUploadPaths(uploadPaths);
     if (validationError) {
       return NextResponse.json({ error: validationError }, { status: 400 });
@@ -238,11 +253,14 @@ export async function POST(
 
     const inspection = inspectUploadTargets(directory, uploadPaths);
     if (strategy === "error" && inspection.conflicts.length > 0) {
-      return NextResponse.json({
-        error: "One or more files already exist",
-        conflicts: inspection.conflicts,
-        nonReplaceable: inspection.nonReplaceable,
-      }, { status: 409 });
+      return NextResponse.json(
+        {
+          error: "One or more files already exist",
+          conflicts: inspection.conflicts,
+          nonReplaceable: inspection.nonReplaceable,
+        },
+        { status: 409 },
+      );
     }
 
     const conflictSet = new Set(inspection.conflicts);
@@ -308,10 +326,7 @@ export async function POST(
       }
     }
 
-    return NextResponse.json(
-      { uploaded, skipped, errors },
-      { status: errors.length > 0 ? 207 : 200 },
-    );
+    return NextResponse.json({ uploaded, skipped, errors }, { status: errors.length > 0 ? 207 : 200 });
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error) }, { status: 500 });
   }
@@ -384,10 +399,7 @@ function isEditableFile(filePath: string, allowedRoots: Set<string>): boolean {
   }
 }
 
-export async function GET(
-  request: NextRequest,
-  { params }: { params: Promise<{ path: string[] }> }
-) {
+export async function GET(request: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
   try {
     const { path: segments } = await params;
     const filePath = filePathFromApiSegments(segments);
@@ -405,15 +417,8 @@ export async function GET(
     if (!type) {
       return NextResponse.json({ error: "Invalid file request type" }, { status: 400 });
     }
-    const sessionId = request.nextUrl.searchParams.get("sessionId");
-
     const allowedRoots = await getAllowedFileRoots();
-    const allowedByRoot = isFilePathAllowed(filePath, allowedRoots);
-    const allowedBySessionReference =
-      !allowedByRoot &&
-      type !== "list" &&
-      await isFilePathReferencedBySession(filePath, sessionId);
-    if (!allowedByRoot && !allowedBySessionReference) {
+    if (!isFilePathAllowed(filePath, allowedRoots)) {
       return NextResponse.json({ error: "Access denied" }, { status: 403 });
     }
 
@@ -427,19 +432,11 @@ export async function GET(
     }
 
     const existingAuthorizationPath = stat ? filePath : path.dirname(filePath);
-    if (
-      !allowedBySessionReference
-      && !isExistingFilePathAllowed(existingAuthorizationPath, allowedRoots)
-    ) {
+    if (!isExistingFilePathAllowed(existingAuthorizationPath, allowedRoots)) {
       return NextResponse.json({ error: "Access denied" }, { status: 403 });
     }
 
     if (type === "html-preview") {
-      // A grant reads the file's folder tree, so a file reachable only because
-      // a session named it gets none: the viewer previews it on its own.
-      if (allowedBySessionReference) {
-        return NextResponse.json({ error: "Access denied" }, { status: 403 });
-      }
       if (!stat?.isFile() || languageOfFile(filePath) !== "html") {
         return NextResponse.json({ error: "Not an HTML file" }, { status: 400 });
       }
@@ -498,7 +495,12 @@ export async function GET(
       if (!stat?.isFile()) {
         return NextResponse.json({ error: "Not a file" }, { status: 400 });
       }
-      const mime = getImageMime(filePath) || getAudioMime(filePath) || getVideoMime(filePath) || getDocumentMime(filePath) || "application/octet-stream";
+      const mime =
+        getImageMime(filePath) ||
+        getAudioMime(filePath) ||
+        getVideoMime(filePath) ||
+        getDocumentMime(filePath) ||
+        "application/octet-stream";
       return streamFile(filePath, stat, mime, request.headers, true);
     }
 
@@ -537,7 +539,7 @@ export async function GET(
         {
           externalFileAccess: false,
           convertImage: mammoth.images.dataUri,
-        }
+        },
       );
       const html = wrapDocxPreviewHtml(result.value, path.basename(filePath));
       return new Response(html, {
@@ -579,20 +581,22 @@ export async function GET(
             const watchedDirectory = path.dirname(filePath);
             watcher = fs.watch(watchedDirectory, (_eventType, changedName) => {
               if (
-                changedName != null
-                && !samePath(path.join(watchedDirectory, changedName.toString()), filePath)
-              ) return;
+                changedName != null &&
+                !samePath(path.join(watchedDirectory, changedName.toString()), filePath)
+              )
+                return;
               try {
                 const s = fs.statSync(filePath);
                 // Some platforms emit watch events for file reads/attribute
                 // access. Ignore those or the client's refresh read loops.
                 if (
-                  lastExists
-                  && s.mtimeMs === lastMtimeMs
-                  && s.ctimeMs === lastCtimeMs
-                  && s.ino === lastIno
-                  && s.size === lastSize
-                ) return;
+                  lastExists &&
+                  s.mtimeMs === lastMtimeMs &&
+                  s.ctimeMs === lastCtimeMs &&
+                  s.ino === lastIno &&
+                  s.size === lastSize
+                )
+                  return;
                 lastExists = true;
                 lastMtimeMs = s.mtimeMs;
                 lastCtimeMs = s.ctimeMs;
@@ -607,10 +611,18 @@ export async function GET(
             });
             watcher.on("error", () => {
               clearInterval(heartbeat);
-              try { watcher?.close(); } catch { /* ignore */ }
+              try {
+                watcher?.close();
+              } catch {
+                /* ignore */
+              }
               watcher = null;
               releaseWatch?.();
-              try { controller.close(); } catch { /* ignore */ }
+              try {
+                controller.close();
+              } catch {
+                /* ignore */
+              }
             });
             // Counted, and listed under the page that opened it (`?holder=`).
             const releaseCount = registerFileWatch();
@@ -623,10 +635,18 @@ export async function GET(
             // the watcher, and its place in the debug panel's count, forever.
             const onAbort = () => {
               clearInterval(heartbeat);
-              try { watcher?.close(); } catch { /* ignore */ }
+              try {
+                watcher?.close();
+              } catch {
+                /* ignore */
+              }
               watcher = null;
               releaseWatch?.();
-              try { controller.close(); } catch { /* ignore */ }
+              try {
+                controller.close();
+              } catch {
+                /* ignore */
+              }
             };
             if (request.signal.aborted) {
               onAbort();
@@ -644,7 +664,11 @@ export async function GET(
         },
         cancel() {
           clearInterval(heartbeat);
-          try { watcher?.close(); } catch { /* ignore */ }
+          try {
+            watcher?.close();
+          } catch {
+            /* ignore */
+          }
           releaseWatch?.();
         },
       });
@@ -670,7 +694,10 @@ export async function GET(
     // Avoid per-entry stat calls for normal files and directories. Symlinks and
     // filesystems without directory type information use the stat fallback.
     const dirents = fs.readdirSync(filePath, { withFileTypes: true });
-    const hiddenReason = await getFileTreeHiddenReasons(filePath, dirents.map((d) => d.name));
+    const hiddenReason = await getFileTreeHiddenReasons(
+      filePath,
+      dirents.map((d) => d.name),
+    );
     const entries = dirents
       .flatMap((d) => {
         const hidden = hiddenReason(d.name);

@@ -27,7 +27,11 @@ export function loadBrowserFlag(key: string, storage: FlagStorage | null = getBr
   }
 }
 
-export function saveBrowserFlag(key: string, on: boolean, storage: FlagStorage | null = getBrowserStorage()): void {
+export function saveBrowserFlag(
+  key: string,
+  on: boolean,
+  storage: FlagStorage | null = getBrowserStorage(),
+): void {
   if (!storage) return;
   try {
     storage.setItem(key, String(on));

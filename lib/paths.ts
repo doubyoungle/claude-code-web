@@ -9,7 +9,7 @@ import { isWindowsPathSyntax } from "./at-path";
 //
 //   toNativePath()  Native separators (`D:\repo` on Windows). Use for anything
 //                   that reaches fs/path APIs, gets compared against a session
-//                   cwd, or is shown to the user. This is the form pi records
+//                   cwd, or is shown to the user. This is the form Claude Code records
 //                   cwds in, so it is the default for user-facing paths.
 //
 //   toSlashPath()   Forward slashes (`D:/repo`). Use only for internal,
@@ -40,7 +40,7 @@ export function filePathFromApiSegments(segments: string[]): string {
 /**
  * Convert a path to native separators. Chiefly for git output: git prints
  * POSIX-style absolute paths even on Windows (`D:/repo/sub`), which never
- * string-compares equal to the native paths Node and pi produce.
+ * string-compares equal to the native paths Node and Claude Code produce.
  *
  * Only pass paths — a branch name like `feature/x` would become `feature\x`.
  */

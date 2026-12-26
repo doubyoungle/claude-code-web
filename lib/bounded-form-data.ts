@@ -15,7 +15,10 @@ function declaredContentLength(request: Request): number | null {
  * The complete wire body, refused once it passes `maxBytes`. This bounds
  * chunked requests too, where Content-Length is unavailable or false.
  */
-export async function readBodyWithinLimit(request: Request, maxBytes: number): Promise<Uint8Array<ArrayBuffer>> {
+export async function readBodyWithinLimit(
+  request: Request,
+  maxBytes: number,
+): Promise<Uint8Array<ArrayBuffer>> {
   const declared = declaredContentLength(request);
   if (declared !== null && declared > maxBytes) {
     throw new RequestBodyTooLargeError();

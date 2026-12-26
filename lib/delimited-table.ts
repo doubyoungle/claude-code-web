@@ -79,7 +79,7 @@ export function parseDelimitedRecords(
       quotedOpen = true;
       let segment = index;
       while (index < length) {
-        const quote = text.indexOf("\"", index);
+        const quote = text.indexOf('"', index);
         if (quote === -1) break;
         if (text.charCodeAt(quote + 1) === 34) {
           value += text.slice(segment, quote + 1);
@@ -183,9 +183,10 @@ export function parseDelimitedTable(text: string, filePath: string, complete = t
   let width = 0;
   for (const record of records) if (record.length > width) width = record.length;
   const header = records[0];
-  const columns = header.length === width
-    ? header
-    : [...header, ...Array.from({ length: width - header.length }, () => "")];
+  const columns =
+    header.length === width
+      ? header
+      : [...header, ...Array.from({ length: width - header.length }, () => "")];
   return { columns, headerLine: lines[0], rows: records.slice(1), rowLines: lines.slice(1) };
 }
 

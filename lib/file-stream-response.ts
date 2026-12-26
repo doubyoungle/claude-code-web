@@ -3,7 +3,10 @@ import path from "path";
 import { contentDisposition } from "./content-disposition";
 import { frameAncestorsDirective } from "./frame-ancestors";
 
-function createFileBodyStream(filePath: string, range?: { start: number; end: number }): ReadableStream<Uint8Array> {
+function createFileBodyStream(
+  filePath: string,
+  range?: { start: number; end: number },
+): ReadableStream<Uint8Array> {
   const fileStream = fs.createReadStream(filePath, range);
   let closed = false;
 
@@ -82,12 +85,16 @@ export function streamFile(
     // which turns a byte range into the range of a different body; file bytes go out as stored.
     "Cache-Control": "no-cache, no-transform",
     "Accept-Ranges": "bytes",
-    "Content-Disposition": contentDisposition(asDownload ? "attachment" : "inline", path.basename(filePath), "download"),
+    "Content-Disposition": contentDisposition(
+      asDownload ? "attachment" : "inline",
+      path.basename(filePath),
+      "download",
+    ),
     "X-Content-Type-Options": "nosniff",
   };
   // SVG is the only preview type a browser executes as a document. A
   // repo-controlled SVG navigated to directly (for example through a link in
-  // a transcript) would otherwise run script in the Pi Web origin, where it
+  // a transcript) would otherwise run script in the Claude Web origin, where it
   // can call any /api route. These headers only affect document rendering;
   // <img> preview embedding ignores them.
   if (contentType === "image/svg+xml") {
@@ -100,7 +107,8 @@ export function streamFile(
   const etag = headers["Cache-Control"].includes("no-store") ? null : fileETag(stat);
   if (etag) {
     headers.ETag = etag;
-    if (namesETag(requestHeaders.get("if-none-match"), etag)) return new Response(null, { status: 304, headers });
+    if (namesETag(requestHeaders.get("if-none-match"), etag))
+      return new Response(null, { status: 304, headers });
   }
 
   // A range that continues a copy of other bytes (`If-Range`) gets the whole file.

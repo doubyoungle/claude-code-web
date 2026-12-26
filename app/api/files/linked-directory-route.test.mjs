@@ -5,16 +5,10 @@ import path from "node:path";
 import test from "node:test";
 import { createJiti } from "jiti";
 
-// The allowed roots come from the session catalogue, so point it at an empty
-// scratch agent directory instead of the user's real ~/.pi/agent.
-const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-linked-route-")));
-const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
-process.env.PI_CODING_AGENT_DIR = path.join(base, "agent");
-fs.mkdirSync(process.env.PI_CODING_AGENT_DIR);
+// Each test authorizes its temporary project root explicitly.
+const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "claude-web-linked-route-")));
 
 test.after(() => {
-  if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
-  else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
   fs.rmSync(base, { recursive: true, force: true });
 });
 
@@ -34,9 +28,10 @@ function request(method, filePath, type, body, contentType = "application/json")
   const url = `http://localhost/api/files/${encoded}?type=${type}`;
   const context = { params: Promise.resolve({ path: encoded.split("/").map(decodeURIComponent) }) };
   const handler = method === "GET" ? GET : POST;
-  const init = body === undefined
-    ? { method, headers: { host: "localhost" } }
-    : { method, headers: { host: "localhost", "content-type": contentType }, body: JSON.stringify(body) };
+  const init =
+    body === undefined
+      ? { method, headers: { host: "localhost" } }
+      : { method, headers: { host: "localhost", "content-type": contentType }, body: JSON.stringify(body) };
   return handler(new NextRequest(url, init), context);
 }
 
@@ -81,7 +76,13 @@ test("lists a link that leaves the project with its target and refuses to open i
   assert.equal(listing.status, 200);
   const { entries } = await listing.json();
   const byName = Object.fromEntries(entries.map((entry) => [entry.name, entry]));
-  assert.deepEqual(byName.linked, { name: "linked", isDir: true, size: 0, modified: "", outsideLinkTarget: elsewhere });
+  assert.deepEqual(byName.linked, {
+    name: "linked",
+    isDir: true,
+    size: 0,
+    modified: "",
+    outsideLinkTarget: elsewhere,
+  });
   assert.equal(byName.second.outsideLinkTarget, fixture.second);
   assert.deepEqual(byName.alias, { name: "alias", isDir: true, size: 0, modified: "" });
   assert.deepEqual(byName.inner, { name: "inner", isDir: true, size: 0, modified: "" });
@@ -97,7 +98,10 @@ test("browses a link that stays inside the project without approval", async (t) 
 
   const listing = await request("GET", path.join(hub, "alias"), "list");
   assert.equal(listing.status, 200);
-  assert.deepEqual((await listing.json()).entries.map((entry) => entry.name), ["inner.txt"]);
+  assert.deepEqual(
+    (await listing.json()).entries.map((entry) => entry.name),
+    ["inner.txt"],
+  );
   const read = await request("GET", path.join(hub, "alias", "inner.txt"), "read");
   assert.equal(read.status, 200);
   assert.equal((await read.json()).content, "inner");
@@ -114,7 +118,10 @@ test("an explicit allow-link request makes that link target browsable", async (t
 
   const listing = await request("GET", path.join(hub, "linked"), "list");
   assert.equal(listing.status, 200);
-  assert.deepEqual((await listing.json()).entries.map((entry) => entry.name), ["linked.txt"]);
+  assert.deepEqual(
+    (await listing.json()).entries.map((entry) => entry.name),
+    ["linked.txt"],
+  );
   const read = await request("GET", path.join(hub, "linked", "linked.txt"), "read");
   assert.equal(read.status, 200);
   assert.equal((await read.json()).content, "linked");
@@ -187,9 +194,10 @@ test("a cwd that climbs out through a link is refused by the other routes too", 
   // Query-string paths are not normalized by URL parsing, so `..` reaches the
   // existing-path check, which must refuse it rather than read it as `hub`.
   const cwd = `${hub}${path.sep}linked${path.sep}..`;
-  const response = await getFileIndex(new NextRequest(
-    `http://localhost/api/file-index?cwd=${encodeURIComponent(cwd)}`,
-    { headers: { host: "localhost" } },
-  ));
+  const response = await getFileIndex(
+    new NextRequest(`http://localhost/api/file-index?cwd=${encodeURIComponent(cwd)}`, {
+      headers: { host: "localhost" },
+    }),
+  );
   assert.equal(response.status, 403);
 });

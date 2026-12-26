@@ -2,9 +2,7 @@ import { isIP } from "node:net";
 import { HTML_PREVIEW_PATH_PREFIX } from "./html-preview-sandbox";
 
 function normalizeHostname(value: string): string {
-  const unbracketed = value.startsWith("[") && value.endsWith("]")
-    ? value.slice(1, -1)
-    : value;
+  const unbracketed = value.startsWith("[") && value.endsWith("]") ? value.slice(1, -1) : value;
   return unbracketed.toLowerCase().replace(/\.$/, "");
 }
 
@@ -47,8 +45,8 @@ function isLoopbackHostname(hostname: string): boolean {
 
 function configuredHostnamesFromEnvironment(): string[] {
   return [
-    process.env.PI_WEB_HOSTNAME,
-    ...(process.env.PI_WEB_ALLOWED_HOSTS?.split(",") ?? []),
+    process.env.CLAUDE_WEB_HOSTNAME,
+    ...(process.env.CLAUDE_WEB_ALLOWED_HOSTS?.split(",") ?? []),
   ].filter((value): value is string => Boolean(value?.trim()));
 }
 
@@ -81,17 +79,17 @@ function isPdfFileReadUrl(url: URL): boolean {
  * when the page holding the link has an opaque origin: a PWA's own window
  * opening the session export, or Android Chrome's `data:` placeholder for a PDF
  * it will not render in the viewer's iframe (#1298). Only routes with no side
- * effect whose response cannot run script in the Pi Web origin qualify: the
+ * effect whose response cannot run script in the Claude Web origin qualify: the
  * export page (framing denied) and `type=read` of a `.pdf`, which the route
  * always serves as `application/pdf` with nosniff. The opening page cannot
  * read either response.
  */
 function isUserInitiatedDocumentNavigation(request: Request): boolean {
   if (
-    request.method !== "GET"
-    || request.headers.get("sec-fetch-mode") !== "navigate"
-    || request.headers.get("sec-fetch-dest") !== "document"
-    || request.headers.get("sec-fetch-user") !== "?1"
+    request.method !== "GET" ||
+    request.headers.get("sec-fetch-mode") !== "navigate" ||
+    request.headers.get("sec-fetch-dest") !== "document" ||
+    request.headers.get("sec-fetch-user") !== "?1"
   ) {
     return false;
   }
@@ -118,9 +116,7 @@ export function isApiRequestHostAllowed(
   if (!hostname) return false;
   if (isLoopbackHostname(hostname) || isIP(hostname)) return true;
 
-  return configuredHostnames.some(
-    (configured) => normalizeConfiguredHostname(configured) === hostname,
-  );
+  return configuredHostnames.some((configured) => normalizeConfiguredHostname(configured) === hostname);
 }
 
 /**
@@ -131,10 +127,8 @@ export function isApiRequestHostAllowed(
  * a proxy is in front, and Fetch Metadata still reports a same-origin request.
  */
 function isProxyRewrittenSameOrigin(request: Request, origin: string): boolean {
-  if (
-    request.headers.get("sec-fetch-site") !== "same-origin"
-    || !request.headers.get("x-forwarded-proto")
-  ) return false;
+  if (request.headers.get("sec-fetch-site") !== "same-origin" || !request.headers.get("x-forwarded-proto"))
+    return false;
 
   const host = request.headers.get("host");
   if (!host) return false;
@@ -176,9 +170,9 @@ export function shouldCheckApiRequestOrigin(request: Request): boolean {
 /**
  * A read of the HTML preview route (`lib/html-preview.ts`). The previewed page
  * runs in an opaque origin, so its own CSS, scripts and fetches arrive
- * cross-site, with `Origin: null` and without Pi Web's cookie: the route's
+ * cross-site, with `Origin: null` and without Claude Web's cookie: the route's
  * token authorizes them instead, and every answer carries its own sandbox
- * policy, so nothing it serves runs in the Pi Web origin.
+ * policy, so nothing it serves runs in the Claude Web origin.
  */
 export function isHtmlPreviewRequest(request: Request): boolean {
   if (request.method !== "GET" && request.method !== "HEAD") return false;
@@ -200,6 +194,8 @@ export function isApiRequestAllowed(
 
 export function hasJsonContentType(request: Request): boolean {
   const mediaType = request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
-  return mediaType === "application/json"
-    || Boolean(mediaType?.startsWith("application/") && mediaType.endsWith("+json"));
+  return (
+    mediaType === "application/json" ||
+    Boolean(mediaType?.startsWith("application/") && mediaType.endsWith("+json"))
+  );
 }

@@ -6,7 +6,7 @@ export type EnterSendMode = "enter" | "ctrlEnter";
 /** The Send key chosen in Settings on this browser, or `unset`: then the device decides. */
 export type EnterSendChoice = EnterSendMode | "unset";
 
-export const ENTER_SEND_MODE_STORAGE_KEY = "pi-enter-send-mode";
+export const ENTER_SEND_MODE_STORAGE_KEY = "claude-enter-send-mode";
 
 const choice = createStoredChoice<EnterSendChoice>(
   ENTER_SEND_MODE_STORAGE_KEY,

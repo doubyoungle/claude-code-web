@@ -26,17 +26,16 @@ function utf8SequenceLength(byte: number): number {
 
 function looksBinary(buffer: Buffer, length: number): boolean {
   // UTF-16 text is full of NULs; a byte order mark keeps it the text view it had.
-  if (length >= 2 && ((buffer[0] === 0xff && buffer[1] === 0xfe) || (buffer[0] === 0xfe && buffer[1] === 0xff))) {
+  if (
+    length >= 2 &&
+    ((buffer[0] === 0xff && buffer[1] === 0xfe) || (buffer[0] === 0xfe && buffer[1] === 0xff))
+  ) {
     return false;
   }
   return buffer.subarray(0, Math.min(length, BINARY_SNIFF_BYTES)).includes(0);
 }
 
-export function readTextPreviewChunk(
-  filePath: string,
-  fileSize: number,
-  offset: number,
-): TextPreviewChunk {
+export function readTextPreviewChunk(filePath: string, fileSize: number, offset: number): TextPreviewChunk {
   const length = Math.min(TEXT_PREVIEW_MAX_BYTES + 1, fileSize - offset);
   const buffer = Buffer.alloc(length);
   const descriptor = fs.openSync(filePath, "r");
@@ -55,8 +54,12 @@ export function readTextPreviewChunk(
   }
 
   let end = Math.min(bytesRead, TEXT_PREVIEW_MAX_BYTES);
-  const utf16 = header[0] === 0xff && header[1] === 0xfe ? "utf-16le"
-    : header[0] === 0xfe && header[1] === 0xff ? "utf-16be" : null;
+  const utf16 =
+    header[0] === 0xff && header[1] === 0xfe
+      ? "utf-16le"
+      : header[0] === 0xfe && header[1] === 0xff
+        ? "utf-16be"
+        : null;
   if (utf16 && offset + end < fileSize) {
     end -= end % 2;
     const last = utf16 === "utf-16le" ? buffer.readUInt16LE(end - 2) : buffer.readUInt16BE(end - 2);
@@ -72,9 +75,12 @@ export function readTextPreviewChunk(
   }
   const nextOffset = offset + end;
   const truncated = nextOffset < fileSize;
-  const edit: TextEditInfo | undefined = offset !== 0 ? undefined
-    : truncated ? { editable: false, reason: "size" }
-    : textEditInfo(buffer.subarray(0, end));
+  const edit: TextEditInfo | undefined =
+    offset !== 0
+      ? undefined
+      : truncated
+        ? { editable: false, reason: "size" }
+        : textEditInfo(buffer.subarray(0, end));
 
   return {
     content: utf16

@@ -15,9 +15,18 @@ import type { Extension } from "micromark-util-types";
 // and from repository files, and OS handlers such as ms-msdt: or search-ms:
 // have been exploited through a clicked link.
 const appLinkSchemes = [
-  "obsidian", "logseq", "notion",
-  "vscode", "vscode-insiders", "cursor", "zed", "jetbrains",
-  "zoommtg", "zoomus", "msteams", "slack",
+  "obsidian",
+  "logseq",
+  "notion",
+  "vscode",
+  "vscode-insiders",
+  "cursor",
+  "zed",
+  "jetbrains",
+  "zoommtg",
+  "zoomus",
+  "msteams",
+  "slack",
 ];
 const appLinkPattern = new RegExp(`^(?:${appLinkSchemes.join("|")}):`, "i");
 
@@ -47,7 +56,7 @@ const markdownSanitizeSchema = {
 /**
  * react-markdown's URL filter, plus links to the apps above. A URL it refuses
  * leaves no attribute, as the sanitizer's refusals do: react-markdown's own
- * filter writes `href=""`, a link to Pi Web itself that the chat opens in a
+ * filter writes `href=""`, a link to Claude Web itself that the chat opens in a
  * new tab.
  */
 export function markdownAppUrlTransform(value: string, key?: string): string | undefined {
@@ -71,7 +80,9 @@ const BARE_FILE_LINE_HREF = /^[^\s/:?#]+\.[a-zA-Z0-9]+:\d+(?:[:-]\d+)?(?:[?#]|$)
  * (`rehypeProtectBareFileLinks`).
  */
 export function markdownUrlTransform(value: string, key?: string): string | undefined {
-  return /^file:/i.test(value) || BARE_FILE_LINE_HREF.test(value) ? value : markdownAppUrlTransform(value, key);
+  return /^file:/i.test(value) || BARE_FILE_LINE_HREF.test(value)
+    ? value
+    : markdownAppUrlTransform(value, key);
 }
 
 /** A link that leaves the page: it names a scheme or another host. */
@@ -101,7 +112,15 @@ interface MarkdownFragmentClick {
  * browser's.
  */
 export function jumpToMarkdownFragment(event: MarkdownFragmentClick): void {
-  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  if (
+    event.defaultPrevented ||
+    event.button !== 0 ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.shiftKey ||
+    event.altKey
+  )
+    return;
   const href = event.currentTarget.getAttribute("href");
   if (!href?.startsWith("#")) return;
   event.preventDefault();
@@ -113,7 +132,8 @@ export function jumpToMarkdownFragment(event: MarkdownFragmentClick): void {
     // A malformed escape is matched as written.
   }
   const name = CSS.escape(id);
-  event.currentTarget.closest(".markdown-body")
+  event.currentTarget
+    .closest(".markdown-body")
     ?.querySelector(`[id="${name}"], a[name="${name}"]`)
     ?.scrollIntoView({ block: "start" });
 }
@@ -206,7 +226,12 @@ export function normalizeDisplayMath(markdown: string): string {
       const marker = fenceMatch[1][0];
       const size = fenceMatch[1].length;
       if (!fence) fence = { marker, size, indent: listItemFence?.[1].length ?? 0 };
-      else if (marker === fence.marker && size >= fence.size && /^[ \t]*$/.test(fenceLine.slice(fenceMatch[0].length))) fence = null;
+      else if (
+        marker === fence.marker &&
+        size >= fence.size &&
+        /^[ \t]*$/.test(fenceLine.slice(fenceMatch[0].length))
+      )
+        fence = null;
       inlineCodeMarkerSize = 0;
       normalized.push(line);
       continue;
@@ -221,7 +246,10 @@ export function normalizeDisplayMath(markdown: string): string {
     // outside a code span opens a raw block, as in splitMarkdownBlocks(). The
     // spans are blanked, not removed, so the closing tag is looked for in the
     // line as written: backticks after a raw tag do not make a code span.
-    const prose = line.replace(inlineCodeSpanPattern, (span, before: string) => before + " ".repeat(span.length - before.length));
+    const prose = line.replace(
+      inlineCodeSpanPattern,
+      (span, before: string) => before + " ".repeat(span.length - before.length),
+    );
     const rawCodeOpen = prose.match(/<(code|pre|script|style)\b/i);
     if (rawCodeOpen) {
       const tag = rawCodeOpen[1].toLowerCase();
@@ -286,9 +314,12 @@ export function normalizeDisplayMath(markdown: string): string {
         // column 0 so the block stays parseable when nested inside a list item.
         normalized.push(
           `${bracketLine.prefix}${bracketDisplayStart[1]}$$`,
-          ...lines.slice(index + 1, closingIndex).map((mathLine) =>
-            `${bracketLine.prefix}${indentDisplayMathContent(withoutBlockquotePrefix(mathLine, bracketLine.prefix), bracketDisplayStart[1])}`,
-          ),
+          ...lines
+            .slice(index + 1, closingIndex)
+            .map(
+              (mathLine) =>
+                `${bracketLine.prefix}${indentDisplayMathContent(withoutBlockquotePrefix(mathLine, bracketLine.prefix), bracketDisplayStart[1])}`,
+            ),
           `${bracketLine.prefix}${bracketDisplayStart[1]}$$`,
         );
         index = closingIndex;
@@ -324,12 +355,7 @@ export function normalizeDisplayMath(markdown: string): string {
       // Only treat this as a block opener if no other `$$` is embedded mid-line
       // (e.g. `$$x$$ and text` stays untouched and is rendered as inline math).
       if (firstLine && !firstLine.includes("$$")) {
-        const closing = findDisplayMathClose(
-          lines,
-          index + 1,
-          indent,
-          unmatchedDisplayMathUntil,
-        );
+        const closing = findDisplayMathClose(lines, index + 1, indent, unmatchedDisplayMathUntil);
         if (closing) {
           normalized.push(`${indent}$$`, `${indent}${firstLine}`);
           for (let j = index + 1; j < closing.index; j++) {
@@ -354,12 +380,7 @@ export function normalizeDisplayMath(markdown: string): string {
     const displayMathBareOpen = line.match(/^([ \t]{0,3})\$\$\s*$/);
     if (displayMathBareOpen) {
       const indent = displayMathBareOpen[1];
-      const closing = findDisplayMathClose(
-        lines,
-        index + 1,
-        indent,
-        unmatchedDisplayMathUntil,
-      );
+      const closing = findDisplayMathClose(lines, index + 1, indent, unmatchedDisplayMathUntil);
       if (closing && (closing.glued || indent !== "")) {
         normalized.push(`${indent}$$`);
         for (let j = index + 1; j < closing.index; j++) {
@@ -483,7 +504,7 @@ function withoutBlockquotePrefix(line: string, prefix: string): string {
 
 function updateInlineCodeMarker(line: string, initialMarkerSize: number): number {
   let markerSize = initialMarkerSize;
-  for (let cursor = 0; cursor < line.length;) {
+  for (let cursor = 0; cursor < line.length; ) {
     if (line[cursor] !== "`") {
       cursor++;
       continue;
@@ -519,7 +540,8 @@ function inlineMathProtectedRanges(line: string): Array<[number, number]> {
   for (let index = 0; index < line.length; index++) {
     const char = line[index];
     if (char === "\\") index++;
-    else if (char === "(") open.push({ at: index, afterBracket: line[index - 1] === "]" && line[index - 2] !== "\\" });
+    else if (char === "(")
+      open.push({ at: index, afterBracket: line[index - 1] === "]" && line[index - 2] !== "\\" });
     else if (char === ")") {
       const start = open.pop();
       if (start?.afterBracket) ranges.push([start.at, index + 1]);
@@ -598,12 +620,7 @@ export function splitAutolinkLiteralsAtCjkPunctuation(tree: Root, source: string
   walk(tree);
 }
 
-function splitAutolinkLiteral(
-  siblings: Content[],
-  index: number,
-  node: Link,
-  source: string,
-): void {
+function splitAutolinkLiteral(siblings: Content[], index: number, node: Link, source: string): void {
   if (node.title != null || node.children.length !== 1) return;
   const textNode = node.children[0];
   if (textNode.type !== "text") return;
@@ -651,19 +668,24 @@ const remarkCurrencySafeMath: Plugin = function () {
     const tokenize = construct.tokenize;
     construct.tokenize = function (effects, ok, nok) {
       const start = this.now();
-      return tokenize.call(this, effects, (code) => {
-        const source = this.sliceSerialize({ start, end: this.now() });
-        if (source.startsWith("$") && !source.startsWith("$$")) {
-          const content = source.slice(1, -1);
-          const startsWithAmount = /^\s*[+-]?(?:\d|\.\d)/.test(content);
-          const closesBeforeNumber = code !== null && code >= 48 && code <= 57;
-          // Balanced padding ($ x + y $) remains supported, as does multiline
-          // math. A one-sided space is prose, not an inline-math boundary.
-          const mismatchedPadding = /^\s/.test(content) !== /\s$/.test(content);
-          if (startsWithAmount && (closesBeforeNumber || mismatchedPadding)) return nok(code);
-        }
-        return ok(code);
-      }, nok);
+      return tokenize.call(
+        this,
+        effects,
+        (code) => {
+          const source = this.sliceSerialize({ start, end: this.now() });
+          if (source.startsWith("$") && !source.startsWith("$$")) {
+            const content = source.slice(1, -1);
+            const startsWithAmount = /^\s*[+-]?(?:\d|\.\d)/.test(content);
+            const closesBeforeNumber = code !== null && code >= 48 && code <= 57;
+            // Balanced padding ($ x + y $) remains supported, as does multiline
+            // math. A one-sided space is prose, not an inline-math boundary.
+            const mismatchedPadding = /^\s/.test(content) !== /\s$/.test(content);
+            if (startsWithAmount && (closesBeforeNumber || mismatchedPadding)) return nok(code);
+          }
+          return ok(code);
+        },
+        nok,
+      );
     };
   }
 };
@@ -674,7 +696,10 @@ const remarkCurrencySafeMath: Plugin = function () {
 function remarkWindowsFileLinks() {
   return (tree: Root): void => {
     const walk = (node: Root | Content): void => {
-      if ((node.type === "link" || node.type === "definition" || node.type === "image") && /^\/?[A-Za-z]:\//.test(node.url)) {
+      if (
+        (node.type === "link" || node.type === "definition" || node.type === "image") &&
+        /^\/?[A-Za-z]:\//.test(node.url)
+      ) {
         node.url = `file:///${node.url.replace(/^\//, "")}`;
       }
       if ("children" in node) node.children.forEach(walk);
@@ -684,7 +709,7 @@ function remarkWindowsFileLinks() {
 }
 
 // No front matter: a chat message is not a file, and a reply opening with a
-// `---` line shows a rule over the rest, as pi's TUI does. Parsing front matter
+// `---` line shows a rule over the rest, as Claude Code's terminal UI does. Parsing front matter
 // here hid everything up to the next `---` line (#2011).
 export const markdownRemarkPlugins: ReactMarkdownOptions["remarkPlugins"] = [
   [remarkGfm, remarkGfmOptions],
@@ -719,7 +744,7 @@ function lineBreakNode(): MarkdownTreeNode {
   return { type: "lineBreak", data: { hName: "br" } };
 }
 
-// pi's TUI prints a user message's HTML as the characters typed (pi-tui's
+// Claude Code's terminal UI prints a user message's HTML as the characters typed (the terminal UI's
 // Markdown, `case "html"`), so a pasted `<TableOperator v-model="x" />` or
 // `<textarea>` reads as written instead of being parsed by rehype-raw and
 // stripped by the sanitizer (#1407). Runs before the line breaks are kept, so
@@ -745,10 +770,12 @@ function keepLineBreaks(parent: MarkdownTreeNode): void {
       keepLineBreaks(node);
       return [node];
     }
-    return node.value.split(LINE_ENDING).flatMap((line, index) => [
-      ...(index > 0 ? [lineBreakNode()] : []),
-      ...(line ? [{ type: "text", value: line }] : []),
-    ]);
+    return node.value
+      .split(LINE_ENDING)
+      .flatMap((line, index) => [
+        ...(index > 0 ? [lineBreakNode()] : []),
+        ...(line ? [{ type: "text", value: line }] : []),
+      ]);
   });
 }
 
@@ -760,7 +787,7 @@ function remarkUserText() {
 }
 
 // A custom message may be laid out for a terminal (a status box, aligned bars),
-// and pi's TUI keeps a paragraph's line indents. The parser drops them from the
+// and Claude Code's terminal UI keeps a paragraph's line indents. The parser drops them from the
 // text, so they come back from the source. Only a top-level paragraph: inside a
 // list or a quote the source line's whitespace is part of the container's.
 function restoreLineIndents(paragraph: MarkdownTreeNode, sourceLines: string[]): void {
@@ -859,20 +886,21 @@ function rehypeMatchClobberedIds(): (tree: unknown) => void {
 const BARE_FILE_LINE_PROTECTED = "file:bare-file-line:";
 
 function rewriteHrefs(rewrite: (href: string) => string): () => (tree: unknown) => void {
-  return () => (tree: unknown): void => {
-    const visit = (node: SanitizedNode): void => {
-      if (!node || typeof node !== "object") return;
-      const href = node.properties?.href;
-      if (node.type === "element" && typeof href === "string") node.properties!.href = rewrite(href);
-      for (const child of node.children ?? []) visit(child);
+  return () =>
+    (tree: unknown): void => {
+      const visit = (node: SanitizedNode): void => {
+        if (!node || typeof node !== "object") return;
+        const href = node.properties?.href;
+        if (node.type === "element" && typeof href === "string") node.properties!.href = rewrite(href);
+        for (const child of node.children ?? []) visit(child);
+      };
+      visit(tree as SanitizedNode);
     };
-    visit(tree as SanitizedNode);
-  };
 }
 
-const rehypeProtectBareFileLinks = rewriteHrefs((href) => (
-  BARE_FILE_LINE_HREF.test(href) ? BARE_FILE_LINE_PROTECTED + href : href
-));
+const rehypeProtectBareFileLinks = rewriteHrefs((href) =>
+  BARE_FILE_LINE_HREF.test(href) ? BARE_FILE_LINE_PROTECTED + href : href,
+);
 
 const rehypeRestoreBareFileLinks = rewriteHrefs((href) => {
   const bare = href.startsWith(BARE_FILE_LINE_PROTECTED) ? href.slice(BARE_FILE_LINE_PROTECTED.length) : "";
@@ -886,7 +914,11 @@ const markdownSanitizePlugins: NonNullable<ReactMarkdownOptions["rehypePlugins"]
 ];
 
 function hastText(node: HastContent): string {
-  return node.type === "text" ? node.value : node.type === "element" ? node.children.map(hastText).join("") : "";
+  return node.type === "text"
+    ? node.value
+    : node.type === "element"
+      ? node.children.map(hastText).join("")
+      : "";
 }
 
 /**
@@ -903,12 +935,16 @@ function rehypeDisplayMathSource() {
       parent.children = parent.children.map((child) => {
         if (child.type !== "element") return child;
         const code = child.tagName === "pre" && child.children.length === 1 ? child.children[0] : null;
-        const classes = code?.type === "element" && code.tagName === "code" ? code.properties.className : null;
+        const classes =
+          code?.type === "element" && code.tagName === "code" ? code.properties.className : null;
         if (Array.isArray(classes) && classes.includes("language-math")) {
           return {
             type: "element",
             tagName: "div",
-            properties: { className: ["markdown-math-display"], dataMathSource: hastText(child).replace(/\n$/, "") },
+            properties: {
+              className: ["markdown-math-display"],
+              dataMathSource: hastText(child).replace(/\n$/, ""),
+            },
             children: [child],
           };
         }
@@ -964,7 +1000,12 @@ function showMathSource(parent: HastRoot | HastElement): boolean {
       return;
     }
     found = true;
-    parent.children[index] = { type: "element", tagName: "span", properties: { dir: "ltr" }, children: math.children };
+    parent.children[index] = {
+      type: "element",
+      tagName: "span",
+      properties: { dir: "ltr" },
+      children: math.children,
+    };
   });
   return found;
 }
@@ -977,7 +1018,9 @@ export function rehypeMath({ onLoaded }: { onLoaded?: () => void } = {}) {
       return;
     }
     if (!showMathSource(tree)) return;
-    loadKatex().then(onLoaded, () => { /* Stays LaTeX; the next render with a formula retries. */ });
+    loadKatex().then(onLoaded, () => {
+      /* Stays LaTeX; the next render with a formula retries. */
+    });
   };
 }
 
@@ -1005,7 +1048,10 @@ export function loadHtmlParser(): Promise<void> {
 type RawNode = { type: "raw"; value: string };
 
 /** Calls `visit` for each raw HTML node until it returns true. */
-function someRawHtml(parent: HastRoot | HastElement, visit: (node: RawNode, siblings: HastContent[], index: number) => boolean): boolean {
+function someRawHtml(
+  parent: HastRoot | HastElement,
+  visit: (node: RawNode, siblings: HastContent[], index: number) => boolean,
+): boolean {
   return parent.children.some((child, index) => {
     const node = child as HastContent | RawNode;
     if (node.type === "raw") return visit(node, parent.children as HastContent[], index);
@@ -1027,7 +1073,8 @@ function keepLeadingBlankLines(parent: HastRoot | HastElement): void {
       continue;
     }
     const text = code.children[0];
-    if (text?.type === "text" && text.value.startsWith("\n")) code.children.unshift({ type: "comment", value: "" });
+    if (text?.type === "text" && text.value.startsWith("\n"))
+      code.children.unshift({ type: "comment", value: "" });
   }
 }
 
@@ -1043,7 +1090,9 @@ export function rehypeRawHtml({ onLoaded }: { onLoaded?: () => void } = {}) {
       siblings[index] = { type: "text", value };
       return false;
     });
-    loadHtmlParser().then(onLoaded, () => { /* Stays as written; the next render with HTML retries. */ });
+    loadHtmlParser().then(onLoaded, () => {
+      /* Stays as written; the next render with HTML retries. */
+    });
     return undefined;
   };
 }
@@ -1060,21 +1109,25 @@ export const markdownRehypePlugins: ReactMarkdownOptions["rehypePlugins"] = [
 function markdownHeadingAnchors() {
   return (tree: HastRoot) => {
     const seen = new Map<string, number>();
-    const visit = (node: HastRoot | HastElement) => node.children.forEach((child) => {
-      if (child.type !== "element") return;
-      if (/^h[1-6]$/.test(child.tagName)) {
-        const base = hastText(child).toLowerCase().replace(/[^\p{L}\p{M}\p{N}_\- ]/gu, "").replace(/ /g, "-");
-        // As github-slugger numbers repeats: "a", "a", "a-1" become a, a-1, a-1-1.
-        let slug = base;
-        while (seen.has(slug)) {
-          seen.set(base, seen.get(base)! + 1);
-          slug = `${base}-${seen.get(base)}`;
+    const visit = (node: HastRoot | HastElement) =>
+      node.children.forEach((child) => {
+        if (child.type !== "element") return;
+        if (/^h[1-6]$/.test(child.tagName)) {
+          const base = hastText(child)
+            .toLowerCase()
+            .replace(/[^\p{L}\p{M}\p{N}_\- ]/gu, "")
+            .replace(/ /g, "-");
+          // As github-slugger numbers repeats: "a", "a", "a-1" become a, a-1, a-1-1.
+          let slug = base;
+          while (seen.has(slug)) {
+            seen.set(base, seen.get(base)! + 1);
+            slug = `${base}-${seen.get(base)}`;
+          }
+          seen.set(slug, 0);
+          child.properties.dataHeadingAnchor = slug;
         }
-        seen.set(slug, 0);
-        child.properties.dataHeadingAnchor = slug;
-      }
-      visit(child);
-    });
+        visit(child);
+      });
     visit(tree);
   };
 }

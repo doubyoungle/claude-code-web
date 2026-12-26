@@ -1,0 +1,103 @@
+import { randomUUID } from "node:crypto";
+import type { Message } from "@/app/claude/types";
+import type { TaskInfo, TaskSnapshot, TaskEvent, TaskUpdate } from "@/app/claude/task-types";
+type Job = { info: TaskInfo; controller: AbortController; base: Message[]; live: TaskSnapshot };
+type Listener = (id: string, summaryChanged: boolean) => void;
+type Store = { jobs: Map<string, Job>; recent: Map<string, TaskInfo>; listeners: Set<Listener> };
+const host = globalThis as typeof globalThis & { claudeJobs?: Store };
+const store: Store = (host.claudeJobs ??= { jobs: new Map(), recent: new Map(), listeners: new Set() });
+export const currentJob = (id: string) => store.jobs.get(id);
+export function taskList() {
+  return [...Array.from(store.jobs.values(), (job) => job.info), ...store.recent.values()].sort(
+    (a, b) => Number(!!a.ended) - Number(!!b.ended) || b.started - a.started,
+  );
+}
+function notify(id: string, status = true) {
+  for (const listener of store.listeners) listener(id, status);
+}
+export function dismiss(id: string) {
+  if (store.recent.delete(id)) notify(id);
+}
+export function startJob(
+  id: string,
+  cwd: string,
+  base: Message[],
+  summary: string,
+  controller: AbortController,
+): Job {
+  const runId = randomUUID();
+  const job: Job = {
+    info: { id, cwd, runId, summary, started: Date.now(), status: "running" },
+    controller,
+    base,
+    live: { id, runId, turn: [] },
+  };
+  store.recent.delete(id);
+  store.jobs.set(id, job);
+  notify(id);
+  return job;
+}
+export function publish(job: Job, event: TaskEvent) {
+  const { live, info } = job;
+  if (job.controller.signal.aborted || currentJob(info.id) !== job) return;
+  const old = info.status;
+  if (event.error) info.error = event.error;
+  if (event.approval !== undefined) {
+    live.approval = event.approval;
+    info.status = event.approval ? "approval" : "running";
+  }
+  if (event.usage) live.usage = event.usage;
+  if (event.tool) {
+    const tool = event.tool;
+    const i = live.turn.findIndex((m) => m.tool?.id === tool.id);
+    live.turn[i < 0 ? live.turn.length : i] = { role: "assistant", text: "", tool };
+  }
+  if (event.delta) {
+    const last = live.turn.at(-1);
+    if (last && !last.tool) last.text += event.delta;
+    else live.turn.push({ role: "assistant", text: event.delta });
+  }
+  notify(info.id, old !== info.status);
+}
+export function stopJob(id: string, runId: string) {
+  const job = currentJob(id);
+  if (!job || job.info.runId !== runId) return false;
+  job.info.status = "stopping";
+  job.live.approval = null;
+  job.controller.abort();
+  notify(id);
+  return true;
+}
+export function completeJob(job: Job) {
+  const { info, controller } = job;
+  if (currentJob(info.id) !== job) return;
+  info.status = controller.signal.aborted ? "stopped" : info.error ? "failed" : "completed";
+  info.ended = Date.now();
+  store.jobs.delete(info.id);
+  // Drop transcript, credentials, attachments and permission state at completion.
+  store.recent.set(info.id, info);
+  if (store.recent.size > 30) store.recent.delete(store.recent.keys().next().value!);
+  notify(info.id);
+}
+export function subscribeTasks(id: string | null, send: (event: TaskUpdate) => void) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  function flush() {
+    clearTimeout(timer);
+    timer = undefined;
+    try {
+      send({ tasks: taskList(), live: id ? currentJob(id)?.live : undefined });
+    } catch {
+      store.listeners.delete(listener);
+    }
+  }
+  const listener: Listener = (changed, status) => {
+    if (status) flush();
+    else if (changed === id && !timer) timer = setTimeout(flush, 70);
+  };
+  store.listeners.add(listener);
+  flush();
+  return () => {
+    clearTimeout(timer);
+    store.listeners.delete(listener);
+  };
+}

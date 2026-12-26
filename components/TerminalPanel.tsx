@@ -11,7 +11,11 @@ import { shortenPath } from "@/lib/display-path";
 import { readFontWeight } from "@/lib/font-preferences";
 import { createTerminalWriter, terminalRequest } from "@/lib/terminal-client";
 import { terminalStream } from "@/lib/terminal-stream";
-import { applyTerminalModifiers, terminalExtraKeySequence, type TerminalExtraKey } from "@/lib/terminal-extra-keys";
+import {
+  applyTerminalModifiers,
+  terminalExtraKeySequence,
+  type TerminalExtraKey,
+} from "@/lib/terminal-extra-keys";
 import { TERMINAL_XTERM_THEMES } from "@/lib/terminal-theme";
 import { attachTouchPaste, canReadClipboard, keepPasteOutOfTextarea } from "@/lib/terminal-touch-paste";
 import { TerminalExtraKeys, useTerminalExtraKeysVisible, useTerminalModifiers } from "./TerminalExtraKeys";
@@ -59,15 +63,22 @@ export function TerminalPanel({ tab, active, onNew, onRestart, onClosed, onClose
   const sendExtraKey = (key: TerminalExtraKey) => {
     const terminal = terminalRef.current;
     if (!terminal) return;
-    const sequence = terminalExtraKeySequence(key, consumeModifiers(), terminal.modes.applicationCursorKeysMode);
+    const sequence = terminalExtraKeySequence(
+      key,
+      consumeModifiers(),
+      terminal.modes.applicationCursorKeysMode,
+    );
     terminal.input(sequence, true);
   };
 
   // The extra keys' Paste key. iOS shows its own Paste button first; dismissing it rejects.
   const pasteFromClipboard = () => {
-    void navigator.clipboard.readText().then((text) => {
-      if (text) terminalRef.current?.paste(text);
-    }, () => {});
+    void navigator.clipboard.readText().then(
+      (text) => {
+        if (text) terminalRef.current?.paste(text);
+      },
+      () => {},
+    );
   };
 
   useEffect(() => {
@@ -118,9 +129,10 @@ export function TerminalPanel({ tab, active, onNew, onRestart, onClosed, onClose
     terminal.loadAddon(fit);
     terminal.open(container);
     const screen = terminal.element?.querySelector<HTMLElement>(".xterm-screen");
-    const detachTouchPaste = terminal.element && screen && terminal.textarea && window.matchMedia("(any-pointer: coarse)").matches
-      ? attachTouchPaste(terminal.element, screen, terminal.textarea)
-      : () => {};
+    const detachTouchPaste =
+      terminal.element && screen && terminal.textarea && window.matchMedia("(any-pointer: coarse)").matches
+        ? attachTouchPaste(terminal.element, screen, terminal.textarea)
+        : () => {};
     const detachPasteGuard = terminal.textarea ? keepPasteOutOfTextarea(terminal.textarea) : () => {};
     terminal.attachCustomKeyEventHandler((event) => {
       if (event.type !== "keydown") return true;
@@ -139,7 +151,8 @@ export function TerminalPanel({ tab, active, onNew, onRestart, onClosed, onClose
     });
     writerRef.current = writer;
     const onData = terminal.onData((data) => {
-      if (connected && !exited && !inputFailed && !drawingHistory) writer.write(applyTerminalModifiers(data, consumeModifiers()));
+      if (connected && !exited && !inputFailed && !drawingHistory)
+        writer.write(applyTerminalModifiers(data, consumeModifiers()));
     });
     const fitAndResize = () => {
       if (!container.offsetWidth || !container.offsetHeight) return;
@@ -174,7 +187,9 @@ export function TerminalPanel({ tab, active, onNew, onRestart, onClosed, onClose
             else if (offset !== undefined && event.offset <= offset) return;
             if (history && event.data) {
               drawingHistory += 1;
-              terminal.write(event.data, () => { drawingHistory -= 1; });
+              terminal.write(event.data, () => {
+                drawingHistory -= 1;
+              });
             } else {
               terminal.write(event.data);
             }
@@ -281,7 +296,9 @@ export function TerminalPanel({ tab, active, onNew, onRestart, onClosed, onClose
       setStatus("error");
       callbacksRef.current.onCloseError();
     });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [id, tab.closing]);
 
   const nextTheme = theme === "dark" ? "light" : "dark";
@@ -290,45 +307,133 @@ export function TerminalPanel({ tab, active, onNew, onRestart, onClosed, onClose
   return (
     <section className="terminal-panel" data-terminal-theme={theme} aria-label={t("terminal.title")}>
       <header className="terminal-panel-header">
-        <span className="terminal-panel-path" title={cwd}><span>{shortenPath(cwd)}</span></span>
+        <span className="terminal-panel-path" title={cwd}>
+          <span>{shortenPath(cwd)}</span>
+        </span>
         <span className={`terminal-status-dot is-${status}`} title={t(`terminal.${status}`)} />
         <div className="terminal-panel-actions">
           {status === "error" && (
-            <button type="button" onClick={() => setReconnectKey((key) => key + 1)} disabled={Boolean(tab.closing)} title={t("terminal.reconnect")} aria-label={t("terminal.reconnect")}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <button
+              type="button"
+              onClick={() => setReconnectKey((key) => key + 1)}
+              disabled={Boolean(tab.closing)}
+              title={t("terminal.reconnect")}
+              aria-label={t("terminal.reconnect")}
+            >
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
                 <path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2" />
               </svg>
             </button>
           )}
-          <button type="button" onClick={() => setTerminalTheme(nextTheme)} title={t(themeLabel)} aria-label={t(themeLabel)}>
+          <button
+            type="button"
+            onClick={() => setTerminalTheme(nextTheme)}
+            title={t(themeLabel)}
+            aria-label={t(themeLabel)}
+          >
             {nextTheme === "light" ? (
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
               </svg>
             ) : (
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
                 <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
               </svg>
             )}
           </button>
           <button type="button" onClick={onNew} title={t("terminal.new")} aria-label={t("terminal.new")}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
               <path d="M12 5v14M5 12h14" />
             </svg>
           </button>
-          <button type="button" onClick={onRestart} disabled={Boolean(tab.closing)} title={t("terminal.restart")} aria-label={t("terminal.restart")}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M20 11a8 8 0 1 0-2.34 5.66" /><polyline points="20 4 20 11 13 11" />
+          <button
+            type="button"
+            onClick={onRestart}
+            disabled={Boolean(tab.closing)}
+            title={t("terminal.restart")}
+            aria-label={t("terminal.restart")}
+          >
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M20 11a8 8 0 1 0-2.34 5.66" />
+              <polyline points="20 4 20 11 13 11" />
             </svg>
           </button>
         </div>
       </header>
       <div>
-        {error && <div className="terminal-panel-error" role="alert">{error}</div>}
-        {status === "exited" && <div className="terminal-panel-exit" role="status">{exitCode === null ? t("terminal.exited") : t("terminal.exitCode", { code: exitCode })}</div>}
+        {error && (
+          <div className="terminal-panel-error" role="alert">
+            {error}
+          </div>
+        )}
+        {status === "exited" && (
+          <div className="terminal-panel-exit" role="status">
+            {exitCode === null ? t("terminal.exited") : t("terminal.exitCode", { code: exitCode })}
+          </div>
+        )}
       </div>
-      <div className="terminal-xterm"><div ref={containerRef} className="terminal-xterm-host" /></div>
-      {showExtraKeys && <TerminalExtraKeys modifiers={modifiers} onKey={sendExtraKey} onToggleModifier={toggleModifier} onPaste={canReadClipboard() ? pasteFromClipboard : undefined} />}
+      <div className="terminal-xterm">
+        <div ref={containerRef} className="terminal-xterm-host" />
+      </div>
+      {showExtraKeys && (
+        <TerminalExtraKeys
+          modifiers={modifiers}
+          onKey={sendExtraKey}
+          onToggleModifier={toggleModifier}
+          onPaste={canReadClipboard() ? pasteFromClipboard : undefined}
+        />
+      )}
     </section>
   );
 }

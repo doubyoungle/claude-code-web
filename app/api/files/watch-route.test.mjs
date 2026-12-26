@@ -6,8 +6,7 @@ import test from "node:test";
 import { NextRequest } from "next/server.js";
 import { createJiti } from "jiti";
 
-const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-watch-route-")));
-process.env.PI_CODING_AGENT_DIR = path.join(root, "agent");
+const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "claude-web-watch-route-")));
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
 const jiti = createJiti(import.meta.url, {
@@ -69,7 +68,9 @@ test("a watch whose watcher fails is let go once, before the stream ends", async
     watchers.push(watcher);
     return watcher;
   };
-  t.after(() => { fs.watch = watch; });
+  t.after(() => {
+    fs.watch = watch;
+  });
   const baseline = countFileWatches();
   const reader = await openWatch(file);
   fs.watch = watch;

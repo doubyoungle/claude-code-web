@@ -84,10 +84,7 @@ export function checkLinkedDirectoryApproval(
   // Collapse `..` first so the lexical check and the filesystem calls agree:
   // the filesystem resolves `root/link/..` from the link's target instead.
   const linkPath = path.resolve(requestedPath);
-  if (
-    !isPathWithinRoots(linkPath, roots)
-    || !isExistingPathWithinRoots(path.dirname(linkPath), roots)
-  ) {
+  if (!isPathWithinRoots(linkPath, roots) || !isExistingPathWithinRoots(path.dirname(linkPath), roots)) {
     return { ok: false, status: 403, error: "Access denied" };
   }
 

@@ -1,6 +1,15 @@
 "use client";
 
-import { memo, useEffect, useLayoutEffect, useState, useRef, useCallback, useMemo, type MouseEvent } from "react";
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  useRef,
+  useCallback,
+  useMemo,
+  type MouseEvent,
+} from "react";
 import type { SyntaxHighlighterProps } from "react-syntax-highlighter";
 import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-light";
 import renderSyntaxNode from "react-syntax-highlighter/dist/esm/create-element";
@@ -34,9 +43,23 @@ import {
 import { HIDDEN_PAGE_GRACE_MS, usePageHiddenFor } from "@/hooks/usePageHidden";
 import { trackEventSource } from "@/lib/page-debug";
 import { getFileApiUrl, useFileWatch, useWatchRecovery } from "@/hooks/useFileWatch";
-import { resolveLocalFileHref, resolveLocalFileLink, shouldOpenLocalFileInApp, type FileLineRange, type FileLinkTarget } from "@/lib/file-links";
+import {
+  resolveLocalFileHref,
+  resolveLocalFileLink,
+  shouldOpenLocalFileInApp,
+  type FileLineRange,
+  type FileLinkTarget,
+} from "@/lib/file-links";
 import { splitMarkdownMetadata } from "@/lib/frontmatter";
-import { isExternalMarkdownHref, jumpToMarkdownFragment, markdownAppUrlTransform, markdownPreviewRehypePlugins, markdownPreviewRemarkPlugins, markdownUrlTransform, normalizeDisplayMath } from "@/lib/markdown";
+import {
+  isExternalMarkdownHref,
+  jumpToMarkdownFragment,
+  markdownAppUrlTransform,
+  markdownPreviewRehypePlugins,
+  markdownPreviewRemarkPlugins,
+  markdownUrlTransform,
+  normalizeDisplayMath,
+} from "@/lib/markdown";
 import { CodeBlock, MermaidBlock } from "./MermaidBlock";
 import { PlantUmlBlock } from "./PlantUmlBlock";
 import { isPlantUmlLang } from "@/lib/plantuml";
@@ -61,8 +84,17 @@ import type { TextEditBlockReason, TextEditInfo } from "@/lib/text-edit";
 import type { MessageKey } from "@/lib/i18n/types";
 import { editableText } from "@/lib/text-editor";
 import { MentionIcon } from "./SidebarIcons";
-import { QuoteSelectionPopover, type QuoteSelectionPopoverProps } from "./QuoteSelectionPopover";
-import { diffGapLabel, isOneSidedPatch, parseUnifiedPatch, unifiedDiffLines, type SplitDiffCell, type SplitDiffCellType, type SplitDiffGap, type SplitDiffRow, type UnifiedDiffLine } from "@/lib/patch";
+import {
+  diffGapLabel,
+  isOneSidedPatch,
+  parseUnifiedPatch,
+  unifiedDiffLines,
+  type SplitDiffCell,
+  type SplitDiffCellType,
+  type SplitDiffGap,
+  type SplitDiffRow,
+  type UnifiedDiffLine,
+} from "@/lib/patch";
 import type { GitFileDiffResponse } from "@/lib/git-types";
 import { useI18n } from "@/hooks/useI18n";
 import { useLazyMarkdownPlugins } from "@/hooks/useLazyMarkdownPlugins";
@@ -94,7 +126,6 @@ interface Props {
   /** Insert this file's relative path into the chat input (a mention). */
   onAtMention?: (relativePath: string, isDir: boolean) => void;
   /** Quote text selected in the Markdown preview; absent while the setting is off or the tab is not shown. */
-  quoteActions?: Omit<QuoteSelectionPopoverProps, "rootRef" | "filePath">;
   gitRefreshKey?: number;
   initialDisplayMode?: DisplayMode;
   /** PDF page to open on first render (`#page=N` from a markdown link). */
@@ -156,7 +187,8 @@ type SourceCodeRendererProps = Parameters<NonNullable<SyntaxHighlighterProps["re
  * line is not rendered (not loaded yet, or past the end of the file).
  */
 function scrollToSourceLines(content: HTMLElement, lines: FileLineRange): boolean {
-  const row = (line: number) => content.querySelector<HTMLElement>(`.file-source-line[data-line-number="${line}"]`);
+  const row = (line: number) =>
+    content.querySelector<HTMLElement>(`.file-source-line[data-line-number="${line}"]`);
   const first = row(lines.start);
   if (!first) return false;
   const last = row(lines.end) ?? first;
@@ -175,13 +207,14 @@ interface SelectedLineRange {
 }
 
 function closestSourceLine(node: Node): HTMLElement | null {
-  const element = node.nodeType === Node.ELEMENT_NODE
-    ? node as Element
-    : node.parentElement;
+  const element = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
   return element?.closest<HTMLElement>(".file-source-line[data-line-number]") ?? null;
 }
 
-function getSelectedSourceLineRange(root: HTMLElement, selection: Selection | null): SelectedLineRange | null {
+function getSelectedSourceLineRange(
+  root: HTMLElement,
+  selection: Selection | null,
+): SelectedLineRange | null {
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
 
   const range = selection.getRangeAt(0);
@@ -220,7 +253,10 @@ function getSelectedSourceLineRange(root: HTMLElement, selection: Selection | nu
       selectedPrefix.setEnd(range.endContainer, range.endOffset);
       if (selectedPrefix.toString().length === 0) {
         const previousLine = endElement.previousElementSibling;
-        if (previousLine instanceof HTMLElement && previousLine.matches(".file-source-line[data-line-number]")) {
+        if (
+          previousLine instanceof HTMLElement &&
+          previousLine.matches(".file-source-line[data-line-number]")
+        ) {
           endElement = previousLine;
           endLine = Number(endElement.dataset.lineNumber);
         }
@@ -232,12 +268,18 @@ function getSelectedSourceLineRange(root: HTMLElement, selection: Selection | nu
   return { startLine, endLine };
 }
 
-function SourceCodeRenderer({ rows, stylesheet, useInlineStyles, wrapLines, targetLines }: SourceCodeRendererProps) {
+function SourceCodeRenderer({
+  rows,
+  stylesheet,
+  useInlineStyles,
+  wrapLines,
+  targetLines,
+}: SourceCodeRendererProps) {
   return rows.map((row, lineIndex) => {
     const children = row.children ?? [];
     const firstChildClasses = children[0]?.properties?.className;
-    const hasLineNumber = Array.isArray(firstChildClasses)
-      && firstChildClasses.includes("react-syntax-highlighter-line-number");
+    const hasLineNumber =
+      Array.isArray(firstChildClasses) && firstChildClasses.includes("react-syntax-highlighter-line-number");
     const lineNumberNode = hasLineNumber ? children[0] : null;
     const contentNodes = hasLineNumber ? children.slice(1) : children;
 
@@ -248,12 +290,13 @@ function SourceCodeRenderer({ rows, stylesheet, useInlineStyles, wrapLines, targ
         key={`source-line-${lineIndex}`}
         style={{ display: "flex", minWidth: "100%" }}
       >
-        {lineNumberNode && renderSyntaxNode({
-          node: lineNumberNode,
-          stylesheet,
-          useInlineStyles,
-          key: `source-line-number-${lineIndex}`,
-        })}
+        {lineNumberNode &&
+          renderSyntaxNode({
+            node: lineNumberNode,
+            stylesheet,
+            useInlineStyles,
+            key: `source-line-number-${lineIndex}`,
+          })}
         <span
           className="file-source-line-content"
           style={{
@@ -263,12 +306,14 @@ function SourceCodeRenderer({ rows, stylesheet, useInlineStyles, wrapLines, targ
             whiteSpace: wrapLines ? "pre-wrap" : "pre",
           }}
         >
-          {contentNodes.map((node, tokenIndex) => renderSyntaxNode({
-            node,
-            stylesheet,
-            useInlineStyles,
-            key: `source-token-${lineIndex}-${tokenIndex}`,
-          }))}
+          {contentNodes.map((node, tokenIndex) =>
+            renderSyntaxNode({
+              node,
+              stylesheet,
+              useInlineStyles,
+              key: `source-token-${lineIndex}-${tokenIndex}`,
+            }),
+          )}
         </span>
       </span>
     );
@@ -276,7 +321,14 @@ function SourceCodeRenderer({ rows, stylesheet, useInlineStyles, wrapLines, targ
 }
 
 /** The highlighted source view of a file of at most SOURCE_HIGHLIGHT_MAX_LINES lines. */
-export function highlightedSourceView({ content, language, prismReady, isDark, wrapLines, targetLines }: {
+export function highlightedSourceView({
+  content,
+  language,
+  prismReady,
+  isDark,
+  wrapLines,
+  targetLines,
+}: {
   content: string;
   language: string;
   prismReady: boolean;
@@ -322,7 +374,11 @@ export function highlightedSourceView({ content, language, prismReady, isDark, w
 }
 
 /** The plain source rows of a file longer than SOURCE_HIGHLIGHT_MAX_LINES: numbered, never highlighted. */
-export function lightweightSourceRows(sourceLines: string[], targetLines: FileLineRange | undefined, wrapLines: boolean) {
+export function lightweightSourceRows(
+  sourceLines: string[],
+  targetLines: FileLineRange | undefined,
+  wrapLines: boolean,
+) {
   return sourceLines.map((line, lineIndex) => (
     <span
       className={sourceLineClassName(lineIndex + 1, targetLines)}
@@ -353,9 +409,16 @@ export function lightweightSourceRows(sourceLines: string[], targetLines: FileLi
 // response's Cache-Control, so a counter local to one viewer (1 on every mount)
 // showed a closed and reopened tab's old picture.
 let previewLoads = 0;
-function usePreviewUrl(filePath: string, type: "read" | "preview", sourceSessionId: string | null | undefined, bust: number): string {
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- a new `bust` asks for a new load
-  return useMemo(() => getFileApiUrl(filePath, type, sourceSessionId, { v: ++previewLoads }), [filePath, type, sourceSessionId, bust]);
+function usePreviewUrl(
+  filePath: string,
+  type: "read" | "preview",
+  sourceSessionId: string | null | undefined,
+  bust: number,
+): string {
+  return useMemo(() => {
+    void bust;
+    return getFileApiUrl(filePath, type, sourceSessionId, { v: ++previewLoads });
+  }, [filePath, type, sourceSessionId, bust]);
 }
 
 function DownloadLink({ filePath, sourceSessionId }: { filePath: string; sourceSessionId?: string | null }) {
@@ -368,7 +431,17 @@ function DownloadLink({ filePath, sourceSessionId }: { filePath: string; sourceS
       aria-label={t("i18n.downloadFile")}
       className="file-viewer-icon-button"
     >
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <svg
+        width="14"
+        height="14"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
         <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
         <polyline points="7 10 12 15 17 10" />
         <line x1="12" y1="15" x2="12" y2="3" />
@@ -445,7 +518,11 @@ function collapseDiff<T extends { type: string }>(
   const visible = new Set<number>();
   diff.forEach((item, index) => {
     if (isGap(item) || !isChange(item)) return;
-    for (let j = Math.max(0, index - DIFF_CONTEXT); j <= Math.min(diff.length - 1, index + DIFF_CONTEXT); j++) {
+    for (
+      let j = Math.max(0, index - DIFF_CONTEXT);
+      j <= Math.min(diff.length - 1, index + DIFF_CONTEXT);
+      j++
+    ) {
       visible.add(j);
     }
   });
@@ -484,18 +561,18 @@ function diffChangeBackground(type: SplitDiffCellType): string {
   return type === "added"
     ? DIFF_ADDED_BACKGROUND
     : type === "removed"
-    ? DIFF_REMOVED_BACKGROUND
-    : type === "empty"
-    ? "var(--bg-subtle)"
-    : "transparent";
+      ? DIFF_REMOVED_BACKGROUND
+      : type === "empty"
+        ? "var(--bg-subtle)"
+        : "transparent";
 }
 
 function diffChangeBorder(type: SplitDiffCellType): string {
   return type === "added"
     ? "3px solid var(--success)"
     : type === "removed"
-    ? "3px solid var(--danger)"
-    : "3px solid transparent";
+      ? "3px solid var(--danger)"
+      : "3px solid transparent";
 }
 
 function DiffGapMarker({ count }: { count: number | null }) {
@@ -542,16 +619,22 @@ export function DiffView({
   const hasChanges = diff.some((l) => l.type !== "gap" && isChange(l));
   if (!hasChanges) {
     return (
-      <div style={{ padding: "12px 16px", fontSize: 12, color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>
+      <div
+        style={{
+          padding: "12px 16px",
+          fontSize: 12,
+          color: "var(--text-dim)",
+          fontFamily: "var(--font-mono)",
+        }}
+      >
         {t("i18n.noChanges")}
       </div>
     );
   }
 
   const { segments, shown } = collapseDiff(diff, isChange);
-  const lineNumberStyle = shown <= SOURCE_HIGHLIGHT_MAX_LINES
-    ? FILE_PINNED_LINE_NUMBER_STYLE
-    : FILE_LINE_NUMBER_STYLE;
+  const lineNumberStyle =
+    shown <= SOURCE_HIGHLIGHT_MAX_LINES ? FILE_PINNED_LINE_NUMBER_STYLE : FILE_LINE_NUMBER_STYLE;
   // Highlight code tokens on every visible line once Prism languages are loaded,
   // but fall back to plain text for oversized diffs (same ceiling as the source
   // view, where react-syntax-highlighter is replaced by a row renderer).
@@ -569,10 +652,13 @@ export function DiffView({
       {segments.map((seg, si) => {
         if (seg.hidden) return <DiffGapMarker key={si} count={seg.count} />;
         const lines = seg.items.map((line, li) => {
-          const prefix =
-            line.type === "added" ? "+" : line.type === "removed" ? "-" : " ";
+          const prefix = line.type === "added" ? "+" : line.type === "removed" ? "-" : " ";
           const prefixColor =
-            line.type === "added" ? "var(--success)" : line.type === "removed" ? "var(--danger)" : "var(--text-dim)";
+            line.type === "added"
+              ? "var(--success)"
+              : line.type === "removed"
+                ? "var(--danger)"
+                : "var(--text-dim)";
 
           return (
             <div
@@ -585,11 +671,7 @@ export function DiffView({
                 borderLeft: diffChangeBorder(line.type),
               }}
             >
-              <span
-                style={lineNumberStyle}
-              >
-                {line.type === "removed" ? line.oldLineNo : line.newLineNo}
-              </span>
+              <span style={lineNumberStyle}>{line.type === "removed" ? line.oldLineNo : line.newLineNo}</span>
               <span
                 style={{
                   minWidth: 16,
@@ -613,17 +695,17 @@ export function DiffView({
                   color: "var(--text)",
                 }}
               >
-                {highlight
-                  ? (
-                    <HighlightedText
-                      text={line.text || ""}
-                      language={language}
-                      prismReady={prismReady}
-                      isDark={isDark}
-                      wrapLines={wrapLines}
-                    />
-                  )
-                  : (line.text || " ")}
+                {highlight ? (
+                  <HighlightedText
+                    text={line.text || ""}
+                    language={language}
+                    prismReady={prismReady}
+                    isDark={isDark}
+                    wrapLines={wrapLines}
+                  />
+                ) : (
+                  line.text || " "
+                )}
               </span>
             </div>
           );
@@ -657,7 +739,14 @@ export function SplitDiffView({
   const isChange = (row: DiffRow) => row.left.type !== "context" || row.right.type !== "context";
   if (!rows.some((row) => row.type !== "gap" && isChange(row))) {
     return (
-      <div style={{ padding: "12px 16px", fontSize: 12, color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>
+      <div
+        style={{
+          padding: "12px 16px",
+          fontSize: 12,
+          color: "var(--text-dim)",
+          fontFamily: "var(--font-mono)",
+        }}
+      >
         {t("i18n.noChanges")}
       </div>
     );
@@ -683,7 +772,12 @@ export function SplitDiffView({
         style={{
           minWidth: 16,
           padding: "0 6px",
-          color: cell.type === "added" ? "var(--success)" : cell.type === "removed" ? "var(--danger)" : "var(--text-dim)",
+          color:
+            cell.type === "added"
+              ? "var(--success)"
+              : cell.type === "removed"
+                ? "var(--danger)"
+                : "var(--text-dim)",
           userSelect: "none",
           flexShrink: 0,
           fontWeight: 600,
@@ -702,9 +796,17 @@ export function SplitDiffView({
           color: "var(--text)",
         }}
       >
-        {highlight && cell.type !== "empty"
-          ? <HighlightedText text={cell.text} language={language} prismReady={prismReady} isDark={isDark} wrapLines />
-          : (cell.text || " ")}
+        {highlight && cell.type !== "empty" ? (
+          <HighlightedText
+            text={cell.text}
+            language={language}
+            prismReady={prismReady}
+            isDark={isDark}
+            wrapLines
+          />
+        ) : (
+          cell.text || " "
+        )}
       </span>
     </div>
   );
@@ -718,12 +820,14 @@ export function SplitDiffView({
         ...FILE_CODE_STYLE,
       }}
     >
-      {segments.flatMap((seg, si) => seg.hidden
-        ? [<DiffGapMarker key={si} count={seg.count} />]
-        : seg.items.flatMap((row, ri) => [
-          cell(row.left, "left", `${si}-${ri}-left`),
-          cell(row.right, "right", `${si}-${ri}-right`),
-        ]))}
+      {segments.flatMap((seg, si) =>
+        seg.hidden
+          ? [<DiffGapMarker key={si} count={seg.count} />]
+          : seg.items.flatMap((row, ri) => [
+              cell(row.left, "left", `${si}-${ri}-left`),
+              cell(row.right, "right", `${si}-${ri}-right`),
+            ]),
+      )}
     </div>
   );
 }
@@ -767,11 +871,20 @@ function ImageViewer({ filePath, cwd, sourceSessionId, watchEnabled = true }: Pr
           {getRelativeFilePath(filePath, cwd)}
         </span>
         <span style={{ marginLeft: "auto" }}>{ext || "image"}</span>
-        {naturalSize && <span>{naturalSize.w} × {naturalSize.h}</span>}
+        {naturalSize && (
+          <span>
+            {naturalSize.w} × {naturalSize.h}
+          </span>
+        )}
         {formatSizeStr && <span>{formatSizeStr}</span>}
         <span
           title={watching ? t("i18n.liveSync") : t("i18n.notWatching")}
-          style={{ display: "flex", alignItems: "center", gap: 4, color: watching ? "var(--success)" : "var(--text-dim)" }}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 4,
+            color: watching ? "var(--success)" : "var(--text-dim)",
+          }}
         >
           <span
             style={{
@@ -871,7 +984,12 @@ function AudioViewer({ filePath, cwd, sourceSessionId, watchEnabled = true }: Pr
         {size != null && <span>{formatSize(size)}</span>}
         <span
           title={watching ? t("i18n.liveSync") : t("i18n.notWatching")}
-          style={{ display: "flex", alignItems: "center", gap: 4, color: watching ? "var(--success)" : "var(--text-dim)" }}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 4,
+            color: watching ? "var(--success)" : "var(--text-dim)",
+          }}
         >
           <span
             style={{
@@ -954,7 +1072,12 @@ function VideoViewer({ filePath, cwd, sourceSessionId, watchEnabled = true }: Pr
         {size != null && <span>{formatSize(size)}</span>}
         <span
           title={watching ? t("i18n.liveSync") : t("i18n.notWatching")}
-          style={{ display: "flex", alignItems: "center", gap: 4, color: watching ? "var(--success)" : "var(--text-dim)" }}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 4,
+            color: watching ? "var(--success)" : "var(--text-dim)",
+          }}
         >
           <span
             style={{
@@ -981,7 +1104,17 @@ function VideoViewer({ filePath, cwd, sourceSessionId, watchEnabled = true }: Pr
           minHeight: 0,
         }}
       >
-        <div style={{ width: "min(960px, 100%)", height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", minHeight: 0 }}>
+        <div
+          style={{
+            width: "min(960px, 100%)",
+            height: "100%",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            minHeight: 0,
+          }}
+        >
           {error && (
             <div style={{ color: "var(--danger)", fontSize: 13, marginBottom: 12, textAlign: "center" }}>
               {error}
@@ -1011,7 +1144,8 @@ function DocumentViewer({ filePath, cwd, sourceSessionId, initialPage, watchEnab
     filePath,
     sourceSessionId,
     enabled: watchEnabled,
-    tooLarge: (fileSize) => (!isPdf && fileSize > DOCX_PREVIEW_MAX_BYTES ? "DOCX too large for preview (>10MB)" : null),
+    tooLarge: (fileSize) =>
+      !isPdf && fileSize > DOCX_PREVIEW_MAX_BYTES ? "DOCX too large for preview (>10MB)" : null,
     // Its size decides whether a DOCX previews at all, watched or not.
     readMetaAtOnce: true,
   });
@@ -1033,7 +1167,15 @@ function DocumentViewer({ filePath, cwd, sourceSessionId, initialPage, watchEnab
           flexShrink: 0,
         }}
       >
-        <span style={{ fontFamily: "var(--font-mono)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={filePath}>
+        <span
+          style={{
+            fontFamily: "var(--font-mono)",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
+          }}
+          title={filePath}
+        >
           {getRelativeFilePath(filePath, cwd)}
         </span>
         <span style={{ marginLeft: "auto" }}>{ext === "docx" ? "docx preview" : "pdf"}</span>
@@ -1041,7 +1183,13 @@ function DocumentViewer({ filePath, cwd, sourceSessionId, initialPage, watchEnab
         <DownloadLink filePath={filePath} sourceSessionId={sourceSessionId} />
         <span
           title={watching ? t("i18n.liveSync") : t("i18n.notWatching")}
-          style={{ display: "flex", alignItems: "center", gap: 4, color: watching ? "var(--success)" : "var(--text-dim)", flexShrink: 0 }}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 4,
+            color: watching ? "var(--success)" : "var(--text-dim)",
+            flexShrink: 0,
+          }}
         >
           <span
             style={{
@@ -1058,7 +1206,18 @@ function DocumentViewer({ filePath, cwd, sourceSessionId, initialPage, watchEnab
       </div>
       <div style={{ flex: 1, minHeight: 0, background: "var(--bg-panel)" }}>
         {error ? (
-          <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", padding: 24, color: "var(--danger)", fontSize: 13, textAlign: "center" }}>
+          <div
+            style={{
+              height: "100%",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: 24,
+              color: "var(--danger)",
+              fontSize: 13,
+              textAlign: "center",
+            }}
+          >
             {error}
           </div>
         ) : (
@@ -1067,7 +1226,12 @@ function DocumentViewer({ filePath, cwd, sourceSessionId, initialPage, watchEnab
             src={previewUrl}
             sandbox={isPdf ? undefined : "allow-same-origin"}
             title={t("i18n.previewFile", { file: getFileName(filePath) })}
-            style={{ width: "100%", height: "100%", border: "none", background: isPdf ? "var(--bg)" : "#eef1f5" }}
+            style={{
+              width: "100%",
+              height: "100%",
+              border: "none",
+              background: isPdf ? "var(--bg)" : "#eef1f5",
+            }}
           />
         )}
       </div>
@@ -1082,7 +1246,6 @@ export function FileViewer({
   onOpenFile,
   onMentionLines,
   onAtMention,
-  quoteActions,
   gitRefreshKey,
   initialDisplayMode,
   initialState,
@@ -1097,16 +1260,45 @@ export function FileViewer({
   const pageHidden = usePageHiddenFor(HIDDEN_PAGE_GRACE_MS);
   const watchEnabled = watchRequested && !pageHidden;
   if (isImagePath(filePath)) {
-    return <ImageViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} watchEnabled={watchEnabled} />;
+    return (
+      <ImageViewer
+        filePath={filePath}
+        cwd={cwd}
+        sourceSessionId={sourceSessionId}
+        watchEnabled={watchEnabled}
+      />
+    );
   }
   if (isAudioPath(filePath)) {
-    return <AudioViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} watchEnabled={watchEnabled} />;
+    return (
+      <AudioViewer
+        filePath={filePath}
+        cwd={cwd}
+        sourceSessionId={sourceSessionId}
+        watchEnabled={watchEnabled}
+      />
+    );
   }
   if (isVideoPath(filePath)) {
-    return <VideoViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} watchEnabled={watchEnabled} />;
+    return (
+      <VideoViewer
+        filePath={filePath}
+        cwd={cwd}
+        sourceSessionId={sourceSessionId}
+        watchEnabled={watchEnabled}
+      />
+    );
   }
   if (isDocumentPreviewPath(filePath)) {
-    return <DocumentViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} initialPage={initialPage} watchEnabled={watchEnabled} />;
+    return (
+      <DocumentViewer
+        filePath={filePath}
+        cwd={cwd}
+        sourceSessionId={sourceSessionId}
+        initialPage={initialPage}
+        watchEnabled={watchEnabled}
+      />
+    );
   }
   return (
     <TextFileViewer
@@ -1116,7 +1308,6 @@ export function FileViewer({
       onOpenFile={onOpenFile}
       onMentionLines={onMentionLines}
       onAtMention={onAtMention}
-      quoteActions={quoteActions}
       gitRefreshKey={gitRefreshKey}
       initialDisplayMode={initialDisplayMode}
       initialState={initialState}
@@ -1134,7 +1325,6 @@ function TextFileViewer({
   onOpenFile,
   onMentionLines,
   onAtMention,
-  quoteActions,
   gitRefreshKey,
   initialDisplayMode,
   initialState,
@@ -1175,9 +1365,7 @@ function TextFileViewer({
   }, []);
   const boxDiffLayout = useDiffLayout(contentBox);
   const autoDiffAppliedRef = useRef(false);
-  const defaultPreviewEligibleRef = useRef(
-    initialState === undefined && initialDisplayMode === undefined,
-  );
+  const defaultPreviewEligibleRef = useRef(initialState === undefined && initialDisplayMode === undefined);
   const scrollRestorePendingRef = useRef(true);
   // The lines a link opened this viewer at, kept for its life: the tab forgets
   // them once the viewer reports its state, so a later remount restores the
@@ -1195,7 +1383,12 @@ function TextFileViewer({
   const [htmlFull, setHtmlFull] = useState<{ text?: string; error?: string } | null>(null);
   // The HTML preview's page URL (lib/html-preview.ts), or `fallback` when the
   // server grants none and the page goes into a srcDoc frame on its own.
-  const [htmlFrame, setHtmlFrame] = useState<{ path: string; url?: string; version?: string | null; fallback?: boolean } | null>(null);
+  const [htmlFrame, setHtmlFrame] = useState<{
+    path: string;
+    url?: string;
+    version?: string | null;
+    fallback?: boolean;
+  } | null>(null);
 
   onStateChangeRef.current = onStateChange;
   const onOpenFileRef = useRef(onOpenFile);
@@ -1240,55 +1433,59 @@ function TextFileViewer({
     initialScrollLeft,
   ]);
 
-  const fetchContent = useCallback((filePath: string, offset = 0) => {
-    const requestId = ++contentRequestRef.current;
-    return fetch(getFileApiUrl(filePath, "read", sourceSessionId, { offset: offset || undefined }))
-      .then((r) => r.json())
-      .then((d: FileData & { mtime?: string; error?: string }) => {
-        if (requestId !== contentRequestRef.current) return null;
-        if (d.error) {
-          setError(d.error);
+  const fetchContent = useCallback(
+    (filePath: string, offset = 0) => {
+      const requestId = ++contentRequestRef.current;
+      return fetch(getFileApiUrl(filePath, "read", sourceSessionId, { offset: offset || undefined }))
+        .then((r) => r.json())
+        .then((d: FileData & { mtime?: string; error?: string }) => {
+          if (requestId !== contentRequestRef.current) return null;
+          if (d.error) {
+            setError(d.error);
+            return null;
+          }
+          shownVersionRef.current = fileVersion(d);
+          setError(null);
+          setData((current) => (offset && current ? { ...d, content: current.content + d.content } : d));
+          return d;
+        })
+        .catch((e) => {
+          if (requestId !== contentRequestRef.current) return null;
+          setError(String(e));
           return null;
-        }
-        shownVersionRef.current = fileVersion(d);
-        setError(null);
-        setData((current) => offset && current
-          ? { ...d, content: current.content + d.content }
-          : d);
-        return d;
-      })
-      .catch((e) => {
-        if (requestId !== contentRequestRef.current) return null;
-        setError(String(e));
-        return null;
-      });
-  }, [sourceSessionId]);
+        });
+    },
+    [sourceSessionId],
+  );
 
-  const fetchGitDiff = useCallback(async (targetPath: string) => {
-    const requestId = ++gitDiffRequestRef.current;
-    setGitDiffLoading(true);
-    if (!cwd) {
-      setGitDiff(null);
-      setGitDiffLoading(false);
-      setGitDiffResolved(true);
-      return;
-    }
-
-    try {
-      const params = new URLSearchParams({ cwd, path: targetPath });
-      const response = await fetch(`/api/git/diff?${params.toString()}`);
-      const next = await response.json() as GitFileDiffResponse & { error?: string };
-      if (requestId !== gitDiffRequestRef.current) return;
-      setGitDiff(response.ok && next.supported && typeof next.patch === "string" ? next : null);
-    } catch {
-      if (requestId === gitDiffRequestRef.current) setGitDiff(null);
-    } finally {
-      if (requestId === gitDiffRequestRef.current) {
+  const fetchGitDiff = useCallback(
+    async (targetPath: string) => {
+      const requestId = ++gitDiffRequestRef.current;
+      setGitDiffLoading(true);
+      if (!cwd) {
+        setGitDiff(null);
         setGitDiffLoading(false);
         setGitDiffResolved(true);
+        return;
       }
-    }
-  }, [cwd]);
+
+      try {
+        const params = new URLSearchParams({ cwd, path: targetPath });
+        const response = await fetch(`/api/git/diff?${params.toString()}`);
+        const next = (await response.json()) as GitFileDiffResponse & { error?: string };
+        if (requestId !== gitDiffRequestRef.current) return;
+        setGitDiff(response.ok && next.supported && typeof next.patch === "string" ? next : null);
+      } catch {
+        if (requestId === gitDiffRequestRef.current) setGitDiff(null);
+      } finally {
+        if (requestId === gitDiffRequestRef.current) {
+          setGitDiffLoading(false);
+          setGitDiffResolved(true);
+        }
+      }
+    },
+    [cwd],
+  );
 
   // In-place editing (ADR 0009). The draft lives in a page-wide store, so a
   // remount (an evicted tab, a workspace switched back) finds it again.
@@ -1327,8 +1524,10 @@ function TextFileViewer({
   }, [filePath, updateDisplayMode]);
 
   const confirmDiscard = useCallback(() => {
-    return !isFileDraftDirty(getFileDraft(filePath))
-      || window.confirm(t("files.discardEdit", { file: getFileName(filePath) }));
+    return (
+      !isFileDraftDirty(getFileDraft(filePath)) ||
+      window.confirm(t("files.discardEdit", { file: getFileName(filePath) }))
+    );
   }, [filePath, t]);
 
   const cancelEditing = useCallback(() => {
@@ -1404,15 +1603,18 @@ function TextFileViewer({
   const copyDraft = useCallback(() => {
     const current = getFileDraft(filePath);
     if (!current) return;
-    copyText(current.text).then(() => setDraftCopied(true), () => setDraftCopied(false));
+    copyText(current.text).then(
+      () => setDraftCopied(true),
+      () => setDraftCopied(false),
+    );
   }, [filePath]);
 
   // The file on disk is no longer the one the draft started from: the last
   // save said so, or the watch brought a newer read.
-  const changedOnDisk = editing && (
-    draft.conflict
-    || (data?.edit !== undefined && (!data.edit.editable || data.edit.sha256 !== draft.base))
-  );
+  const changedOnDisk =
+    editing &&
+    (draft.conflict ||
+      (data?.edit !== undefined && (!data.edit.editable || data.edit.sha256 !== draft.base)));
 
   // Reset and load the file itself when its identity changes. Live watching is
   // managed separately so pausing it never clears the displayed content.
@@ -1451,7 +1653,11 @@ function TextFileViewer({
       void fetchGitDiff(filePath);
     };
 
-    const es = trackEventSource("file-watch", new EventSource(getFileApiUrl(filePath, "watch", sourceSessionId)), filePath);
+    const es = trackEventSource(
+      "file-watch",
+      new EventSource(getFileApiUrl(filePath, "watch", sourceSessionId)),
+      filePath,
+    );
     esRef.current = es;
     const stopSupervising = superviseWatch(es);
 
@@ -1509,7 +1715,10 @@ function TextFileViewer({
   const isDeletedDiff = hasGitDiff && gitDiff.status === "deleted";
   // A file created or deleted whole has lines on one side only: two columns
   // would leave half the box empty and wrap every line in the other half.
-  const diffOneSided = useMemo(() => hasGitDiff && isOneSidedPatch(gitDiff.patch!), [hasGitDiff, gitDiff?.patch]);
+  const diffOneSided = useMemo(
+    () => hasGitDiff && isOneSidedPatch(gitDiff.patch!),
+    [hasGitDiff, gitDiff?.patch],
+  );
   const diffLayout: DiffLayout = diffOneSided ? "stacked" : boxDiffLayout;
   const viewerContent = data?.content ?? "";
   const sourceLines = useMemo(() => viewerContent.split("\n"), [viewerContent]);
@@ -1522,7 +1731,14 @@ function TextFileViewer({
     hasPreview,
     effectiveDisplayMode,
     useLightweightSource,
-  } = fileSourceView({ data, filePath, displayMode, hasGitDiff, isDeletedDiff, lineCount: sourceLines.length });
+  } = fileSourceView({
+    data,
+    filePath,
+    displayMode,
+    hasGitDiff,
+    isDeletedDiff,
+    lineCount: sourceLines.length,
+  });
 
   useEffect(() => {
     // HTML gets the same rendered-first treatment as markdown: a generated page
@@ -1531,14 +1747,12 @@ function TextFileViewer({
     // explicit mode hint always wins over this default. A CSV/TSV file opens
     // as its table, even while only its first chunk is loaded.
     if (
-      defaultPreviewEligibleRef.current
-      && data
-      && !data.binary
-      && (
-        isDelimitedTable
-        || (data.language === "markdown" && !data.truncated)
-        || (data.language === "html" && (!data.truncated || data.size <= HTML_PREVIEW_MAX_BYTES))
-      )
+      defaultPreviewEligibleRef.current &&
+      data &&
+      !data.binary &&
+      (isDelimitedTable ||
+        (data.language === "markdown" && !data.truncated) ||
+        (data.language === "html" && (!data.truncated || data.size <= HTML_PREVIEW_MAX_BYTES)))
     ) {
       defaultPreviewEligibleRef.current = false;
       updateDisplayMode("preview");
@@ -1561,7 +1775,7 @@ function TextFileViewer({
     const controller = new AbortController();
     fetch(getFileApiUrl(filePath, "html-preview", sourceSessionId), { signal: controller.signal })
       .then(async (r) => {
-        const body = await r.json().catch(() => null) as { url?: unknown } | null;
+        const body = (await r.json().catch(() => null)) as { url?: unknown } | null;
         if (!r.ok || typeof body?.url !== "string") throw new Error(`HTTP ${r.status}`);
         setHtmlFrame({ path: filePath, url: body.url, version: htmlVersion });
       })
@@ -1577,11 +1791,12 @@ function TextFileViewer({
   // render, so the srcDoc fallback fetches the whole file once. A new `data` (watch
   // change, reload) refetches it; the previous page stays up meanwhile, so a
   // live change does not flash "Loading".
-  const needsHtmlFull = htmlFallback
-    && displayMode === "preview"
-    && data?.language === "html"
-    && data.truncated
-    && data.size <= HTML_PREVIEW_MAX_BYTES;
+  const needsHtmlFull =
+    htmlFallback &&
+    displayMode === "preview" &&
+    data?.language === "html" &&
+    data.truncated &&
+    data.size <= HTML_PREVIEW_MAX_BYTES;
   useEffect(() => {
     if (!needsHtmlFull) {
       setHtmlFull(null);
@@ -1627,7 +1842,7 @@ function TextFileViewer({
   const prismReady = usePrismLanguage(language, Boolean(data) && language !== "text");
   const rawHtml = data?.truncated ? htmlFull?.text : viewerContent;
   const htmlPreview = useMemo(
-    () => htmlPreviewActive && htmlFallback ? injectSandboxedHtmlPolyfill(rawHtml ?? "") : "",
+    () => (htmlPreviewActive && htmlFallback ? injectSandboxedHtmlPolyfill(rawHtml ?? "") : ""),
     [htmlPreviewActive, htmlFallback, rawHtml],
   );
   // A partly loaded HTML file previews whole, so Load more belongs to its source view.
@@ -1636,11 +1851,12 @@ function TextFileViewer({
   // costs hundreds of milliseconds on large files. Cache the rendered trees so
   // unrelated re-renders (panel open/close, selection changes) reuse them as-is.
   const highlightedSource = useMemo(
-    () => highlightedSourceView({ content: viewerContent, language, prismReady, isDark, wrapLines, targetLines }),
+    () =>
+      highlightedSourceView({ content: viewerContent, language, prismReady, isDark, wrapLines, targetLines }),
     [isDark, language, prismReady, targetLines, viewerContent, wrapLines],
   );
   const lightweightSourceLines = useMemo(
-    () => useLightweightSource ? lightweightSourceRows(sourceLines, targetLines, wrapLines) : null,
+    () => (useLightweightSource ? lightweightSourceRows(sourceLines, targetLines, wrapLines) : null),
     [sourceLines, targetLines, useLightweightSource, wrapLines],
   );
 
@@ -1648,13 +1864,15 @@ function TextFileViewer({
     const updateSelectedLineRange = () => {
       const root = contentRef.current;
       setSelectedLineRange((current) => {
-        const next = onMentionLines && displayMode === "source" && root
-          ? getSelectedSourceLineRange(root, window.getSelection())
-          : null;
+        const next =
+          onMentionLines && displayMode === "source" && root
+            ? getSelectedSourceLineRange(root, window.getSelection())
+            : null;
         // Skip no-op updates: selectionchange fires continuously while dragging,
         // and a fresh-but-equal range object would re-render the whole viewer.
         if (current === null && next === null) return current;
-        if (current && next && current.startLine === next.startLine && current.endLine === next.endLine) return current;
+        if (current && next && current.startLine === next.startLine && current.endLine === next.endLine)
+          return current;
         return next;
       });
     };
@@ -1666,20 +1884,26 @@ function TextFileViewer({
     return () => document.removeEventListener("selectionchange", updateSelectedLineRange);
   }, [data?.content, displayMode, onMentionLines]);
 
-  const mentionLineRange = useCallback((lineRange: SelectedLineRange | null) => {
-    if (!onMentionLines || !lineRange) return;
-    onMentionLines(
-      getRelativeFilePath(filePath, cwd),
-      lineRange.startLine,
-      lineRange.endLine,
-    );
-  }, [cwd, filePath, onMentionLines]);
+  const mentionLineRange = useCallback(
+    (lineRange: SelectedLineRange | null) => {
+      if (!onMentionLines || !lineRange) return;
+      onMentionLines(getRelativeFilePath(filePath, cwd), lineRange.startLine, lineRange.endLine);
+    },
+    [cwd, filePath, onMentionLines],
+  );
 
   useEffect(() => {
     if (!onMentionLines || displayMode !== "source") return;
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.repeat || event.key.toLowerCase() !== "i" || (!event.metaKey && !event.ctrlKey) || event.altKey || event.shiftKey) return;
+      if (
+        event.repeat ||
+        event.key.toLowerCase() !== "i" ||
+        (!event.metaKey && !event.ctrlKey) ||
+        event.altKey ||
+        event.shiftKey
+      )
+        return;
 
       const target = event.target;
       if (target instanceof Element && target.closest("input, textarea, [contenteditable='true']")) return;
@@ -1723,7 +1947,12 @@ function TextFileViewer({
     if (!htmlFrameUrl) return;
     const handleMessage = (event: MessageEvent) => {
       if (!htmlFrameRef.current || event.source !== htmlFrameRef.current.contentWindow) return;
-      const message = event.data as { type?: unknown; lines?: unknown; page?: unknown; keep?: unknown } | null;
+      const message = event.data as {
+        type?: unknown;
+        lines?: unknown;
+        page?: unknown;
+        keep?: unknown;
+      } | null;
       if (!message || typeof message !== "object") return;
       if (message.type === PICK_READY) {
         setHtmlPickReady(true);
@@ -1797,7 +2026,8 @@ function TextFileViewer({
   // this again with the same offset, hundreds of requests a second.
   const targetLineLoaded = !targetLines || !data?.truncated || sourceLines.length > targetLines.start;
   useEffect(() => {
-    if (targetLineLoaded || error || !scrollRestorePendingRef.current || loadingMore || !data?.truncated) return;
+    if (targetLineLoaded || error || !scrollRestorePendingRef.current || loadingMore || !data?.truncated)
+      return;
     setLoadingMore(true);
     void fetchContent(filePath, data.nextOffset).finally(() => setLoadingMore(false));
   }, [data, error, fetchContent, filePath, loadingMore, targetLineLoaded]);
@@ -1839,10 +2069,16 @@ function TextFileViewer({
           ? resolveLocalFileLink(href, markdownDirectory, cwd ?? markdownDirectory)
           : null;
         if (!linkedFile || !hasOpenFile) {
-          // Like chat links: a web or app link must not replace Pi Web.
-          return isExternalMarkdownHref(href)
-            ? <a href={href} {...props} target="_blank" rel="noopener noreferrer">{children}</a>
-            : <a href={href} {...props} onClick={jumpToMarkdownFragment}>{children}</a>;
+          // Like chat links: a web or app link must not replace Claude Web.
+          return isExternalMarkdownHref(href) ? (
+            <a href={href} {...props} target="_blank" rel="noopener noreferrer">
+              {children}
+            </a>
+          ) : (
+            <a href={href} {...props} onClick={jumpToMarkdownFragment}>
+              {children}
+            </a>
+          );
         }
 
         const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
@@ -1851,16 +2087,19 @@ function TextFileViewer({
           onOpenFileRef.current?.(linkedFile.path, linkedFile.target);
         };
 
-        return <a href={href} {...props} onClick={handleClick}>{children}</a>;
+        return (
+          <a href={href} {...props} onClick={handleClick}>
+            {children}
+          </a>
+        );
       },
       img({ src, alt, ...props }) {
         delete props.node;
-        const imagePath = typeof src === "string"
-          ? resolveLocalFileHref(src, markdownDirectory, cwd ?? markdownDirectory)
-          : null;
-        const imageSrc = imagePath
-          ? getFileApiUrl(imagePath, "read", sourceSessionId)
-          : src;
+        const imagePath =
+          typeof src === "string"
+            ? resolveLocalFileHref(src, markdownDirectory, cwd ?? markdownDirectory)
+            : null;
+        const imageSrc = imagePath ? getFileApiUrl(imagePath, "read", sourceSessionId) : src;
         // Dynamic local paths are served directly by the file API.
         // eslint-disable-next-line @next/next/no-img-element
         return <img src={imageSrc} alt={alt ?? ""} loading="lazy" {...props} />;
@@ -1870,7 +2109,16 @@ function TextFileViewer({
 
   if (loading || (requestedInitialDisplayMode === "diff" && gitDiffLoading && !data)) {
     return (
-      <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-muted)", fontSize: 13 }}>
+      <div
+        style={{
+          height: "100%",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          color: "var(--text-muted)",
+          fontSize: 13,
+        }}
+      >
         {t("i18n.loading")}
       </div>
     );
@@ -1878,7 +2126,16 @@ function TextFileViewer({
 
   if (error && !isDeletedDiff && !editing) {
     return (
-      <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--danger)", fontSize: 13 }}>
+      <div
+        style={{
+          height: "100%",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          color: "var(--danger)",
+          fontSize: 13,
+        }}
+      >
         {error}
       </div>
     );
@@ -1890,11 +2147,7 @@ function TextFileViewer({
   const lines = sourceLines;
   const displayModes: DisplayMode[] = isDeletedDiff
     ? ["diff"]
-    : [
-        "source",
-        ...(hasPreview ? ["preview" as const] : []),
-        ...(hasGitDiff ? ["diff" as const] : []),
-      ];
+    : ["source", ...(hasPreview ? ["preview" as const] : []), ...(hasGitDiff ? ["diff" as const] : [])];
   const metadata = isDeletedDiff
     ? t("files.deleted")
     : !data
@@ -1905,7 +2158,16 @@ function TextFileViewer({
   const draftDirty = isFileDraftDirty(draft);
 
   return (
-    <div className="file-viewer-shell" style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden", position: "relative" }}>
+    <div
+      className="file-viewer-shell"
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        height: "100%",
+        overflow: "hidden",
+        position: "relative",
+      }}
+    >
       <div
         className="file-viewer-toolbar"
         style={{
@@ -1924,7 +2186,9 @@ function TextFileViewer({
           {getRelativeFilePath(filePath, cwd)}
         </span>
 
-        <span className="file-viewer-meta" title={metadata}>{metadata}</span>
+        <span className="file-viewer-meta" title={metadata}>
+          {metadata}
+        </span>
         {!isDeletedDiff && (
           <span
             title={watching ? t("i18n.liveSync") : t("i18n.notWatching")}
@@ -1958,7 +2222,11 @@ function TextFileViewer({
                 className="file-viewer-mode-button"
                 style={{
                   background: draftDirty && !changedOnDisk ? "var(--accent)" : "transparent",
-                  color: changedOnDisk ? "var(--text-dim)" : draftDirty ? "var(--accent-contrast)" : "var(--text-muted)",
+                  color: changedOnDisk
+                    ? "var(--text-dim)"
+                    : draftDirty
+                      ? "var(--accent-contrast)"
+                      : "var(--text-muted)",
                   cursor: changedOnDisk ? "not-allowed" : undefined,
                 }}
               >
@@ -2000,7 +2268,17 @@ function TextFileViewer({
                 aria-label={t("files.edit")}
                 className="file-viewer-icon-button"
               >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
                   <path d="M12 20h9" />
                   <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
                 </svg>
@@ -2020,7 +2298,17 @@ function TextFileViewer({
                   color: htmlPicking ? "var(--text)" : "var(--text-muted)",
                 }}
               >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
                   <path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h7" />
                   <path d="m13 13 8 3-3.5 1.5L16 21Z" />
                 </svg>
@@ -2053,29 +2341,42 @@ function TextFileViewer({
               </button>
             )}
             {/* A split diff always wraps (see SplitDiffView): no wrap choice to offer there. */}
-            {(editing || effectiveDisplayMode === "source" || (effectiveDisplayMode === "diff" && diffLayout === "stacked")) && !isBinary && (
-              <>
-                <button
-                  type="button"
-                  onClick={toggleWrapLines}
-                  title={wrapLines ? t("i18n.disableWrap") : t("i18n.enableWrap")}
-                  aria-label={wrapLines ? t("i18n.disableWrap") : t("i18n.enableWrap")}
-                  aria-pressed={wrapLines}
-                  className="file-viewer-icon-button"
-                  style={{
-                    background: wrapLines ? "var(--bg-selected)" : "transparent",
-                    color: wrapLines ? "var(--text)" : "var(--text-muted)",
-                  }}
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="M3 6h18" />
-                    <path d="M3 12h15a3 3 0 1 1 0 6h-4" />
-                    <path d="m16 16-2 2 2 2" />
-                    <path d="M3 18h7" />
-                  </svg>
-                </button>
-              </>
-            )}
+            {(editing ||
+              effectiveDisplayMode === "source" ||
+              (effectiveDisplayMode === "diff" && diffLayout === "stacked")) &&
+              !isBinary && (
+                <>
+                  <button
+                    type="button"
+                    onClick={toggleWrapLines}
+                    title={wrapLines ? t("i18n.disableWrap") : t("i18n.enableWrap")}
+                    aria-label={wrapLines ? t("i18n.disableWrap") : t("i18n.enableWrap")}
+                    aria-pressed={wrapLines}
+                    className="file-viewer-icon-button"
+                    style={{
+                      background: wrapLines ? "var(--bg-selected)" : "transparent",
+                      color: wrapLines ? "var(--text)" : "var(--text-muted)",
+                    }}
+                  >
+                    <svg
+                      width="14"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M3 6h18" />
+                      <path d="M3 12h15a3 3 0 1 1 0 6h-4" />
+                      <path d="m16 16-2 2 2 2" />
+                      <path d="M3 18h7" />
+                    </svg>
+                  </button>
+                </>
+              )}
           </div>
 
           {!isDeletedDiff && <DownloadLink filePath={filePath} sourceSessionId={sourceSessionId} />}
@@ -2097,7 +2398,9 @@ function TextFileViewer({
             fontSize: 11,
           }}
         >
-          <span>{formatSize(data.nextOffset)} / {formatSize(data.size)}</span>
+          <span>
+            {formatSize(data.nextOffset)} / {formatSize(data.size)}
+          </span>
           <button
             type="button"
             className="file-viewer-mode-button"
@@ -2120,18 +2423,40 @@ function TextFileViewer({
           viewerStateRef.current.scrollTop = event.currentTarget.scrollTop;
           viewerStateRef.current.scrollLeft = event.currentTarget.scrollLeft;
         }}
-        style={editing
-          ? { flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden", background: "var(--bg)" }
-          : { flex: 1, overflow: "auto", background: "var(--bg)", paddingBottom: showLoadMore ? 48 : undefined }}
+        style={
+          editing
+            ? {
+                flex: 1,
+                minHeight: 0,
+                display: "flex",
+                flexDirection: "column",
+                overflow: "hidden",
+                background: "var(--bg)",
+              }
+            : {
+                flex: 1,
+                overflow: "auto",
+                background: "var(--bg)",
+                paddingBottom: showLoadMore ? 48 : undefined,
+              }
+        }
       >
         {editing ? (
           <>
             {(changedOnDisk || saveError) && (
               <div className="file-editor-notice" role="status">
-                <span>{changedOnDisk ? t("files.changedOnDisk") : t("files.saveFailed", { error: saveError ?? "" })}</span>
+                <span>
+                  {changedOnDisk
+                    ? t("files.changedOnDisk")
+                    : t("files.saveFailed", { error: saveError ?? "" })}
+                </span>
                 {changedOnDisk && (
                   <div className="file-viewer-mode-switch">
-                    <button type="button" className="file-viewer-mode-button" onClick={() => void reloadDraft()}>
+                    <button
+                      type="button"
+                      className="file-viewer-mode-button"
+                      onClick={() => void reloadDraft()}
+                    >
                       {t("files.reloadFromDisk")}
                     </button>
                     <button type="button" className="file-viewer-mode-button" onClick={copyDraft}>
@@ -2147,7 +2472,9 @@ function TextFileViewer({
               label={getFileName(filePath)}
               wrapLines={wrapLines}
               focusOnMount={focusEditor}
-              onSave={() => { if (!changedOnDisk) void saveDraft(); }}
+              onSave={() => {
+                if (!changedOnDisk) void saveDraft();
+              }}
             />
           </>
         ) : effectiveDisplayMode === "diff" && hasGitDiff ? (
@@ -2170,9 +2497,7 @@ function TextFileViewer({
             title={t("i18n.htmlPreview")}
           />
         ) : htmlPreviewActive && !htmlFallback ? (
-          <div style={{ padding: 24, color: "var(--text-dim)", fontSize: 12 }}>
-            {t("i18n.loading")}
-          </div>
+          <div style={{ padding: 24, color: "var(--text-dim)", fontSize: 12 }}>{t("i18n.loading")}</div>
         ) : isHtml && effectiveDisplayMode === "preview" && data?.truncated && !htmlFull?.text ? (
           <div style={{ padding: 24, color: "var(--text-dim)", fontSize: 12 }}>
             {htmlFull?.error ?? t("i18n.loading")}
@@ -2182,28 +2507,25 @@ function TextFileViewer({
             srcDoc={htmlPreview}
             sandbox={HTML_PREVIEW_SANDBOX}
             style={{ width: "100%", height: "100%", border: "none", background: "var(--bg)" }}
-             title={t("i18n.htmlPreview")}
+            title={t("i18n.htmlPreview")}
           />
         ) : isMarkdown && effectiveDisplayMode === "preview" ? (
           <>
-          <div
-            ref={markdownPreviewRef}
-            className="markdown-body markdown-file-preview"
-            style={{ padding: "24px 32px" }}
-          >
-            {frontmatter?.data && <FrontmatterCard data={frontmatter.data} />}
-            <ReactMarkdown
-              remarkPlugins={markdownPreviewRemarkPlugins}
-              rehypePlugins={markdownPreviewPlugins}
-              urlTransform={onOpenFile ? markdownUrlTransform : markdownAppUrlTransform}
-              components={markdownComponents}
+            <div
+              ref={markdownPreviewRef}
+              className="markdown-body markdown-file-preview"
+              style={{ padding: "24px 32px" }}
             >
-              {markdownPreview}
-            </ReactMarkdown>
-          </div>
-          {quoteActions && (
-            <QuoteSelectionPopover {...quoteActions} rootRef={markdownPreviewRef} filePath={getRelativeFilePath(filePath, cwd)} />
-          )}
+              {frontmatter?.data && <FrontmatterCard data={frontmatter.data} />}
+              <ReactMarkdown
+                remarkPlugins={markdownPreviewRemarkPlugins}
+                rehypePlugins={markdownPreviewPlugins}
+                urlTransform={onOpenFile ? markdownUrlTransform : markdownAppUrlTransform}
+                components={markdownComponents}
+              >
+                {markdownPreview}
+              </ReactMarkdown>
+            </div>
           </>
         ) : isDelimitedTable && effectiveDisplayMode === "preview" ? (
           <DelimitedTable
@@ -2214,13 +2536,33 @@ function TextFileViewer({
           />
         ) : isBinary ? (
           // Decoded bytes are noise; opening a file never downloads it on its own (#1401).
-          <div style={{ height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 10, padding: 24, color: "var(--text-muted)", fontSize: 13, textAlign: "center" }}>
+          <div
+            style={{
+              height: "100%",
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 10,
+              padding: 24,
+              color: "var(--text-muted)",
+              fontSize: 13,
+              textAlign: "center",
+            }}
+          >
             <span>{t("files.binaryNoPreview")}</span>
             <a
               href={getFileApiUrl(filePath, "download", sourceSessionId)}
               download={getFileName(filePath)}
               className="file-viewer-mode-button"
-              style={{ display: "inline-flex", alignItems: "center", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)", textDecoration: "none" }}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                border: "1px solid var(--border)",
+                borderRadius: 6,
+                color: "var(--text)",
+                textDecoration: "none",
+              }}
             >
               {t("files.download")}
             </a>

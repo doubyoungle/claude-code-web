@@ -1,0 +1,364 @@
+import { getSessionMessages, listSessions } from "@anthropic-ai/claude-agent-sdk";
+import { getClaudeUiState } from "./claude-ui-state";
+
+export const claudeSearchKinds = ["user", "assistant", "tool", "project", "title"] as const;
+export type ClaudeSearchKind = (typeof claudeSearchKinds)[number];
+
+export type ClaudeSearchResult = {
+  sessionId: string;
+  cwd: string;
+  summary: string;
+  kind: ClaudeSearchKind;
+  uuid?: string;
+  toolUseId?: string;
+  snippet: string;
+  score: number;
+  lastModified: number;
+};
+
+export type ClaudeSearchResponse = {
+  query: string;
+  archived: boolean;
+  matches: ClaudeSearchResult[];
+  truncated: boolean;
+};
+
+type SearchUnit = { kind: "user" | "assistant" | "tool"; text: string; uuid?: string; toolUseId?: string };
+type CacheEntry = { expiresAt: number; units: SearchUnit[] };
+
+const MAX_QUERY_CHARS = 200;
+const MAX_QUERY_TERMS = 8;
+const MAX_SESSIONS = 1000;
+const MAX_UNITS_PER_SESSION = 2000;
+const MAX_CHARS_PER_UNIT = 50_000;
+const MAX_TOTAL_CHARS_PER_SESSION = 2_000_000;
+const MAX_MATCHES = 100;
+const MAX_MATCHES_PER_SESSION = 12;
+const SNIPPET_CORE_CHARS = 150;
+const CACHE_TTL_MS = 60_000;
+const CACHE_ENTRIES = 256;
+const SCAN_CONCURRENCY = 6;
+
+declare global {
+  var __claudeWebSearchCache: Map<string, CacheEntry> | undefined;
+}
+
+function cache(): Map<string, CacheEntry> {
+  return (globalThis.__claudeWebSearchCache ??= new Map());
+}
+
+function cleanText(value: string): string {
+  return value
+    .replace(/\0/g, "")
+    .replace(/<task-notification(?:\s[^>]*)?>[\s\S]*?<\/task-notification>/gi, " ")
+    .replace(/<system-reminder(?:\s[^>]*)?>[\s\S]*?<\/system-reminder>/gi, " ")
+    .replace(/<local-command-(caveat|stdout|stderr)(?:\s[^>]*)?>[\s\S]*?<\/local-command-\1>/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function toolResultText(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (!Array.isArray(value)) return "";
+  return value
+    .map((part) => {
+      if (!part || typeof part !== "object") return "";
+      const block = part as { type?: unknown; text?: unknown };
+      return block.type === "text" && typeof block.text === "string" ? block.text : "";
+    })
+    .filter(Boolean)
+    .join("\n");
+}
+
+function inputText(value: unknown): string {
+  if (value === undefined) return "";
+  try {
+    return typeof value === "string" ? value : JSON.stringify(value);
+  } catch {
+    return "";
+  }
+}
+
+/** Convert native transcript messages into bounded, searchable text units. */
+export function extractClaudeSearchUnits(messages: readonly unknown[]): SearchUnit[] {
+  const units: SearchUnit[] = [];
+  let totalChars = 0;
+  const add = (kind: SearchUnit["kind"], raw: string, uuid?: string, toolUseId?: string) => {
+    if (units.length >= MAX_UNITS_PER_SESSION || totalChars >= MAX_TOTAL_CHARS_PER_SESSION) return;
+    let text = cleanText(raw).slice(0, MAX_CHARS_PER_UNIT);
+    const remaining = MAX_TOTAL_CHARS_PER_SESSION - totalChars;
+    if (text.length > remaining) text = text.slice(0, remaining);
+    if (!text) return;
+    totalChars += text.length;
+    units.push({
+      kind,
+      text,
+      ...(typeof uuid === "string" && { uuid }),
+      ...(typeof toolUseId === "string" && { toolUseId }),
+    });
+  };
+
+  for (const item of messages) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as { type?: unknown; uuid?: unknown; message?: { content?: unknown } };
+    const uuid = typeof row.uuid === "string" ? row.uuid : undefined;
+    const content = row.message?.content;
+    if (row.type === "user") {
+      if (typeof content === "string") {
+        add("user", content, uuid);
+        continue;
+      }
+      if (!Array.isArray(content)) continue;
+      for (const part of content) {
+        if (!part || typeof part !== "object") continue;
+        const block = part as { type?: unknown; text?: unknown; tool_use_id?: unknown; content?: unknown };
+        if (block.type === "text" && typeof block.text === "string") add("user", block.text, uuid);
+        else if (block.type === "tool_result") {
+          const output = toolResultText(block.content);
+          if (output)
+            add("tool", output, uuid, typeof block.tool_use_id === "string" ? block.tool_use_id : undefined);
+        }
+      }
+    } else if (row.type === "assistant" && typeof content === "string") {
+      add("assistant", content, uuid);
+    } else if (row.type === "assistant" && Array.isArray(content)) {
+      for (const part of content) {
+        if (!part || typeof part !== "object") continue;
+        const block = part as {
+          type?: unknown;
+          text?: unknown;
+          id?: unknown;
+          name?: unknown;
+          input?: unknown;
+        };
+        if (block.type === "text" && typeof block.text === "string") add("assistant", block.text, uuid);
+        else if (block.type === "tool_use") {
+          const name = typeof block.name === "string" ? block.name : "tool";
+          const input = inputText(block.input);
+          add("tool", name + " " + input, uuid, typeof block.id === "string" ? block.id : undefined);
+        }
+      }
+    }
+  }
+  return units;
+}
+
+function redactSecrets(text: string): string {
+  return text
+    .replace(/\bsk-(?:ant-)?[A-Za-z0-9_-]{10,}\b/g, "[密钥已隐藏]")
+    .replace(
+      /\b(?:gh[pousr]_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{12,}|xox[baprs]-[A-Za-z0-9-]{10,})\b/g,
+      "[密钥已隐藏]",
+    )
+    .replace(/\bAKIA[A-Z0-9]{16}\b/g, "[密钥已隐藏]")
+    .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, "$1[密钥已隐藏]")
+    .replace(
+      /((?:[A-Za-z0-9_-]*)(?:token|secret|password|passwd|api[_-]?key|credential|authorization)["']?\s*[:=]\s*["']?)[^\s"',;}]{4,}/gi,
+      "$1[密钥已隐藏]",
+    );
+}
+
+function normalizedTerms(query: string): { raw: string; terms: string[] } | null {
+  const raw = query.trim().replace(/\s+/g, " ");
+  if (!raw || raw.length > MAX_QUERY_CHARS) return null;
+  const terms = [...new Set(raw.toLocaleLowerCase().split(" ").filter(Boolean))];
+  return terms.length && terms.length <= MAX_QUERY_TERMS ? { raw, terms } : null;
+}
+
+function occurrences(lower: string, term: string): number {
+  let count = 0;
+  let from = 0;
+  while (count < 20) {
+    const i = lower.indexOf(term, from);
+    if (i < 0) break;
+    count++;
+    from = i + Math.max(1, term.length);
+  }
+  return count;
+}
+
+function score(text: string, terms: string[], rawQuery: string, weight: number): number | null {
+  const lower = text.toLocaleLowerCase();
+  let total = 0;
+  for (const term of terms) {
+    const count = occurrences(lower, term);
+    if (!count) return null;
+    total += count;
+  }
+  const phrase = rawQuery.toLocaleLowerCase();
+  const starts = lower.startsWith(phrase) ? 2 : lower.includes(phrase) ? 1 : 0;
+  return weight + Math.min(total, 20) * 0.35 + starts;
+}
+
+function snippet(text: string, terms: string[]): string {
+  const clean = redactSecrets(text.replace(/\s+/g, " ").trim());
+  if (clean.length <= SNIPPET_CORE_CHARS) return clean;
+  const lower = clean.toLocaleLowerCase();
+  const first = terms
+    .map((term) => lower.indexOf(term))
+    .filter((i) => i >= 0)
+    .sort((a, b) => a - b)[0];
+  const anchor = first === undefined ? 0 : first;
+  const start = Math.max(0, Math.min(anchor - 42, clean.length - SNIPPET_CORE_CHARS));
+  const end = start + SNIPPET_CORE_CHARS;
+  return (start > 0 ? "…" : "") + clean.slice(start, end) + (end < clean.length ? "…" : "");
+}
+
+async function sessionUnits(
+  sessionId: string,
+  cwd: string,
+  lastModified: number,
+  fileSize?: number,
+): Promise<SearchUnit[]> {
+  const key = sessionId + "|" + lastModified + "|" + (fileSize ?? "") + "|" + cwd;
+  const now = Date.now();
+  const entries = cache();
+  const cached = entries.get(key);
+  if (cached && cached.expiresAt > now) return cached.units;
+  const rows = await getSessionMessages(sessionId, { dir: cwd });
+  const units = extractClaudeSearchUnits(rows);
+  if (entries.size >= CACHE_ENTRIES) {
+    for (const [entryKey, entry] of entries) {
+      if (entry.expiresAt <= now || entries.size >= CACHE_ENTRIES) entries.delete(entryKey);
+      if (entries.size < CACHE_ENTRIES) break;
+    }
+  }
+  entries.set(key, { expiresAt: now + CACHE_TTL_MS, units });
+  return units;
+}
+
+async function mapLimited<T, R>(
+  items: readonly T[],
+  limit: number,
+  work: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const result = new Array<R>(items.length);
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (true) {
+      const index = cursor++;
+      if (index >= items.length) return;
+      result[index] = await work(items[index]);
+    }
+  });
+  await Promise.all(workers);
+  return result;
+}
+
+export async function searchClaudeSessions(
+  query: string,
+  archived: boolean,
+): Promise<ClaudeSearchResponse | null> {
+  const parsed = normalizedTerms(query);
+  if (!parsed) return null;
+  const { raw, terms } = parsed;
+  const state = await getClaudeUiState();
+  const archivedIds = new Set(state.archived);
+  const all = await listSessions({ limit: MAX_SESSIONS + 1 });
+  const truncatedSessions = all.length > MAX_SESSIONS;
+  const sessions = all
+    .slice(0, MAX_SESSIONS)
+    .filter((session) => !!session.cwd && createdForArchiveFilter(session.sessionId, archivedIds, archived));
+
+  const results: ClaudeSearchResult[] = [];
+  let truncatedMatches = false;
+
+  for (const session of sessions) {
+    const cwd = session.cwd!;
+    const titles = [
+      ...new Set(
+        [session.summary, session.customTitle, session.firstPrompt]
+          .filter((value): value is string => typeof value === "string")
+          .map(cleanText)
+          .filter(Boolean),
+      ),
+    ];
+    const titleText = titles.join(" ");
+    const displaySummary =
+      redactSecrets(cleanText(session.summary || session.customTitle || session.firstPrompt || cwd)).slice(
+        0,
+        200,
+      ) || cleanText(cwd).slice(0, 200);
+    const titleScore = titleText ? score(titleText, terms, raw, 4.2) : null;
+    if (titleScore !== null) {
+      results.push({
+        sessionId: session.sessionId,
+        cwd,
+        summary: displaySummary,
+        kind: "title",
+        snippet: snippet(titleText, terms),
+        score: titleScore,
+        lastModified: session.lastModified,
+      });
+    }
+    const projectScore = score(cwd, terms, raw, 4);
+    if (projectScore !== null) {
+      results.push({
+        sessionId: session.sessionId,
+        cwd,
+        summary: displaySummary,
+        kind: "project",
+        snippet: snippet(cwd, terms),
+        score: projectScore + 0.5,
+        lastModified: session.lastModified,
+      });
+    }
+  }
+
+  const scanned = await mapLimited(sessions, SCAN_CONCURRENCY, async (session) => {
+    try {
+      return {
+        session,
+        units: await sessionUnits(session.sessionId, session.cwd!, session.lastModified, session.fileSize),
+      };
+    } catch {
+      return { session, units: [] as SearchUnit[] };
+    }
+  });
+
+  for (const { session, units } of scanned) {
+    const cwd = session.cwd!;
+    const displaySummary =
+      redactSecrets(cleanText(session.summary || session.customTitle || session.firstPrompt || cwd)).slice(
+        0,
+        200,
+      ) || cleanText(cwd).slice(0, 200);
+    const weights: Record<SearchUnit["kind"], number> = { user: 3.2, assistant: 2.8, tool: 2.2 };
+    let perSession = 0;
+    for (const unit of units) {
+      const value = score(unit.text, terms, raw, weights[unit.kind]);
+      if (value === null) continue;
+      if (perSession >= MAX_MATCHES_PER_SESSION) {
+        truncatedMatches = true;
+        break;
+      }
+      perSession++;
+      results.push({
+        sessionId: session.sessionId,
+        cwd,
+        summary: displaySummary,
+        kind: unit.kind,
+        ...(unit.uuid && { uuid: unit.uuid }),
+        ...(unit.toolUseId && { toolUseId: unit.toolUseId }),
+        snippet: snippet(unit.text, terms),
+        score: value,
+        lastModified: session.lastModified,
+      });
+    }
+  }
+
+  results.sort(
+    (a, b) => b.score - a.score || b.lastModified - a.lastModified || a.kind.localeCompare(b.kind),
+  );
+  if (results.length > MAX_MATCHES) truncatedMatches = true;
+  return {
+    query: raw,
+    archived,
+    matches: results.slice(0, MAX_MATCHES),
+    truncated: truncatedSessions || truncatedMatches,
+  };
+}
+
+function createdForArchiveFilter(id: string, archived: Set<string>, wantArchived: boolean): boolean {
+  return archived.has(id) === wantArchived;
+}

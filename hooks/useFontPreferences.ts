@@ -108,6 +108,10 @@ export function resetFontPreference(kind: FontKind): void {
 }
 
 export function useFontPreferences() {
-  const snapshot = useSyncExternalStore(subscribeFontPreferences, getSnapshot, () => DEFAULT_FONT_PREFERENCES);
+  const snapshot = useSyncExternalStore(
+    subscribeFontPreferences,
+    getSnapshot,
+    () => DEFAULT_FONT_PREFERENCES,
+  );
   return { ...snapshot, setFontPreference, setFontWeight, resetFontPreference };
 }

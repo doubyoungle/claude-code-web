@@ -2,7 +2,7 @@
 // `/api/html-preview/<token>/<path>`, so the page's relative CSS, scripts,
 // modules, fetches and images resolve as they do opened from disk. The frame
 // is sandboxed into an opaque origin: its requests arrive cross-site and
-// without Pi Web's cookie, so the token in the path is what authorizes them.
+// without Claude Web's cookie, so the token in the path is what authorizes them.
 //
 // A token grants reading one folder: the deepest allowed root holding the
 // HTML file, so `../` up to the project works. A root holding the home folder
@@ -35,12 +35,12 @@ export interface HtmlPreviewGrant {
 
 declare global {
   // Survives Next.js hot reload, like the other per-process registries.
-  var __piHtmlPreviewGrants: Map<string, HtmlPreviewGrant> | undefined;
+  var __claudeWebHtmlPreviewGrants: Map<string, HtmlPreviewGrant> | undefined;
 }
 
 function grants(): Map<string, HtmlPreviewGrant> {
-  globalThis.__piHtmlPreviewGrants ??= new Map();
-  return globalThis.__piHtmlPreviewGrants;
+  globalThis.__claudeWebHtmlPreviewGrants ??= new Map();
+  return globalThis.__claudeWebHtmlPreviewGrants;
 }
 
 // Map order is the eviction order: a grant used again moves to the end.
@@ -102,7 +102,11 @@ function realHome(): string | null {
  * holding the home folder gives way to the file's own folder, and to no grant
  * when that holds home too.
  */
-export function htmlPreviewRoot(realFile: string, allowedRoots: Set<string>, home = realHome()): string | null {
+export function htmlPreviewRoot(
+  realFile: string,
+  allowedRoots: Set<string>,
+  home = realHome(),
+): string | null {
   let best: string | null = null;
   for (const realRoot of resolveRealRoots(allowedRoots)) {
     if (!isPathWithinRoots(realFile, new Set([realRoot]))) continue;
@@ -126,20 +130,22 @@ function sameSegment(a: string, b: string): boolean {
 /**
  * Whether a path below the root names a dot entry the grant does not cover.
  * Inside the HTML file's own folder, the dot folders on the way to it are
- * covered (a report written to `.pi/out/` loads its own `style.css`); outside
- * it they are not (`.pi/mcp.json` beside it, `~/.pi/agent/auth.json` above a
+ * covered (a report written to `.claude/out/` loads its own `style.css`); outside
+ * it they are not (`.claude/mcp.json` beside it, `~/.claude/agent/auth.json` above a
  * package's docs page), any other dot segment never is, and `.git` never is.
  */
 function isHiddenBelowRoot(segments: string[], entrySegments: string[]): boolean {
   let shared = 0;
   while (
-    shared < segments.length
-    && shared < entrySegments.length
-    && sameSegment(segments[shared], entrySegments[shared])
-  ) shared++;
+    shared < segments.length &&
+    shared < entrySegments.length &&
+    sameSegment(segments[shared], entrySegments[shared])
+  )
+    shared++;
   const inEntryDir = shared === entrySegments.length;
-  return segments.some((segment, index) =>
-    segment.toLowerCase() === ".git" || (segment.startsWith(".") && !(inEntryDir && index < shared)),
+  return segments.some(
+    (segment, index) =>
+      segment.toLowerCase() === ".git" || (segment.startsWith(".") && !(inEntryDir && index < shared)),
   );
 }
 
@@ -193,10 +199,12 @@ function declaredCharset(head: string): string | null {
   const visit = (node: HeadNode): string | null => {
     if (node.tagName === "meta") {
       const attribute = (name: string) => node.attrs?.find((attr) => attr.name === name)?.value;
-      const label = (attribute("charset")
-        ?? (attribute("http-equiv")?.trim().toLowerCase() === "content-type"
+      const label = (
+        attribute("charset") ??
+        (attribute("http-equiv")?.trim().toLowerCase() === "content-type"
           ? /charset\s*=\s*["']?\s*([^\s;"']+)/i.exec(attribute("content") ?? "")?.[1]
-          : undefined))?.trim();
+          : undefined)
+      )?.trim();
       if (label && /^[A-Za-z0-9._:-]+$/.test(label)) return headerCharset(label);
     }
     for (const child of node.childNodes ?? []) {
@@ -227,8 +235,12 @@ function headerCharset(label: string): string {
  * none. A BOM wins over the header, so a page with one needs none.
  */
 export function htmlPreviewCharset(bytes: Buffer): string | null {
-  if ((bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf)
-    || (bytes[0] === 0xfe && bytes[1] === 0xff) || (bytes[0] === 0xff && bytes[1] === 0xfe)) return null;
+  if (
+    (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) ||
+    (bytes[0] === 0xfe && bytes[1] === 0xff) ||
+    (bytes[0] === 0xff && bytes[1] === 0xfe)
+  )
+    return null;
   const declared = declaredCharset(bytes.subarray(0, 1024).toString("latin1"));
   if (declared) return declared;
   try {

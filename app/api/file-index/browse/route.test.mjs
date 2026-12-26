@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { createJiti } from "jiti";
 
-const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-at-path-")));
+const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "claude-web-at-path-")));
 const project = path.join(base, "project");
 const sibling = path.join(base, "sibling");
 
@@ -26,7 +26,9 @@ for (let i = 0; i < 250; i++) fs.writeFileSync(path.join(big, `file-${String(i).
 test.after(() => fs.rmSync(base, { recursive: true, force: true }));
 
 const jiti = createJiti(import.meta.url, {
-  alias: { "@": process.cwd() }, interopDefault: true, moduleCache: false,
+  alias: { "@": process.cwd() },
+  interopDefault: true,
+  moduleCache: false,
 });
 const { GET } = await jiti.import("./route.ts");
 const { NextRequest } = await jiti.import("next/server");
@@ -40,9 +42,7 @@ async function browse(cwd, rawPath) {
 }
 
 test("suggests the directory a typed segment names, folders first", async () => {
-  assert.deepEqual((await browse(project, "../sib")).body.entries, [
-    { path: "../sibling", isDir: true },
-  ]);
+  assert.deepEqual((await browse(project, "../sib")).body.entries, [{ path: "../sibling", isDir: true }]);
   assert.deepEqual((await browse(project, "../sibling/no")).body.entries, [
     { path: "../sibling/note.md", isDir: false },
   ]);

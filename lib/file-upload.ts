@@ -2,7 +2,7 @@ import fs from "fs";
 import path from "path";
 
 export const UPLOAD_CONFLICT_STRATEGIES = ["error", "overwrite", "skip"] as const;
-export type UploadConflictStrategy = typeof UPLOAD_CONFLICT_STRATEGIES[number];
+export type UploadConflictStrategy = (typeof UPLOAD_CONFLICT_STRATEGIES)[number];
 
 const UPLOAD_CONFLICT_STRATEGY_SET = new Set<string>(UPLOAD_CONFLICT_STRATEGIES);
 
@@ -13,9 +13,7 @@ export interface UploadTargetInspection {
 
 export function parseUploadConflictStrategy(value: string | null): UploadConflictStrategy | null {
   const candidate = value ?? "error";
-  return UPLOAD_CONFLICT_STRATEGY_SET.has(candidate)
-    ? candidate as UploadConflictStrategy
-    : null;
+  return UPLOAD_CONFLICT_STRATEGY_SET.has(candidate) ? (candidate as UploadConflictStrategy) : null;
 }
 
 /**
@@ -170,7 +168,7 @@ function replaceableMode(destination: string, stat: fs.Stats): number {
 // A private directory beside the destination keeps the rename on the same
 // filesystem and gives us ownership of the staging file, even on write failure.
 function stagingDirectoryPrefix(destination: string): string {
-  return path.join(path.dirname(destination), ".pi-upload-");
+  return path.join(path.dirname(destination), ".claude-upload-");
 }
 
 /** Keep the old entry intact until its complete replacement can be renamed over it. */

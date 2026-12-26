@@ -20,7 +20,5 @@ export function projectIdentityKey(
   let end = normalized.length;
   while (end > rootLength && normalized[end - 1] === pathApi.sep) end--;
   const withoutTrailingSeparators = normalized.slice(0, end);
-  return platform === "win32"
-    ? withoutTrailingSeparators.toLowerCase()
-    : withoutTrailingSeparators;
+  return platform === "win32" ? withoutTrailingSeparators.toLowerCase() : withoutTrailingSeparators;
 }

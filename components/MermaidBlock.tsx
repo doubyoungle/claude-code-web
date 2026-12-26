@@ -92,7 +92,11 @@ export function clearMermaidSvgCache(): void {
  * for the same theme + source. Initialize, parse and render are serialized on a
  * single queue because mermaid.initialize mutates shared theme configuration.
  */
-export function renderMermaidSvg(code: string, isDark: boolean, getMermaid: () => Promise<MermaidApi> = loadMermaid): Promise<string> {
+export function renderMermaidSvg(
+  code: string,
+  isDark: boolean,
+  getMermaid: () => Promise<MermaidApi> = loadMermaid,
+): Promise<string> {
   const key = mermaidSvgCacheKey(isDark, code);
   const cached = mermaidSvgCache.get(key);
   if (cached !== undefined) {
@@ -123,7 +127,10 @@ export function renderMermaidSvg(code: string, isDark: boolean, getMermaid: () =
     return result.svg;
   });
 
-  mermaidRenderQueue = run.then(() => undefined, () => undefined);
+  mermaidRenderQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
 
   const tracked = run.finally(() => {
     if (mermaidInFlight.get(key) === tracked) {
@@ -178,22 +185,27 @@ export function MermaidBlock({ code, isStreaming, defaultPreview = false }: Merm
     };
   }, [code, currentKey, isDark, previewVisible]);
 
-  const previewButton = useMemo(() => (
-    <PreviewToggleButton
-      isStreaming={isStreaming}
-      previewVisible={previewVisible}
-      onToggle={() => setShowPreview((v) => !v)}
-      title={previewVisible ? t("i18n.showMermaidSource") : t("i18n.previewMermaid")}
-    />
-  ), [isStreaming, previewVisible, t]);
+  const previewButton = useMemo(
+    () => (
+      <PreviewToggleButton
+        isStreaming={isStreaming}
+        previewVisible={previewVisible}
+        onToggle={() => setShowPreview((v) => !v)}
+        title={previewVisible ? t("i18n.showMermaidSource") : t("i18n.previewMermaid")}
+      />
+    ),
+    [isStreaming, previewVisible, t],
+  );
 
   if (!previewVisible) {
     return <CodeBlock code={code} lang="mermaid" headerAction={previewButton} isStreaming={isStreaming} />;
   }
 
   const readySvg =
-    cachedSvg ?? (renderState?.key === currentKey && renderState.status === "ready" ? renderState.svg : undefined);
-  const body = readySvg !== undefined ? (
+    cachedSvg ??
+    (renderState?.key === currentKey && renderState.status === "ready" ? renderState.svg : undefined);
+  const body =
+    readySvg !== undefined ? (
       <>
         {!zoomOpen && (
           <button
@@ -207,7 +219,11 @@ export function MermaidBlock({ code, isStreaming, defaultPreview = false }: Merm
           />
         )}
         {zoomOpen && (
-          <DiagramZoomDialog title={t("i18n.mermaidDiagram")} label={t("i18n.mermaidViewer")} onClose={() => setZoomOpen(false)}>
+          <DiagramZoomDialog
+            title={t("i18n.mermaidDiagram")}
+            label={t("i18n.mermaidViewer")}
+            onClose={() => setZoomOpen(false)}
+          >
             <div dangerouslySetInnerHTML={{ __html: readySvg }} />
           </DiagramZoomDialog>
         )}
@@ -244,7 +260,13 @@ export function MermaidBlock({ code, isStreaming, defaultPreview = false }: Merm
 // plantuml in components/PlantUmlBlock.tsx) shares:
 // the header with its toggle and download button, and the zoom viewer.
 
-export function PreviewToggleButton({ isStreaming, previewVisible, onToggle, title, previewLabel }: {
+export function PreviewToggleButton({
+  isStreaming,
+  previewVisible,
+  onToggle,
+  title,
+  previewLabel,
+}: {
   isStreaming?: boolean;
   previewVisible: boolean;
   onToggle: () => void;
@@ -262,7 +284,7 @@ export function PreviewToggleButton({ isStreaming, previewVisible, onToggle, tit
       title={isStreaming ? t("i18n.previewAfterStreaming") : title}
       className={["markdown-code-action", previewVisible ? "is-active" : ""].filter(Boolean).join(" ")}
     >
-      {previewVisible ? t("i18n.source") : previewLabel ?? t("i18n.preview")}
+      {previewVisible ? t("i18n.source") : (previewLabel ?? t("i18n.preview"))}
     </button>
   );
 }
@@ -282,7 +304,15 @@ export function SvgDownloadButton({ onClick }: { onClick: () => void }) {
   );
 }
 
-export function PreviewFrame({ lang, actions, children }: { lang: string; actions: ReactNode; children: ReactNode }) {
+export function PreviewFrame({
+  lang,
+  actions,
+  children,
+}: {
+  lang: string;
+  actions: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <div className="markdown-code-block" dir="ltr">
       <div className="markdown-code-header">
@@ -294,7 +324,12 @@ export function PreviewFrame({ lang, actions, children }: { lang: string; action
   );
 }
 
-export function DiagramZoomDialog({ title, label, onClose, children }: {
+export function DiagramZoomDialog({
+  title,
+  label,
+  onClose,
+  children,
+}: {
   title: string;
   label: string;
   onClose: () => void;
@@ -346,7 +381,16 @@ export function DiagramZoomDialog({ title, label, onClose, children }: {
                 title={t("i18n.zoomOut")}
                 aria-label={t("i18n.zoomOut")}
               >
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                <svg
+                  width="13"
+                  height="13"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  aria-hidden="true"
+                >
                   <path d="M5 12h14" />
                 </svg>
               </button>
@@ -358,7 +402,16 @@ export function DiagramZoomDialog({ title, label, onClose, children }: {
                 title={t("i18n.zoomIn")}
                 aria-label={t("i18n.zoomIn")}
               >
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                <svg
+                  width="13"
+                  height="13"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  aria-hidden="true"
+                >
                   <path d="M12 5v14M5 12h14" />
                 </svg>
               </button>
@@ -370,7 +423,17 @@ export function DiagramZoomDialog({ title, label, onClose, children }: {
               title={t("i18n.fitToWidth")}
               aria-label={t("i18n.fitToWidth")}
             >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <svg
+                width="13"
+                height="13"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
                 <path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5" />
               </svg>
             </button>
@@ -381,7 +444,16 @@ export function DiagramZoomDialog({ title, label, onClose, children }: {
               title={t("i18n.close")}
               aria-label={t("i18n.close")}
             >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              <svg
+                width="13"
+                height="13"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                aria-hidden="true"
+              >
                 <path d="M6 6l12 12M18 6 6 18" />
               </svg>
             </button>
@@ -424,7 +496,7 @@ type CodeLinesProps = Parameters<NonNullable<SyntaxHighlighterProps["renderer"]>
 
 /**
  * A fence's lines, each a row of its number and its text (`.markdown-code-line`
- * in app/globals.css): long lines wrap, as in pi's TUI, and a wrapped line goes
+ * in app/globals.css): long lines wrap, as in Claude Code's terminal UI, and a wrapped line goes
  * on under its own text, never under the number. The text keeps the row's own
  * classes, which color the later lines of a token that spans several (a block
  * comment).
@@ -432,10 +504,15 @@ type CodeLinesProps = Parameters<NonNullable<SyntaxHighlighterProps["renderer"]>
 function renderCodeLines({ rows, stylesheet, useInlineStyles }: CodeLinesProps) {
   return rows.map((row, index) => {
     const children = row.children ?? [];
-    const number = children[0]?.properties?.className.includes("react-syntax-highlighter-line-number") ? children[0] : null;
+    const number = children[0]?.properties?.className.includes("react-syntax-highlighter-line-number")
+      ? children[0]
+      : null;
     const text = {
       ...row,
-      properties: { ...row.properties, className: [...(row.properties?.className ?? []), "markdown-code-line-text"] },
+      properties: {
+        ...row.properties,
+        className: [...(row.properties?.className ?? []), "markdown-code-line-text"],
+      },
       children: number ? children.slice(1) : children,
     };
     return (
@@ -485,7 +562,9 @@ function StreamingCodeChunks({ code }: { code: string }) {
   const tail = code.slice(start);
   return (
     <>
-      {pieces.map((text, index) => <FrozenCodeChunk key={index} text={text} />)}
+      {pieces.map((text, index) => (
+        <FrozenCodeChunk key={index} text={text} />
+      ))}
       <span className="markdown-code-stream-chunk">{tail}</span>
     </>
   );
@@ -520,16 +599,21 @@ export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isS
   const copy = () => {
     // A refused copy is silent: no "Copied", and the rejection is handled
     // so it never surfaces as an unhandled one (lib/clipboard.ts).
-    copyText(code).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    }, () => {});
+    copyText(code).then(
+      () => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+      },
+      () => {},
+    );
   };
 
   return (
     <div className="markdown-code-block" dir="ltr">
       <div ref={headerRef} className={`markdown-code-header${open ? "" : " is-folded"}`}>
-        {isStreaming ? <span className="markdown-code-lang">{lang || "text"}</span> : (
+        {isStreaming ? (
+          <span className="markdown-code-lang">{lang || "text"}</span>
+        ) : (
           <button
             type="button"
             className="markdown-code-lang markdown-code-fold"
@@ -540,7 +624,17 @@ export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isS
               setOpen(!open);
             }}
           >
-            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <svg
+              width="12"
+              height="12"
+              viewBox="0 0 12 12"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
               <polyline points="4 2.5 7.5 6 4 9.5" />
             </svg>
             {lang || "text"}
@@ -548,10 +642,7 @@ export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isS
         )}
         <div className="markdown-code-actions">
           {headerAction}
-          <button
-            onClick={copy}
-            className="markdown-code-action"
-          >
+          <button onClick={copy} className="markdown-code-action">
             {copied ? t("i18n.copied") : t("i18n.copy")}
           </button>
         </div>
@@ -568,7 +659,9 @@ export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isS
             backgroundColor: "color-mix(in srgb, var(--bg) 92%, var(--bg-panel))",
           }}
         >
-          <code style={{ fontFamily: "var(--font-mono)" }}><StreamingCodeChunks code={code} /></code>
+          <code style={{ fontFamily: "var(--font-mono)" }}>
+            <StreamingCodeChunks code={code} />
+          </code>
         </pre>
       ) : (
         <SyntaxHighlighter

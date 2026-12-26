@@ -4,7 +4,9 @@ import type { ImageContent } from "./types";
 export function inlineImageData(image: ImageContent): { data: string; mimeType: string } | null {
   if ("source" in image) {
     const { source } = image;
-    return source.type === "base64" && typeof source.data === "string" && typeof source.media_type === "string"
+    return source.type === "base64" &&
+      typeof source.data === "string" &&
+      typeof source.media_type === "string"
       ? { data: source.data, mimeType: source.media_type }
       : null;
   }
@@ -16,7 +18,7 @@ export function inlineImageData(image: ImageContent): { data: string; mimeType: 
 /** How many bytes a base64 string decodes to. */
 export function base64DecodedBytes(data: string): number {
   const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
-  return Math.max(0, Math.floor(data.length * 3 / 4) - padding);
+  return Math.max(0, Math.floor((data.length * 3) / 4) - padding);
 }
 
 /** The `src` an `<img>` shows the image from: its inline data as a data URL, or its URL. */

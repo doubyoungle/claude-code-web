@@ -8,12 +8,9 @@ interface LocalFileClickEvent {
 }
 
 export function shouldOpenLocalFileInApp(event: LocalFileClickEvent): boolean {
-  // Browsers block file:// navigation from Pi Web's HTTP origin, so the
+  // Browsers block file:// navigation from Claude Web's HTTP origin, so the
   // platform primary modifier must use the same in-app preview as a plain click.
-  return !event.defaultPrevented
-    && event.button === 0
-    && !event.shiftKey
-    && !event.altKey;
+  return !event.defaultPrevented && event.button === 0 && !event.shiftKey && !event.altKey;
 }
 
 function safeDecode(value: string): string {
@@ -46,7 +43,7 @@ const SHELL_DRIVE_PATH = /^\/(?:mnt\/|cygdrive\/)?([a-zA-Z])(?:\/(.*))?$/;
 
 /**
  * Rewrite a shell-style drive path (`/d/work`, `/mnt/d/work`, `/cygdrive/d/work`)
- * to the slash form `D:/work`, matching what pi does to the paths its bash tool
+ * to the slash form `D:/work`, matching what Claude Code does to the paths its bash tool
  * reports (`normalizeWindowsShellPath`).
  *
  * `windowsShellPath()` in `lib/http-dispatcher.ts` is the server-side twin: same
@@ -211,7 +208,12 @@ export function resolveLocalFileLink(
 
   if (lowerHref.startsWith("/api/") || lowerHref.startsWith("/_next/")) return null;
   if (!isBackslashUncPath && normalizedHref.startsWith("//")) return null;
-  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/i.test(normalizedHref) && !lowerHref.startsWith("file:") && !/^[a-zA-Z]:\//.test(normalizedHref) && !isBareFileLineHref(normalizedHref)) {
+  if (
+    /^[a-zA-Z][a-zA-Z0-9+.-]*:/i.test(normalizedHref) &&
+    !lowerHref.startsWith("file:") &&
+    !/^[a-zA-Z]:\//.test(normalizedHref) &&
+    !isBareFileLineHref(normalizedHref)
+  ) {
     return null;
   }
 
@@ -257,7 +259,7 @@ export function resolveLocalFilePath(filePath: string | undefined, baseDir?: str
   if (!filePath) return null;
 
   const windowsStyle = isWindowsPath(filePath) || isWindowsPath(baseDir);
-  const normalizeSlashes = (value: string) => windowsStyle ? value.replace(/\\/g, "/") : value;
+  const normalizeSlashes = (value: string) => (windowsStyle ? value.replace(/\\/g, "/") : value);
   const normalizedPath = normalizeSlashes(filePath);
   const normalizedBase = baseDir ? normalizeSlashes(baseDir).replace(/\/+$/, "") : undefined;
 
@@ -271,8 +273,9 @@ export function resolveLocalFilePath(filePath: string | undefined, baseDir?: str
   if (isDriveAbsolute || isUncAbsolute || shellDrivePath !== normalizedPath) {
     candidate = shellDrivePath;
   } else if (normalizedPath.startsWith("/")) {
-    const windowsRoot = normalizedBase?.match(/^([a-zA-Z]:)(?:\/|$)/)?.[1]
-      ?? normalizedBase?.match(/^(\/\/[^/]+\/[^/]+)(?:\/|$)/)?.[1];
+    const windowsRoot =
+      normalizedBase?.match(/^([a-zA-Z]:)(?:\/|$)/)?.[1] ??
+      normalizedBase?.match(/^(\/\/[^/]+\/[^/]+)(?:\/|$)/)?.[1];
     candidate = windowsRoot ? `${windowsRoot}${normalizedPath}` : normalizedPath;
   } else {
     if (!normalizedBase) return null;

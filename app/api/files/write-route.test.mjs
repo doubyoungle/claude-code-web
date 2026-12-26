@@ -6,14 +6,10 @@ import path from "node:path";
 import test from "node:test";
 import { createJiti } from "jiti";
 
-const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-write-route-")));
-const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
-const previousRoots = globalThis.__piAllowedRootsCache;
-process.env.PI_CODING_AGENT_DIR = path.join(base, "agent");
+const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "claude-web-write-route-")));
+const previousRoots = globalThis.__claudeWebAllowedRootsCache;
 test.after(() => {
-  if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
-  else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
-  globalThis.__piAllowedRootsCache = previousRoots;
+  globalThis.__claudeWebAllowedRootsCache = previousRoots;
   fs.rmSync(base, { recursive: true, force: true });
 });
 
@@ -27,7 +23,7 @@ const sha256 = (value) => crypto.createHash("sha256").update(value).digest("hex"
 function fixture() {
   const root = fs.mkdtempSync(path.join(base, "project-"));
   fs.writeFileSync(path.join(root, "config.yaml"), "a: 1\r\nb: 2\r\n");
-  globalThis.__piAllowedRootsCache = { roots: new Set([root]), expiresAt: Date.now() + 60_000 };
+  globalThis.__claudeWebAllowedRootsCache = { roots: new Set([root]), expiresAt: Date.now() + 60_000 };
   return root;
 }
 
@@ -37,19 +33,25 @@ function params(encoded) {
 
 async function read(target) {
   const encoded = encodeFilePathForApi(target);
-  const response = await GET(new NextRequest(`http://localhost/api/files/${encoded}?type=read`, {
-    headers: { host: "localhost" },
-  }), params(encoded));
+  const response = await GET(
+    new NextRequest(`http://localhost/api/files/${encoded}?type=read`, {
+      headers: { host: "localhost" },
+    }),
+    params(encoded),
+  );
   return response.json();
 }
 
 async function write(target, body) {
   const encoded = encodeFilePathForApi(target);
-  const response = await POST(new NextRequest(`http://localhost/api/files/${encoded}?type=write`, {
-    method: "POST",
-    headers: { host: "localhost", "content-type": "application/json" },
-    body: JSON.stringify(body),
-  }), params(encoded));
+  const response = await POST(
+    new NextRequest(`http://localhost/api/files/${encoded}?type=write`, {
+      method: "POST",
+      headers: { host: "localhost", "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+    params(encoded),
+  );
   return { status: response.status, data: await response.json() };
 }
 
@@ -105,7 +107,10 @@ test("a save only replaces an existing regular file inside the roots", async () 
 test("a read says why a file is not editable", async () => {
   const root = fixture();
   fs.writeFileSync(path.join(root, "mixed.txt"), "a\r\nb\n");
-  assert.deepEqual((await read(path.join(root, "mixed.txt"))).edit, { editable: false, reason: "lineEndings" });
+  assert.deepEqual((await read(path.join(root, "mixed.txt"))).edit, {
+    editable: false,
+    reason: "lineEndings",
+  });
   fs.writeFileSync(path.join(root, "latin1.txt"), Buffer.from([0x63, 0x61, 0x66, 0xe9]));
   assert.deepEqual((await read(path.join(root, "latin1.txt"))).edit, { editable: false, reason: "encoding" });
   fs.writeFileSync(path.join(root, "big.txt"), "x".repeat(300 * 1024));
@@ -119,36 +124,44 @@ test("a save refuses a malformed body", async () => {
   assert.equal((await write(file, { text: "x", base: "nope" })).status, 400);
 });
 
-test("a folder replaced by a link while the save waits sends nothing outside the roots", { skip: process.platform === "win32" }, async () => {
-  const { withFileMutationQueue } = await jiti.import("@earendil-works/pi-coding-agent");
-  const root = fixture();
-  fs.mkdirSync(path.join(root, "sub"));
-  const file = path.join(root, "sub", "a.txt");
-  fs.writeFileSync(file, "same\n");
-  // Outside the roots, a file with the very same bytes: the hash alone would pass.
-  const outside = fs.mkdtempSync(path.join(base, "outside-"));
-  fs.writeFileSync(path.join(outside, "a.txt"), "same\n");
+test(
+  "a folder replaced by a link while the save waits sends nothing outside the roots",
+  { skip: process.platform === "win32" },
+  async () => {
+    const { withFileMutationQueue } = await jiti.import("../../../lib/text-edit-write.ts");
+    const root = fixture();
+    fs.mkdirSync(path.join(root, "sub"));
+    const file = path.join(root, "sub", "a.txt");
+    fs.writeFileSync(file, "same\n");
+    // Outside the roots, a file with the very same bytes: the hash alone would pass.
+    const outside = fs.mkdtempSync(path.join(base, "outside-"));
+    fs.writeFileSync(path.join(outside, "a.txt"), "same\n");
 
-  let release;
-  const held = new Promise((resolve) => { release = resolve; });
-  let entered;
-  const holding = new Promise((resolve) => { entered = resolve; });
-  const holder = withFileMutationQueue(file, async () => {
-    entered();
-    await held;
-  });
-  await holding;
+    let release;
+    const held = new Promise((resolve) => {
+      release = resolve;
+    });
+    let entered;
+    const holding = new Promise((resolve) => {
+      entered = resolve;
+    });
+    const holder = withFileMutationQueue(file, async () => {
+      entered();
+      await held;
+    });
+    await holding;
 
-  const saving = write(file, { text: "mine\n", base: sha256("same\n") });
-  // Give the save time to reach the queue behind the holder.
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  fs.renameSync(path.join(root, "sub"), path.join(root, "sub-old"));
-  fs.symlinkSync(outside, path.join(root, "sub"));
-  release();
-  await holder;
+    const saving = write(file, { text: "mine\n", base: sha256("same\n") });
+    // Give the save time to reach the queue behind the holder.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    fs.renameSync(path.join(root, "sub"), path.join(root, "sub-old"));
+    fs.symlinkSync(outside, path.join(root, "sub"));
+    release();
+    await holder;
 
-  const saved = await saving;
-  assert.notEqual(saved.status, 200);
-  assert.equal(fs.readFileSync(path.join(outside, "a.txt"), "utf8"), "same\n");
-  assert.equal(fs.readFileSync(path.join(root, "sub-old", "a.txt"), "utf8"), "same\n");
-});
+    const saved = await saving;
+    assert.notEqual(saved.status, 200);
+    assert.equal(fs.readFileSync(path.join(outside, "a.txt"), "utf8"), "same\n");
+    assert.equal(fs.readFileSync(path.join(root, "sub-old", "a.txt"), "utf8"), "same\n");
+  },
+);

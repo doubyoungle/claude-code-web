@@ -33,9 +33,6 @@ export function wrapsByDefault(filePath?: string): boolean {
   return PROSE_EXTENSIONS.has(ext);
 }
 
-export function resolveInitialWrapLines(
-  initialState?: { wrapLines?: boolean },
-  filePath?: string,
-): boolean {
+export function resolveInitialWrapLines(initialState?: { wrapLines?: boolean }, filePath?: string): boolean {
   return initialState?.wrapLines ?? wrapsByDefault(filePath);
 }

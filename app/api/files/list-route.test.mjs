@@ -7,9 +7,8 @@ import test from "node:test";
 import { NextRequest } from "next/server.js";
 import { createJiti } from "jiti";
 
-const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-files-route-")));
+const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "claude-web-files-route-")));
 fs.writeFileSync(path.join(root, "gitconfig"), "");
-process.env.PI_CODING_AGENT_DIR = path.join(root, "agent");
 process.env.GIT_CONFIG_NOSYSTEM = "1";
 process.env.GIT_CONFIG_GLOBAL = path.join(root, "gitconfig");
 process.env.XDG_CONFIG_HOME = path.join(root, "xdg");
@@ -32,10 +31,9 @@ function write(filePath, content = "") {
 
 function request(filePath, type) {
   const segments = filePath.replace(/\\/g, "/").split("/").filter(Boolean);
-  return GET(
-    new NextRequest(`http://localhost/api/files/x?type=${type}`),
-    { params: Promise.resolve({ path: segments }) },
-  );
+  return GET(new NextRequest(`http://localhost/api/files/x?type=${type}`), {
+    params: Promise.resolve({ path: segments }),
+  });
 }
 
 async function listNames(dir) {
@@ -98,6 +96,9 @@ test("hidden=1 also lists ignored and name-list entries with their reason, never
   const plainEntries = (await plainResponse.json()).entries;
   assert.deepEqual(
     plainEntries.map(({ name, hidden }) => ({ name, hidden })),
-    [{ name: "node_modules", hidden: "excluded" }, { name: "src", hidden: undefined }],
+    [
+      { name: "node_modules", hidden: "excluded" },
+      { name: "src", hidden: undefined },
+    ],
   );
 });

@@ -14,7 +14,7 @@ import { getBrowserStorage } from "./browser-storage";
  * Stored in localStorage; best-effort (silently ignored when unavailable).
  */
 
-const STORAGE_KEY = "pi-web:last-open-by-workspace";
+const STORAGE_KEY = "claude-web:last-open-by-workspace";
 
 interface StorageLike {
   getItem(key: string): string | null;
@@ -32,7 +32,7 @@ export function readWorkspaceMap(
   try {
     const parsed: unknown = JSON.parse(raw);
     return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
-      ? parsed as Record<string, string | undefined>
+      ? (parsed as Record<string, string | undefined>)
       : {};
   } catch {
     return {};
@@ -68,10 +68,7 @@ export function setLastOpenSession(
   }
 }
 
-export function clearLastOpen(
-  workspaceKey: string,
-  storage: StorageLike | null = getBrowserStorage(),
-): void {
+export function clearLastOpen(workspaceKey: string, storage: StorageLike | null = getBrowserStorage()): void {
   if (!storage) return;
   try {
     const map = readWorkspaceMap(storage, STORAGE_KEY);

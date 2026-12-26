@@ -1,14 +1,7 @@
-import { isValidLivenessHolder } from "./session-liveness";
 import { describeStreamClient, type StreamClient } from "./stream-client";
 
 /**
- * Open terminal and file-watch event streams with the page that opened them, for the Debug
- * panel's connected pages; an agent's own streams are listed by lib/agent-event-stream.ts. Each
- * takes a connection of the browser's HTTP/1.1 pool, so the panel counts them per page with the
- * agent's. Labels only, as there: nothing decides access by them. Server only.
- *
- * Route handlers are bundled into separate module graphs, each with its own copy of this module
- * (see lib/file-watch-registry.ts): Symbol.for + globalThis shares one registry.
+ * Open terminal and file-watch event streams with the page that opened them.
  */
 
 export type PageStreamKind = "terminal" | "file-watch";
@@ -19,7 +12,8 @@ export interface PageStreamLabel extends StreamClient {
   holder: string | null;
 }
 
-const PAGE_STREAM_REGISTRY: symbol = Symbol.for("pi-web:page-streams");
+const PAGE_STREAM_REGISTRY: symbol = Symbol.for("claude-web:page-streams");
+const LIVENESS_HOLDER_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 function pageStreams(): Set<PageStreamLabel> {
   const store = globalThis as Record<symbol, unknown>;
@@ -33,7 +27,11 @@ function pageStreams(): Set<PageStreamLabel> {
 /** The stream's page and client, from its request's `?holder=` and headers. */
 export function pageStreamLabel(kind: PageStreamKind, request: Request): PageStreamLabel {
   const holder = new URL(request.url).searchParams.get("holder");
-  return { kind, holder: isValidLivenessHolder(holder) ? holder : null, ...describeStreamClient(request.headers) };
+  return {
+    kind,
+    holder: typeof holder === "string" && LIVENESS_HOLDER_PATTERN.test(holder) ? holder : null,
+    ...describeStreamClient(request.headers),
+  };
 }
 
 /** Lists one open stream until the returned release runs; releasing again does nothing. */

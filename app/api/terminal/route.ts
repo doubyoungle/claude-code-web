@@ -11,7 +11,7 @@ export const runtime = "nodejs";
 
 export async function POST(req: Request) {
   try {
-    const body = await req.json() as { id?: unknown; cwd?: unknown; cols?: unknown; rows?: unknown };
+    const body = (await req.json()) as { id?: unknown; cwd?: unknown; cols?: unknown; rows?: unknown };
     if (body.id !== undefined && (typeof body.id !== "string" || !/^[a-f0-9]{32}$/.test(body.id))) {
       return NextResponse.json({ error: "Invalid terminal id" }, { status: 400 });
     }
@@ -23,10 +23,11 @@ export async function POST(req: Request) {
     try {
       cwdStat = await stat(cwd);
     } catch (error) {
-      // A project folder deleted or moved outside pi-web: the typed refusal the
+      // A project folder deleted or moved outside claude-web: the typed refusal the
       // other routes give, not a 500 with the OS error text (#1422).
       const code = (error as NodeJS.ErrnoException).code;
-      if (code === "ENOENT" || code === "ENOTDIR") return NextResponse.json(cwdMissingBody(cwd), { status: 400 });
+      if (code === "ENOENT" || code === "ENOTDIR")
+        return NextResponse.json(cwdMissingBody(cwd), { status: 400 });
       throw error;
     }
     if (!cwdStat.isDirectory()) {

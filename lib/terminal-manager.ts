@@ -1,12 +1,10 @@
 import { randomUUID } from "crypto";
-import { execFile } from "child_process";
+import { execFile, execFileSync } from "child_process";
 import { readFile } from "fs/promises";
 import { homedir } from "os";
 import type { IPty } from "node-pty";
-import { getPowerShellConfig } from "@earendil-works/pi-coding-agent";
 import { samePath } from "./paths";
 import { sanitizeProjectCommandEnvironment } from "./project-command-env";
-import type { DebugServerGlobal } from "./debug-types";
 
 export type TerminalEvent =
   | { type: "output"; data: string; offset: number; reset?: boolean }
@@ -33,7 +31,7 @@ interface TerminalRecord {
 }
 
 declare global {
-  var __piWebTerminals: Map<string, TerminalRecord> | undefined;
+  var __claudeWebTerminals: Map<string, TerminalRecord> | undefined;
 }
 
 // ponytail: bounded replay; use terminal serialization if full-screen snapshots become necessary.
@@ -60,7 +58,9 @@ async function runsForegroundProgram(shellPid: number): Promise<boolean> {
     // Not Linux.
   }
   return new Promise((resolve) => {
-    execFile("ps", ["-o", "tpgid=", "-p", String(shellPid)], { timeout: 5000 }, (error, stdout) => resolve(!error && foreign(Number(stdout.trim()))));
+    execFile("ps", ["-o", "tpgid=", "-p", String(shellPid)], { timeout: 5000 }, (error, stdout) =>
+      resolve(!error && foreign(Number(stdout.trim()))),
+    );
   });
 }
 
@@ -68,16 +68,16 @@ async function runsForegroundProgram(shellPid: number): Promise<boolean> {
 export const terminalChecks = { runsForegroundProgram };
 
 function registry(): Map<string, TerminalRecord> {
-  if (!globalThis.__piWebTerminals) {
-    globalThis.__piWebTerminals = new Map();
+  if (!globalThis.__claudeWebTerminals) {
+    globalThis.__claudeWebTerminals = new Map();
     const shutdown = () => {
-      for (const id of globalThis.__piWebTerminals!.keys()) killTerminal(id, true);
+      for (const id of globalThis.__claudeWebTerminals!.keys()) killTerminal(id, true);
     };
     process.once("exit", shutdown);
     process.once("SIGINT", shutdown);
     process.once("SIGTERM", shutdown);
   }
-  return globalThis.__piWebTerminals;
+  return globalThis.__claudeWebTerminals;
 }
 
 /**
@@ -103,13 +103,26 @@ export function shellEnvironment(
 }
 
 /**
- * A new terminal's shell. Windows: PowerShell as pi's `powershell` tool resolves it (PowerShell 7,
+ * A new terminal's shell. Windows: PowerShell as Claude Code's `powershell` tool resolves it (PowerShell 7,
  * then Windows PowerShell; `where` keeps a Store install's WindowsApps alias), else ComSpec / cmd.
  */
+function resolveWindowsPowerShell(): { shell: string } {
+  for (const name of ["pwsh.exe", "powershell.exe"]) {
+    try {
+      const found = execFileSync("where", [name], { encoding: "utf8", timeout: 3000, windowsHide: true })
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .find(Boolean);
+      if (found) return { shell: found };
+    } catch {}
+  }
+  throw new Error("PowerShell was not found");
+}
+
 export function terminalShell(
   platform: NodeJS.Platform = process.platform,
   env: NodeJS.ProcessEnv = process.env,
-  powerShell: () => { shell: string } = getPowerShellConfig,
+  powerShell: () => { shell: string } = resolveWindowsPowerShell,
 ): { file: string; args: string[] } {
   if (platform !== "win32") return { file: env.SHELL || "/bin/sh", args: ["-l"] };
   try {
@@ -137,7 +150,7 @@ function scheduleCleanup(id: string, record: TerminalRecord): void {
 async function expire(id: string, record: TerminalRecord): Promise<void> {
   record.cleanupTimer = null;
   record.cleanupAt = null;
-  const busy = !record.exited && await terminalChecks.runsForegroundProgram(record.pty.pid);
+  const busy = !record.exited && (await terminalChecks.runsForegroundProgram(record.pty.pid));
   // A stream may have come back, or the terminal been closed, while the check ran.
   if (record.listeners.size || record.cleanupTimer || registry().get(id) !== record) return;
   if (busy) scheduleCleanup(id, record);
@@ -162,10 +175,10 @@ export function createTerminal(cwd: string, cols: number, rows: number, id: stri
   } catch (error) {
     throw new Error(
       `Cannot load the node-pty native terminal module for ${process.platform}-${process.arch}. ` +
-      "The binary may be missing or incompatible. In the pi-web installation directory " +
-      "(the npx cache directory when using npx), run: npm rebuild node-pty --build-from-source --ignore-scripts=false --foreground-scripts. " +
-      "On Debian/Ubuntu, install build tools first: sudo apt-get install -y python3 build-essential. " +
-      `Then restart pi-web. Original error: ${error instanceof Error ? error.message : String(error)}`,
+        "The binary may be missing or incompatible. In the Claude Web installation directory " +
+        "(the npx cache directory when using npx), run: npm rebuild node-pty --build-from-source --ignore-scripts=false --foreground-scripts. " +
+        "On Debian/Ubuntu, install build tools first: sudo apt-get install -y python3 build-essential. " +
+        `Then restart Claude Web. Original error: ${error instanceof Error ? error.message : String(error)}`,
       { cause: error },
     );
   }
@@ -224,9 +237,17 @@ export function getTerminalCwd(id: string): string | undefined {
  * the process handlers, and nothing here touches a timer or a stream. A record from before a hot
  * reload has no `cleanupAt` and adds no deadline.
  */
-export function getTerminalStats(now = Date.now()): DebugServerGlobal["terminals"] {
-  const stats: DebugServerGlobal["terminals"] = { count: 0, listeners: 0, detached: 0, exited: 0, nextCleanupAt: null };
-  const terminals = globalThis.__piWebTerminals;
+export interface TerminalStats {
+  count: number;
+  listeners: number;
+  detached: number;
+  exited: number;
+  nextCleanupAt: number | null;
+}
+
+export function getTerminalStats(now = Date.now()): TerminalStats {
+  const stats: TerminalStats = { count: 0, listeners: 0, detached: 0, exited: 0, nextCleanupAt: null };
+  const terminals = globalThis.__claudeWebTerminals;
   if (!(terminals instanceof Map)) return stats;
   for (const record of terminals.values()) {
     const listeners = record.listeners?.size ?? 0;
@@ -247,7 +268,12 @@ export function subscribeTerminal(
   id: string,
   listener: TerminalListener,
   after?: number,
-): { output: Extract<TerminalEvent, { type: "output" }>; exited: boolean; exitCode: number | null; unsubscribe: () => void } | null {
+): {
+  output: Extract<TerminalEvent, { type: "output" }>;
+  exited: boolean;
+  exitCode: number | null;
+  unsubscribe: () => void;
+} | null {
   const record = registry().get(id);
   if (!record) return null;
   record.listeners.add(listener);

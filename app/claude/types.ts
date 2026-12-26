@@ -1,0 +1,43 @@
+export type ClaudeTool = {
+  id: string;
+  name: string;
+  input: Record<string, unknown>;
+  status: "running" | "done" | "error" | "denied" | "pending";
+  output?: string;
+  children?: ClaudeTool[];
+  agent?: {
+    id: string;
+    progress?: string;
+    status: "running" | "completed" | "failed" | "stopped" | "paused";
+    calls?: number;
+    tokens?: number;
+    duration?: number;
+    type?: string;
+    depth?: number;
+    lastTool?: string;
+    background?: boolean;
+    runId?: string;
+    error?: string;
+  };
+};
+
+export type ClaudeApproval = {
+  requestId: string;
+  tool: ClaudeTool;
+  cwd: string;
+};
+
+export type ClaudeAttachment = {
+  name: string;
+  mimeType: "image/png" | "image/jpeg" | "image/webp" | "image/gif" | "text/plain" | "application/pdf";
+  data: string;
+};
+
+export type Message = {
+  uuid?: string;
+  role: string;
+  text: string;
+  tool?: ClaudeTool;
+  attachments?: ClaudeAttachment[];
+  attachmentsUnavailable?: boolean;
+};

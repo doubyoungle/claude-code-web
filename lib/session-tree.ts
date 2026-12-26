@@ -22,7 +22,12 @@
  */
 
 import { getSessionFamily, listSessionFamilies, type SessionFamily } from "./session-family";
-import { storedProjectName, type ProjectMovePosition, type SessionUiFamilyState, type SessionUiState } from "./session-ui-state-shared";
+import {
+  storedProjectName,
+  type ProjectMovePosition,
+  type SessionUiFamilyState,
+  type SessionUiState,
+} from "./session-ui-state-shared";
 import type { SessionInfo } from "./types";
 import { workspaceKeyOf } from "./workspace-memory";
 
@@ -33,8 +38,17 @@ export type SidebarListMode = "projects" | "recent";
 export type RecentSection = "today" | "yesterday" | "week" | "earlier";
 export const RECENT_SECTIONS: readonly RecentSection[] = ["today", "yesterday", "week", "earlier"];
 export type SidebarRowKind =
-  | "pinned-header" | "session" | "pinned-more" | "group" | "group-more" | "group-empty"
-  | "recent-header" | "spacer" | "footer-open" | "footer-archived" | "archive-group";
+  | "pinned-header"
+  | "session"
+  | "pinned-more"
+  | "group"
+  | "group-more"
+  | "group-empty"
+  | "recent-header"
+  | "spacer"
+  | "footer-open"
+  | "footer-archived"
+  | "archive-group";
 
 /**
  * The sidebar's two row sizes, app/globals.css's --row-height and
@@ -46,8 +60,26 @@ export const ROW_SIZES: Record<SidebarLayout, { regular: number; compact: number
   mobile: { regular: 44, compact: 36 },
 };
 
-function rowHeightsFor({ regular, compact }: { regular: number; compact: number }): Record<SidebarRowKind, number> {
-  return { "pinned-header": regular, session: regular, "pinned-more": compact, group: regular, "group-more": compact, "group-empty": regular, "recent-header": regular, spacer: 8, "footer-open": regular, "footer-archived": regular, "archive-group": regular };
+function rowHeightsFor({
+  regular,
+  compact,
+}: {
+  regular: number;
+  compact: number;
+}): Record<SidebarRowKind, number> {
+  return {
+    "pinned-header": regular,
+    session: regular,
+    "pinned-more": compact,
+    group: regular,
+    "group-more": compact,
+    "group-empty": regular,
+    "recent-header": regular,
+    spacer: 8,
+    "footer-open": regular,
+    "footer-archived": regular,
+    "archive-group": regular,
+  };
 }
 
 /**
@@ -72,22 +104,82 @@ export const PINNED_MORE_KEY = "pinned";
  * `name` is what the sidebar shows: the user's display name for the project
  * (`customName`, from its group menu's Rename…), else its folder's name.
  */
-export interface SidebarProject { key: string; root: string; name: string; customName: string | null; pinned: boolean; current: boolean }
-export interface SidebarFamilyStatus { running: boolean; awaiting: boolean; unread: boolean; selected: boolean; transient: boolean }
+export interface SidebarProject {
+  key: string;
+  root: string;
+  name: string;
+  customName: string | null;
+  pinned: boolean;
+  current: boolean;
+}
+export interface SidebarFamilyStatus {
+  running: boolean;
+  awaiting: boolean;
+  unread: boolean;
+  selected: boolean;
+  transient: boolean;
+}
 /** Where a session row is: the pinned section, its project's group, the recent list, the archive view. */
 export type SessionRowContext = "pinned" | "group" | "recent" | "archive";
 
 // A folded header's counts follow its rows' right column: a family awaiting
 // input counts as awaiting, not running.
 export type SidebarRow =
-  | { kind: "pinned-header"; key: "pinned-header"; count: number; collapsed: boolean; running: number; awaiting: number; unread: number }
-  | { kind: "session"; key: string; family: SessionFamily; context: SessionRowContext; project: SidebarProject; status: SidebarFamilyStatus }
+  | {
+      kind: "pinned-header";
+      key: "pinned-header";
+      count: number;
+      collapsed: boolean;
+      running: number;
+      awaiting: number;
+      unread: number;
+    }
+  | {
+      kind: "session";
+      key: string;
+      family: SessionFamily;
+      context: SessionRowContext;
+      project: SidebarProject;
+      status: SidebarFamilyStatus;
+    }
   | { kind: "pinned-more"; key: "pinned-more"; hidden: number; canShowLess: boolean; nextShown: number }
-  | { kind: "group"; key: string; project: SidebarProject; expanded: boolean; running: number; awaiting: number; unread: number }
-  | { kind: "group-more"; key: string; projectKey: string; hidden: number; canShowLess: boolean; nextShown: number }
+  | {
+      kind: "group";
+      key: string;
+      project: SidebarProject;
+      expanded: boolean;
+      running: number;
+      awaiting: number;
+      unread: number;
+    }
+  | {
+      kind: "group-more";
+      key: string;
+      projectKey: string;
+      hidden: number;
+      canShowLess: boolean;
+      nextShown: number;
+    }
   | { kind: "group-empty"; key: string; project: SidebarProject }
-  | { kind: "recent-header"; key: `recent:${RecentSection}`; section: RecentSection; count: number; collapsed: boolean; running: number; awaiting: number; unread: number }
-  | { kind: "spacer"; key: "top-spacer" | "pinned-spacer" | "footer-spacer" | `group-spacer:${string}` | `recent-spacer:${RecentSection}` }
+  | {
+      kind: "recent-header";
+      key: `recent:${RecentSection}`;
+      section: RecentSection;
+      count: number;
+      collapsed: boolean;
+      running: number;
+      awaiting: number;
+      unread: number;
+    }
+  | {
+      kind: "spacer";
+      key:
+        | "top-spacer"
+        | "pinned-spacer"
+        | "footer-spacer"
+        | `group-spacer:${string}`
+        | `recent-spacer:${RecentSection}`;
+    }
   | { kind: "footer-open"; key: "footer-open" }
   | { kind: "footer-archived"; key: "footer-archived"; count: number }
   | { kind: "archive-group"; key: string; project: SidebarProject; count: number; expanded: boolean };
@@ -148,7 +240,10 @@ export interface SessionTreeModel {
   projectKeysToRecord: string[];
 }
 
-type FamilyFlagsInput = Pick<SessionTreeInput, "uiState" | "runningIds" | "awaitingIds" | "unreadIds" | "selectedSessionId">;
+type FamilyFlagsInput = Pick<
+  SessionTreeInput,
+  "uiState" | "runningIds" | "awaitingIds" | "unreadIds" | "selectedSessionId"
+>;
 
 function familyEntry(state: SessionUiState, rootId: string): SessionUiFamilyState | undefined {
   // Session ids such as "constructor" must not resolve to Object.prototype members.
@@ -190,7 +285,11 @@ function isMember(family: SessionFamily, sessionId: string | null): boolean {
  * carries only stat metadata, so its time is not trusted to un-archive; an
  * unparsable root.modified likewise keeps the family archived.
  */
-export function isFamilyArchived(family: SessionFamily, state: SessionUiState, runningIds: ReadonlySet<string>): boolean {
+export function isFamilyArchived(
+  family: SessionFamily,
+  state: SessionUiState,
+  runningIds: ReadonlySet<string>,
+): boolean {
   const archivedAt = finiteNumber(familyEntry(state, family.root.id)?.archivedAt);
   if (archivedAt === null) return false;
   if (anyMemberIn(family, runningIds)) return false;
@@ -200,9 +299,15 @@ export function isFamilyArchived(family: SessionFamily, state: SessionUiState, r
 }
 
 /** pinnedAt set AND not isFamilyArchived. */
-export function isFamilyPinned(family: SessionFamily, state: SessionUiState, runningIds: ReadonlySet<string>): boolean {
-  return finiteNumber(familyEntry(state, family.root.id)?.pinnedAt) !== null
-    && !isFamilyArchived(family, state, runningIds);
+export function isFamilyPinned(
+  family: SessionFamily,
+  state: SessionUiState,
+  runningIds: ReadonlySet<string>,
+): boolean {
+  return (
+    finiteNumber(familyEntry(state, family.root.id)?.pinnedAt) !== null &&
+    !isFamilyArchived(family, state, runningIds)
+  );
 }
 
 /** Last path segment of a project root, for "/" and "\\" paths alike. */
@@ -215,7 +320,10 @@ export function projectNameOf(root: string): string {
 }
 
 /** Explicit choice wins; by default the current and pinned projects are open. */
-export function isGroupExpanded(project: SidebarProject, groupExpansion: Readonly<Record<string, boolean>>): boolean {
+export function isGroupExpanded(
+  project: SidebarProject,
+  groupExpansion: Readonly<Record<string, boolean>>,
+): boolean {
   if (Object.hasOwn(groupExpansion, project.key)) {
     const choice = groupExpansion[project.key];
     if (typeof choice === "boolean") return choice;
@@ -268,7 +376,10 @@ export function effectiveGroupExpansion(
  * for a choice made for every group at once). Returns `keptOpen` itself
  * when none of them was in it.
  */
-export function forgetKeptOpenGroups(keptOpen: ReadonlySet<string>, keys: readonly string[] | null): ReadonlySet<string> {
+export function forgetKeptOpenGroups(
+  keptOpen: ReadonlySet<string>,
+  keys: readonly string[] | null,
+): ReadonlySet<string> {
   if (keptOpen.size === 0) return keptOpen;
   if (keys === null) return new Set();
   if (!keys.some((key) => keptOpen.has(key))) return keptOpen;
@@ -332,10 +443,7 @@ function createProjectResolver(
       if (cached) return cached;
       const pinnedEntry = Object.hasOwn(uiState.projects, key) ? uiState.projects[key] : undefined;
       const current = currentProject !== null && currentProject.key === key;
-      const root = roots.get(key)
-        ?? (current ? currentProject.root : undefined)
-        ?? pinnedEntry?.root
-        ?? key;
+      const root = roots.get(key) ?? (current ? currentProject.root : undefined) ?? pinnedEntry?.root ?? key;
       const customName = storedProjectName(uiState, key) ?? null;
       const project: SidebarProject = {
         key,
@@ -415,7 +523,11 @@ export function shownMoreFor(moreShown: Readonly<Record<string, number>>, key: s
 }
 
 /** One "show more" click for `key`: the window its more row offers (`nextShown`). */
-export function showMoreFamilies(moreShown: Readonly<Record<string, number>>, key: string, nextShown: number): Record<string, number> {
+export function showMoreFamilies(
+  moreShown: Readonly<Record<string, number>>,
+  key: string,
+  nextShown: number,
+): Record<string, number> {
   return { ...moreShown, [key]: Math.max(shownMoreFor(moreShown, key), Math.floor(nextShown)) };
 }
 
@@ -430,7 +542,9 @@ export function forgetShownMoreOfFolded(
   choices: Readonly<Record<string, boolean>>,
   keys: readonly string[] | null,
 ): Record<string, number> {
-  const folded = (keys ?? Object.keys(choices)).filter((key) => choices[key] === false && Object.hasOwn(moreShown, key));
+  const folded = (keys ?? Object.keys(choices)).filter(
+    (key) => choices[key] === false && Object.hasOwn(moreShown, key),
+  );
   if (folded.length === 0) return moreShown as Record<string, number>;
   const next = { ...moreShown };
   for (const key of folded) delete next[key];
@@ -438,7 +552,10 @@ export function forgetShownMoreOfFolded(
 }
 
 /** "Show less": back to the base limit for `key`. */
-export function showLessFamilies(moreShown: Readonly<Record<string, number>>, key: string): Record<string, number> {
+export function showLessFamilies(
+  moreShown: Readonly<Record<string, number>>,
+  key: string,
+): Record<string, number> {
   if (!Object.hasOwn(moreShown, key)) return moreShown as Record<string, number>;
   const next = { ...moreShown };
   delete next[key];
@@ -466,7 +583,11 @@ function localDaysBefore(dayStart: number, days: number): number {
  * 7 days before today (yesterday apart), or earlier. An unparsable time is
  * earlier.
  */
-export function recentSectionOf(family: SessionFamily, runningIds: ReadonlySet<string>, today: number): RecentSection {
+export function recentSectionOf(
+  family: SessionFamily,
+  runningIds: ReadonlySet<string>,
+  today: number,
+): RecentSection {
   if (anyMemberIn(family, runningIds)) return "today";
   const time = timeOf(family.latestModified);
   if (time >= today) return "today";
@@ -480,7 +601,11 @@ export function recentSectionOf(family: SessionFamily, runningIds: ReadonlySet<s
  * "show less" would fold anything back (only rows "show more" revealed; the
  * running, unread or selected ones stay). Null when neither applies.
  */
-function moreRowState(total: number, visible: number, revealed: number): { hidden: number; canShowLess: boolean } | null {
+function moreRowState(
+  total: number,
+  visible: number,
+  revealed: number,
+): { hidden: number; canShowLess: boolean } | null {
   const hidden = total - visible;
   const canShowLess = revealed > 0;
   return hidden > 0 || canShowLess ? { hidden, canShowLess } : null;
@@ -526,15 +651,29 @@ export function buildSessionTree(input: SessionTreeInput): SessionTreeModel {
 
   // Pinned section: newest pin first; ties keep family activity order.
   if (pinnedFamilies.length > 0) {
-    const pinnedAt = (family: SessionFamily) => finiteNumber(familyEntry(uiState, family.root.id)?.pinnedAt) ?? 0;
+    const pinnedAt = (family: SessionFamily) =>
+      finiteNumber(familyEntry(uiState, family.root.id)?.pinnedAt) ?? 0;
     const sorted = pinnedFamilies
       .map((family, index) => ({ family, index }))
       .sort((a, b) => compareDesc(pinnedAt(a.family), pinnedAt(b.family)) || a.index - b.index)
       .map(({ family }) => family);
     const { running, awaiting, unread } = activityCounts(sorted, input);
-    rows.push({ kind: "pinned-header", key: "pinned-header", count: sorted.length, collapsed: input.pinnedCollapsed, running, awaiting, unread });
+    rows.push({
+      kind: "pinned-header",
+      key: "pinned-header",
+      count: sorted.length,
+      collapsed: input.pinnedCollapsed,
+      running,
+      awaiting,
+      unread,
+    });
     if (!input.pinnedCollapsed) {
-      const { visible, revealed, nextShown } = visibleFamilies(sorted, PINNED_VISIBLE_LIMIT, shownMoreFor(input.moreShown, PINNED_MORE_KEY), input);
+      const { visible, revealed, nextShown } = visibleFamilies(
+        sorted,
+        PINNED_VISIBLE_LIMIT,
+        shownMoreFor(input.moreShown, PINNED_MORE_KEY),
+        input,
+      );
       for (const family of visible) {
         rows.push(sessionRow(family, "pinned", resolver.get(familyProjectKey(family)), input));
       }
@@ -566,17 +705,19 @@ export function buildSessionTree(input: SessionTreeInput): SessionTreeModel {
   // are not saved on their own (transient only, the empty current project)
   // before the others: saving those then changes nothing on screen.
   type Indexed = { project: SidebarProject; index: number };
-  const orderBand = (band: Indexed[], fallback: (a: Indexed, b: Indexed) => number): SidebarProject[] => [
-    ...band
-      .filter(({ project }) => !rank.has(project.key))
-      .sort((a, b) => Number(recordable(a.project)) - Number(recordable(b.project)) || fallback(a, b)),
-    ...band
-      .filter(({ project }) => rank.has(project.key))
-      .sort((a, b) => (rank.get(a.project.key) ?? 0) - (rank.get(b.project.key) ?? 0)),
-  ].map(({ project }) => project);
-  const activityOf = (project: SidebarProject) => projectActivity.get(project.key)
-    ?? (project.current ? Infinity : -Infinity);
-  const projectPinnedAt = (project: SidebarProject) => finiteNumber(uiState.projects[project.key]?.pinnedAt) ?? 0;
+  const orderBand = (band: Indexed[], fallback: (a: Indexed, b: Indexed) => number): SidebarProject[] =>
+    [
+      ...band
+        .filter(({ project }) => !rank.has(project.key))
+        .sort((a, b) => Number(recordable(a.project)) - Number(recordable(b.project)) || fallback(a, b)),
+      ...band
+        .filter(({ project }) => rank.has(project.key))
+        .sort((a, b) => (rank.get(a.project.key) ?? 0) - (rank.get(b.project.key) ?? 0)),
+    ].map(({ project }) => project);
+  const activityOf = (project: SidebarProject) =>
+    projectActivity.get(project.key) ?? (project.current ? Infinity : -Infinity);
+  const projectPinnedAt = (project: SidebarProject) =>
+    finiteNumber(uiState.projects[project.key]?.pinnedAt) ?? 0;
   const indexed = projects.map((project, index) => ({ project, index }));
   const pinnedProjects = orderBand(
     indexed.filter(({ project }) => project.pinned),
@@ -587,17 +728,21 @@ export function buildSessionTree(input: SessionTreeInput): SessionTreeModel {
     (a, b) => compareDesc(activityOf(a.project), activityOf(b.project)) || a.index - b.index,
   );
   const orderedProjects = [...pinnedProjects, ...otherProjects];
-  const unorderedKeys = (band: SidebarProject[]) => band.filter((project) => !rank.has(project.key)).map((project) => project.key);
+  const unorderedKeys = (band: SidebarProject[]) =>
+    band.filter((project) => !rank.has(project.key)).map((project) => project.key);
   const unorderedKeysByBand = { pinned: unorderedKeys(pinnedProjects), other: unorderedKeys(otherProjects) };
   const projectKeysToRecord = orderedProjects
     .filter((project) => !rank.has(project.key) && recordable(project))
     .map((project) => project.key);
 
   if (input.listMode === "recent" && input.recent) {
-    const shown = pushRecentRows(rows, otherFamilies, input, input.recent, (family) => resolver.get(familyProjectKey(family)));
+    const shown = pushRecentRows(rows, otherFamilies, input, input.recent, (family) =>
+      resolver.get(familyProjectKey(family)),
+    );
     if (shown) rows.push({ kind: "spacer", key: "footer-spacer" });
     rows.push({ kind: "footer-open", key: "footer-open" });
-    if (archivedCount > 0) rows.push({ kind: "footer-archived", key: "footer-archived", count: archivedCount });
+    if (archivedCount > 0)
+      rows.push({ kind: "footer-archived", key: "footer-archived", count: archivedCount });
     return { rows, projects: orderedProjects, archivedCount, unorderedKeysByBand, projectKeysToRecord };
   }
 
@@ -614,10 +759,22 @@ export function buildSessionTree(input: SessionTreeInput): SessionTreeModel {
       if (groupFamilies.length === 0) {
         rows.push({ kind: "group-empty", key: `empty:${project.key}`, project });
       } else {
-        const { visible, revealed, nextShown } = visibleFamilies(groupFamilies, GROUP_VISIBLE_LIMIT, shownMoreFor(input.moreShown, project.key), input);
+        const { visible, revealed, nextShown } = visibleFamilies(
+          groupFamilies,
+          GROUP_VISIBLE_LIMIT,
+          shownMoreFor(input.moreShown, project.key),
+          input,
+        );
         for (const family of visible) rows.push(sessionRow(family, "group", project, input));
         const more = moreRowState(groupFamilies.length, visible.length, revealed);
-        if (more) rows.push({ kind: "group-more", key: `more:${project.key}`, projectKey: project.key, ...more, nextShown });
+        if (more)
+          rows.push({
+            kind: "group-more",
+            key: `more:${project.key}`,
+            projectKey: project.key,
+            ...more,
+            nextShown,
+          });
       }
     }
   }
@@ -662,10 +819,13 @@ function pushRecentRows(
       activity: timeOf(family.latestModified),
       created: timeOf(family.root.created),
     }))
-    .sort((a, b) => Number(b.running) - Number(a.running)
-      || (a.running ? 0 : compareDesc(a.activity, b.activity))
-      || compareDesc(a.created, b.created)
-      || a.index - b.index);
+    .sort(
+      (a, b) =>
+        Number(b.running) - Number(a.running) ||
+        (a.running ? 0 : compareDesc(a.activity, b.activity)) ||
+        compareDesc(a.created, b.created) ||
+        a.index - b.index,
+    );
   const bySection = new Map<RecentSection, SessionFamily[]>();
   for (const { family } of sorted) {
     const section = recentSectionOf(family, input.runningIds, recent.today);
@@ -680,7 +840,14 @@ function pushRecentRows(
     if (shown) rows.push({ kind: "spacer", key: `recent-spacer:${section}` });
     shown = true;
     const collapsed = recent.collapsed.has(section);
-    rows.push({ kind: "recent-header", key: `recent:${section}`, section, count: sectionFamilies.length, collapsed, ...activityCounts(sectionFamilies, input) });
+    rows.push({
+      kind: "recent-header",
+      key: `recent:${section}`,
+      section,
+      count: sectionFamilies.length,
+      collapsed,
+      ...activityCounts(sectionFamilies, input),
+    });
     if (collapsed) continue;
     for (const family of sectionFamilies) rows.push(sessionRow(family, "recent", projectOf(family), input));
   }
@@ -695,7 +862,11 @@ function pushRecentRows(
  * (refused, or no room left) ends the batch: a key saved above it would drop
  * below it.
  */
-export function nextProjectKeysToRecord(toRecord: readonly string[], sent: ReadonlySet<string>, limit: number): string[] {
+export function nextProjectKeysToRecord(
+  toRecord: readonly string[],
+  sent: ReadonlySet<string>,
+  limit: number,
+): string[] {
   let first = toRecord.length;
   while (first > 0 && toRecord.length - first < limit && !sent.has(toRecord[first - 1])) first--;
   return toRecord.slice(first);
@@ -708,13 +879,24 @@ export function nextProjectKeysToRecord(toRecord: readonly string[], sent: Reado
  * own choice, lib/sidebar-prefs.ts); folded, only its header shows.
  */
 export function buildArchiveRows(
-  input: Pick<SessionTreeInput, "sessions" | "uiState" | "runningIds" | "awaitingIds" | "unreadIds" | "selectedSessionId" | "currentProject">
-    & { collapsed?: ReadonlySet<string> },
+  input: Pick<
+    SessionTreeInput,
+    | "sessions"
+    | "uiState"
+    | "runningIds"
+    | "awaitingIds"
+    | "unreadIds"
+    | "selectedSessionId"
+    | "currentProject"
+  > & { collapsed?: ReadonlySet<string> },
 ): SidebarRow[] {
   const { uiState, runningIds } = input;
   const flags: FamilyFlagsInput = input;
   const resolver = createProjectResolver(uiState, input.currentProject);
-  const groups = new Map<string, { newest: number; families: { family: SessionFamily; archivedAt: number }[] }>();
+  const groups = new Map<
+    string,
+    { newest: number; families: { family: SessionFamily; archivedAt: number }[] }
+  >();
 
   for (const family of listSessionFamilies(input.sessions)) {
     if (!isFamilyArchived(family, uiState, runningIds)) continue;
@@ -737,7 +919,13 @@ export function buildArchiveRows(
   for (const { key, group } of ordered) {
     const project = resolver.get(key);
     const expanded = !input.collapsed?.has(key);
-    rows.push({ kind: "archive-group", key: `archive:${key}`, project, count: group.families.length, expanded });
+    rows.push({
+      kind: "archive-group",
+      key: `archive:${key}`,
+      project,
+      count: group.families.length,
+      expanded,
+    });
     if (!expanded) continue;
     const families = group.families
       .map((entry, index) => ({ ...entry, index }))
@@ -815,7 +1003,10 @@ export function familiesToDelete(
   let running = 0;
   for (const family of listSessionFamilies(input.sessions)) {
     if (familyProjectKey(family) !== projectKey || family.root.transient) continue;
-    if (anyMemberIn(family, input.runningIds) || (input.awaitingIds && anyMemberIn(family, input.awaitingIds))) {
+    if (
+      anyMemberIn(family, input.runningIds) ||
+      (input.awaitingIds && anyMemberIn(family, input.awaitingIds))
+    ) {
       running++;
       continue;
     }
@@ -842,11 +1033,22 @@ export function getRowOffsets(rows: readonly SidebarRow[], layout: SidebarLayout
  * pinned section above the first, another group, the footer below the last.
  * Two neighbours share the spacer between them.
  */
-export interface GroupBlock { key: string; pinned: boolean; top: number; bottom: number; gapAbove: number; gapBelow: number }
+export interface GroupBlock {
+  key: string;
+  pinned: boolean;
+  top: number;
+  bottom: number;
+  gapAbove: number;
+  gapBelow: number;
+}
 
 /** A row that belongs to the group above it. */
 function isGroupMemberRow(row: SidebarRow): boolean {
-  return row.kind === "group-more" || row.kind === "group-empty" || (row.kind === "session" && row.context === "group");
+  return (
+    row.kind === "group-more" ||
+    row.kind === "group-empty" ||
+    (row.kind === "session" && row.context === "group")
+  );
 }
 
 /** The group blocks of `rows`, top to bottom. */
@@ -879,7 +1081,11 @@ export function groupBlocks(rows: readonly SidebarRow[], offsets: readonly numbe
 }
 
 /** Where a dragged group would go: next to `anchorKey`, with its drop line at `lineY` (content coordinates). */
-export interface GroupDrop { anchorKey: string; position: ProjectMovePosition; lineY: number }
+export interface GroupDrop {
+  anchorKey: string;
+  position: ProjectMovePosition;
+  lineY: number;
+}
 
 /** The line's 6px dot is centred on it: this low, at the top of the list, it is still whole. */
 const DROP_LINE_MIN_Y = 3;
@@ -906,7 +1112,10 @@ export function groupDropAt(blocks: readonly GroupBlock[], draggedKey: string, y
   const to = others.filter((block) => (block.top + block.bottom) / 2 < y).length;
   if (to === from) return null;
   const last = others[others.length - 1];
-  const lineY = Math.max(DROP_LINE_MIN_Y, to < others.length ? others[to].top - others[to].gapAbove / 2 : last.bottom + last.gapBelow / 2);
+  const lineY = Math.max(
+    DROP_LINE_MIN_Y,
+    to < others.length ? others[to].top - others[to].gapAbove / 2 : last.bottom + last.gapBelow / 2,
+  );
   return to > 0
     ? { anchorKey: others[to - 1].key, position: "after", lineY }
     : { anchorKey: others[0].key, position: "before", lineY };
@@ -936,7 +1145,13 @@ export function adjacentProjectMove(
  * faster the deeper into the `edge` band (at most half the box), at full
  * speed past it; negative scrolls up, 0 outside both bands.
  */
-export function autoScrollDelta(clientY: number, top: number, bottom: number, edge: number, maxStep: number): number {
+export function autoScrollDelta(
+  clientY: number,
+  top: number,
+  bottom: number,
+  edge: number,
+  maxStep: number,
+): number {
   const band = Math.min(edge, (bottom - top) / 2);
   if (!(band > 0) || !Number.isFinite(clientY)) return 0;
   const speed = (depth: number) => Math.ceil(maxStep * Math.min(1, depth / band));
@@ -975,19 +1190,29 @@ export interface GhostPlacement {
  * when no top in the list keeps clear of it), and one shorter than the ghost
  * keeps its top.
  */
-export function ghostTopFor({ pointerY, lineY, ghostHeight, pointerGap, lineGap, minTop, maxTop }: GhostPlacement): number {
+export function ghostTopFor({
+  pointerY,
+  lineY,
+  ghostHeight,
+  pointerGap,
+  lineGap,
+  minTop,
+  maxTop,
+}: GhostPlacement): number {
   const bottom = Math.max(minTop, maxTop);
   const wanted = pointerY - pointerGap - ghostHeight;
   const line = lineY !== null && lineY >= minTop && lineY <= bottom + ghostHeight ? lineY : null;
   const inList = (top: number) => top >= minTop && top <= bottom;
   // Tops at which the ghost comes closer than its gap to the pointer or the line.
   const nearPointer = (top: number) => top > wanted && top < pointerY + pointerGap;
-  const nearLine = (top: number) => line !== null && top > line - lineGap - ghostHeight && top < line + lineGap;
+  const nearLine = (top: number) =>
+    line !== null && top > line - lineGap - ghostHeight && top < line + lineGap;
   // The nearest top that fits is the one the pointer wants or one at the edge
   // of what it keeps clear of; on a tie the first listed, above before below.
-  const candidates = line === null
-    ? [wanted, minTop, pointerY + pointerGap, bottom]
-    : [wanted, line - lineGap - ghostHeight, minTop, pointerY + pointerGap, line + lineGap, bottom];
+  const candidates =
+    line === null
+      ? [wanted, minTop, pointerY + pointerGap, bottom]
+      : [wanted, line - lineGap - ghostHeight, minTop, pointerY + pointerGap, line + lineGap, bottom];
   const nearest = (fits: (top: number) => boolean): number | null => {
     let best: number | null = null;
     for (const top of candidates) {
@@ -995,9 +1220,11 @@ export function ghostTopFor({ pointerY, lineY, ghostHeight, pointerGap, lineGap,
     }
     return best;
   };
-  return nearest((top) => inList(top) && !nearPointer(top) && !nearLine(top))
-    ?? nearest((top) => inList(top) && !nearLine(top))
-    ?? Math.min(bottom, Math.max(minTop, wanted));
+  return (
+    nearest((top) => inList(top) && !nearPointer(top) && !nearLine(top)) ??
+    nearest((top) => inList(top) && !nearLine(top)) ??
+    Math.min(bottom, Math.max(minTop, wanted))
+  );
 }
 
 const UNMEASURED_VIEWPORT_HEIGHT = 600;
@@ -1016,7 +1243,8 @@ export function getVisibleRowIndices(
 ): number[] {
   const count = Math.max(0, offsets.length - 1);
   const top = Number.isFinite(scrollTop) ? Math.max(0, scrollTop) : 0;
-  const height = Number.isFinite(viewportHeight) && viewportHeight > 0 ? viewportHeight : UNMEASURED_VIEWPORT_HEIGHT;
+  const height =
+    Number.isFinite(viewportHeight) && viewportHeight > 0 ? viewportHeight : UNMEASURED_VIEWPORT_HEIGHT;
   const overscan = Number.isFinite(overscanPx) && overscanPx > 0 ? overscanPx : 0;
   const windowStart = top - overscan;
   const windowEnd = top + height + overscan;
@@ -1045,7 +1273,9 @@ export function getVisibleRowIndices(
   for (let index = first; index < end; index++) indices.push(index);
   if (keepMounted.length === 0) return indices;
 
-  const extra = keepMounted.filter((index) => Number.isInteger(index) && index >= 0 && index < count && (index < first || index >= end));
+  const extra = keepMounted.filter(
+    (index) => Number.isInteger(index) && index >= 0 && index < count && (index < first || index >= end),
+  );
   if (extra.length === 0) return indices;
   return [...new Set([...indices, ...extra])].sort((a, b) => a - b);
 }
@@ -1101,22 +1331,44 @@ export interface SessionRowLocation {
  * no row for it: not in the list (a fresh session not saved yet) or archived.
  */
 export function locateSessionRow(
-  input: Pick<SessionTreeInput, "sessions" | "uiState" | "runningIds" | "groupExpansion" | "pinnedCollapsed" | "listMode" | "recent">,
+  input: Pick<
+    SessionTreeInput,
+    "sessions" | "uiState" | "runningIds" | "groupExpansion" | "pinnedCollapsed" | "listMode" | "recent"
+  >,
   sessionId: string,
 ): SessionRowLocation | null {
   const family = getSessionFamily(input.sessions, sessionId);
   if (!family || isFamilyArchived(family, input.uiState, input.runningIds)) return null;
   const projectKey = familyProjectKey(family);
   if (isFamilyPinned(family, input.uiState, input.runningIds)) {
-    return { rowKey: `session:pinned:${family.root.id}`, projectKey, unfoldPinned: input.pinnedCollapsed, unfoldGroup: false, unfoldRecent: null };
+    return {
+      rowKey: `session:pinned:${family.root.id}`,
+      projectKey,
+      unfoldPinned: input.pinnedCollapsed,
+      unfoldGroup: false,
+      unfoldRecent: null,
+    };
   }
   const recent = input.listMode === "recent" ? input.recent : undefined;
   if (recent) {
     const section = recentSectionOf(family, input.runningIds, recent.today);
-    return { rowKey: `session:recent:${family.root.id}`, projectKey, unfoldPinned: false, unfoldGroup: false, unfoldRecent: recent.collapsed.has(section) ? section : null };
+    return {
+      rowKey: `session:recent:${family.root.id}`,
+      projectKey,
+      unfoldPinned: false,
+      unfoldGroup: false,
+      unfoldRecent: recent.collapsed.has(section) ? section : null,
+    };
   }
-  const unfoldGroup = Object.hasOwn(input.groupExpansion, projectKey) && input.groupExpansion[projectKey] === false;
-  return { rowKey: `session:group:${family.root.id}`, projectKey, unfoldPinned: false, unfoldGroup, unfoldRecent: null };
+  const unfoldGroup =
+    Object.hasOwn(input.groupExpansion, projectKey) && input.groupExpansion[projectKey] === false;
+  return {
+    rowKey: `session:group:${family.root.id}`,
+    projectKey,
+    unfoldPinned: false,
+    unfoldGroup,
+    unfoldRecent: null,
+  };
 }
 
 /** A reveal request is dropped once its row has missed this many rows updates, or this long after it was made. */
@@ -1124,7 +1376,10 @@ export const REVEAL_MAX_MISSES = 3;
 export const REVEAL_EXPIRY_MS = 3000;
 
 /** How many rows updates have missed one reveal request's row so far. */
-export interface RevealMisses { id: number; misses: number }
+export interface RevealMisses {
+  id: number;
+  misses: number;
+}
 
 /**
  * One look at the rows for a reveal request (SessionTreeReveal in

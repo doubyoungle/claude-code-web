@@ -71,14 +71,19 @@ export function indentEdit(
   const selected = value.slice(selectionStart, selectionEnd);
   if (!outdent && !selected.includes("\n")) {
     const caret = selectionStart + unit.length;
-    return { start: selectionStart, end: selectionEnd, text: unit, selectionStart: caret, selectionEnd: caret };
+    return {
+      start: selectionStart,
+      end: selectionEnd,
+      text: unit,
+      selectionStart: caret,
+      selectionEnd: caret,
+    };
   }
 
   const blockStart = value.lastIndexOf("\n", selectionStart - 1) + 1;
   // A selection that ends at the start of a line leaves that line out.
-  const lastIncluded = selectionEnd > selectionStart && value[selectionEnd - 1] === "\n"
-    ? selectionEnd - 1
-    : selectionEnd;
+  const lastIncluded =
+    selectionEnd > selectionStart && value[selectionEnd - 1] === "\n" ? selectionEnd - 1 : selectionEnd;
   const nextBreak = value.indexOf("\n", lastIncluded);
   const blockEnd = nextBreak === -1 ? value.length : nextBreak;
   const lines = value.slice(blockStart, blockEnd).split("\n");
@@ -94,8 +99,7 @@ export function indentEdit(
   const firstDelta = changed[0].length - lines[0].length;
   const totalDelta = text.length - (blockEnd - blockStart);
   const nextStart = Math.max(blockStart, selectionStart + firstDelta);
-  const nextEnd = selectionStart === selectionEnd
-    ? nextStart
-    : Math.max(nextStart, selectionEnd + totalDelta);
+  const nextEnd =
+    selectionStart === selectionEnd ? nextStart : Math.max(nextStart, selectionEnd + totalDelta);
   return { start: blockStart, end: blockEnd, text, selectionStart: nextStart, selectionEnd: nextEnd };
 }

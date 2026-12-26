@@ -18,12 +18,18 @@ export function cwdMissingMessage(cwd: string): string {
  * a class to test with `instanceof`: the wrapper that throws it may come from another route's
  * bundle (the events route starts most wrappers), so class identity differs between routes.
  */
-export function cwdMissingError(cwd: string): ReturnType<typeof refusal> & { reason: typeof CWD_MISSING_REASON; cwd: string } {
+export function cwdMissingError(
+  cwd: string,
+): ReturnType<typeof refusal> & { reason: typeof CWD_MISSING_REASON; cwd: string } {
   return Object.assign(refusal(cwdMissingMessage(cwd), 409), { reason: CWD_MISSING_REASON, cwd });
 }
 
 /** The error body fields a route answers a missing folder with. */
-export function cwdMissingBody(cwd: string): { error: string; reason: typeof CWD_MISSING_REASON; cwd: string } {
+export function cwdMissingBody(cwd: string): {
+  error: string;
+  reason: typeof CWD_MISSING_REASON;
+  cwd: string;
+} {
   return { error: cwdMissingMessage(cwd), reason: CWD_MISSING_REASON, cwd };
 }
 

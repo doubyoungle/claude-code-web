@@ -1,6 +1,16 @@
 "use client";
 
-import { Children, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type Ref, type SyntheticEvent } from "react";
+import {
+  Children,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  type Ref,
+  type SyntheticEvent,
+} from "react";
 import { createPortal } from "react-dom";
 import { useBackToClose } from "@/hooks/useBackToClose";
 import { CheckIcon } from "./SidebarIcons";
@@ -75,7 +85,11 @@ export type SidebarMenuItem =
 
 export type SidebarMenuAnchor =
   | { kind: "point"; x: number; y: number }
-  | { kind: "rect"; rect: { left: number; top: number; right: number; bottom: number }; align: "start" | "end" };
+  | {
+      kind: "rect";
+      rect: { left: number; top: number; right: number; bottom: number };
+      align: "start" | "end";
+    };
 
 export type SidebarMenuCloseReason = "escape" | "outside" | "select" | "cancel";
 
@@ -181,8 +195,12 @@ export function placeSidebarMenu(
   let left: number;
   let top: number;
   if (anchor.kind === "point") {
-    left = anchor.x + size.width > maxRight && anchor.x - size.width >= minLeft ? anchor.x - size.width : anchor.x;
-    top = anchor.y + size.height > maxBottom && anchor.y - size.height >= minTop ? anchor.y - size.height : anchor.y;
+    left =
+      anchor.x + size.width > maxRight && anchor.x - size.width >= minLeft ? anchor.x - size.width : anchor.x;
+    top =
+      anchor.y + size.height > maxBottom && anchor.y - size.height >= minTop
+        ? anchor.y - size.height
+        : anchor.y;
   } else {
     const { rect } = anchor;
     left = anchor.align === "end" ? rect.right - size.width : rect.left;
@@ -200,11 +218,15 @@ export function placeSidebarMenu(
  * The enabled item a typed letter activates: its `shortcut`, case-insensitive
  * (Shift+D still means D, and tells Delete to skip its confirmation).
  */
-export function findSidebarMenuShortcut(items: readonly SidebarMenuItem[] | undefined, key: string): ActionItem | null {
+export function findSidebarMenuShortcut(
+  items: readonly SidebarMenuItem[] | undefined,
+  key: string,
+): ActionItem | null {
   if (!items || key.length !== 1) return null;
   const wanted = key.toLowerCase();
   for (const item of items) {
-    if (item.type === "item" && !item.disabled && item.shortcut && item.shortcut.toLowerCase() === wanted) return item;
+    if (item.type === "item" && !item.disabled && item.shortcut && item.shortcut.toLowerCase() === wanted)
+      return item;
   }
   return null;
 }
@@ -222,7 +244,10 @@ function isChoice(item: SidebarMenuItem): boolean {
 }
 
 /** Whether `items` have enough choices for a filter field. */
-export function sidebarMenuHasFilter(items: readonly SidebarMenuItem[] | undefined, minChoices = SIDEBAR_MENU_FILTER_MIN_CHOICES): boolean {
+export function sidebarMenuHasFilter(
+  items: readonly SidebarMenuItem[] | undefined,
+  minChoices = SIDEBAR_MENU_FILTER_MIN_CHOICES,
+): boolean {
   return (items ?? []).filter(isChoice).length >= minChoices;
 }
 
@@ -233,8 +258,12 @@ export function sidebarMenuHasFilter(items: readonly SidebarMenuItem[] | undefin
 export function filterSidebarMenuItems(items: readonly SidebarMenuItem[], query: string): SidebarMenuItem[] {
   const wanted = query.trim().toLowerCase();
   if (!wanted) return [...items];
-  return items.filter((item) => item.type !== "item" || item.checked === undefined
-    || [item.label, item.note, item.title].some((text) => text?.toLowerCase().includes(wanted)));
+  return items.filter(
+    (item) =>
+      item.type !== "item" ||
+      item.checked === undefined ||
+      [item.label, item.note, item.title].some((text) => text?.toLowerCase().includes(wanted)),
+  );
 }
 
 /** A field the keys belong to: arrows move its caret, letters are typed into it. */
@@ -245,7 +274,9 @@ function isTextEntry(element: Element | null): boolean {
   if (tag === "TEXTAREA" || tag === "SELECT") return true;
   if (tag !== "INPUT") return false;
   const type = ((element as HTMLInputElement).type || "text").toLowerCase();
-  return !["button", "checkbox", "radio", "range", "reset", "submit", "image", "color", "file"].includes(type);
+  return !["button", "checkbox", "radio", "range", "reset", "submit", "image", "color", "file"].includes(
+    type,
+  );
 }
 
 /** Laid out: not display: none itself or inside something that is. Only such an element takes focus. */
@@ -283,8 +314,9 @@ function initialFocusTarget(surface: HTMLElement): HTMLElement | null {
   if (marked) return marked;
   const items = enabledItems(surface);
   if (items.length > 0) return items[0];
-  const controls = Array.from(surface.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
-    .filter((element) => element.tabIndex >= 0 && isFocusable(element));
+  const controls = Array.from(surface.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (element) => element.tabIndex >= 0 && isFocusable(element),
+  );
   return controls[0] ?? null;
 }
 
@@ -296,8 +328,9 @@ function initialFocusTarget(surface: HTMLElement): HTMLElement | null {
  * the list nothing else is marked, so the filter takes it again.
  */
 export function menuBodyFocusTarget(surface: HTMLElement): HTMLElement | null {
-  const marked = Array.from(surface.querySelectorAll<HTMLElement>(AUTOFOCUS_SELECTOR))
-    .filter((element) => !element.matches(FILTER_SELECTOR) && isFocusable(element));
+  const marked = Array.from(surface.querySelectorAll<HTMLElement>(AUTOFOCUS_SELECTOR)).filter(
+    (element) => !element.matches(FILTER_SELECTOR) && isFocusable(element),
+  );
   return marked[0] ?? initialFocusTarget(surface);
 }
 
@@ -308,8 +341,9 @@ export function menuBodyFocusTarget(surface: HTMLElement): HTMLElement | null {
  * menu, while a form inside one (or the sheet's Cancel) keeps its own order.
  */
 function tabLeavesSurface(surface: HTMLElement, active: Element, backwards: boolean): boolean {
-  const tabbables = Array.from(surface.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
-    .filter((element) => element !== active && element.tabIndex >= 0 && isFocusable(element));
+  const tabbables = Array.from(surface.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (element) => element !== active && element.tabIndex >= 0 && isFocusable(element),
+  );
   const direction = backwards ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
   return !tabbables.some((element) => (active.compareDocumentPosition(element) & direction) !== 0);
 }
@@ -400,15 +434,25 @@ function activateOnEnter(action: MenuAction, onActivate: SidebarMenuSurfaceProps
   };
 }
 
-function MenuItemButton({ item, onActivate }: { item: ActionItem; onActivate: SidebarMenuSurfaceProps["onActivate"] }) {
+function MenuItemButton({
+  item,
+  onActivate,
+}: {
+  item: ActionItem;
+  onActivate: SidebarMenuSurfaceProps["onActivate"];
+}) {
   const choice = item.checked !== undefined;
   const className = [
     "sidebar-menu-item",
     choice ? "is-choice" : "",
     item.danger ? "is-danger" : "",
     item.checked ? "is-checked" : "",
-  ].filter(Boolean).join(" ");
-  const labelClassName = ["sidebar-menu-label", item.mono ? "is-mono" : "", item.path ? "is-path" : ""].filter(Boolean).join(" ");
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const labelClassName = ["sidebar-menu-label", item.mono ? "is-mono" : "", item.path ? "is-path" : ""]
+    .filter(Boolean)
+    .join(" ");
   let trailing: ReactNode = null;
   if (item.disabled && item.disabledReason) {
     trailing = <span className="sidebar-menu-note">{item.disabledReason}</span>;
@@ -432,7 +476,7 @@ function MenuItemButton({ item, onActivate }: { item: ActionItem; onActivate: Si
       onKeyDown={activateOnEnter(item, onActivate)}
     >
       <span className="sidebar-menu-icon">
-        {choice ? (item.checked ? <CheckIcon size={13} /> : null) : item.icon}
+        {choice ? item.checked ? <CheckIcon size={13} /> : null : item.icon}
       </span>
       <span className={labelClassName}>{item.path ? <span>{item.label}</span> : item.label}</span>
       {item.badge}
@@ -487,16 +531,29 @@ export function SidebarMenuSurface({
   const custom = hasCustomMenuBody(children);
   const hasFooter = !custom && hasCustomMenuBody(footer);
   const filtered = filter !== undefined && !custom && sidebarMenuHasFilter(items, filter.minChoices);
-  const shown = filtered ? filterSidebarMenuItems(items ?? [], filterQuery) : items ?? [];
+  const shown = filtered ? filterSidebarMenuItems(items ?? [], filterQuery) : (items ?? []);
   const list = shown.map((item) => {
-    if (item.type === "separator") return <div key={item.id} className="sidebar-menu-separator" role="separator" />;
-    if (item.type === "header") return <div key={item.id} className="sidebar-menu-header" role="presentation">{item.label}</div>;
-    if (item.type === "custom") return <div key={item.id} className="sidebar-menu-custom" role="none">{item.content}</div>;
+    if (item.type === "separator")
+      return <div key={item.id} className="sidebar-menu-separator" role="separator" />;
+    if (item.type === "header")
+      return (
+        <div key={item.id} className="sidebar-menu-header" role="presentation">
+          {item.label}
+        </div>
+      );
+    if (item.type === "custom")
+      return (
+        <div key={item.id} className="sidebar-menu-custom" role="none">
+          {item.content}
+        </div>
+      );
     return <MenuItemButton key={item.id} item={item} onActivate={onActivate} />;
   });
   // A menu holds only its items: the field and what it found stand before
   // the list, a footer after it, inside a dialog (the sheet is one already).
-  const body = custom ? children : filtered || hasFooter ? (
+  const body = custom ? (
+    children
+  ) : filtered || hasFooter ? (
     <>
       {/* On a phone the field takes no focus by itself: the keyboard would cover the sheet. */}
       {filtered && (
@@ -516,13 +573,19 @@ export function SidebarMenuSurface({
       )}
       {filtered && (
         <div role="status">
-          {filterQuery.trim() && !shown.some(isChoice) && <div className="sidebar-menu-empty">{filter.emptyLabel}</div>}
+          {filterQuery.trim() && !shown.some(isChoice) && (
+            <div className="sidebar-menu-empty">{filter.emptyLabel}</div>
+          )}
         </div>
       )}
-      <div role="menu" aria-label={ariaLabel}>{list}</div>
+      <div role="menu" aria-label={ariaLabel}>
+        {list}
+      </div>
       {hasFooter && footer}
     </>
-  ) : list;
+  ) : (
+    list
+  );
   const menuRole = custom || filtered || hasFooter ? undefined : "menu";
 
   if (!sheet) {
@@ -547,7 +610,9 @@ export function SidebarMenuSurface({
       <div className="sidebar-sheet-backdrop" aria-hidden="true" onClick={() => onClose("outside")} />
       <div ref={surfaceRef} className="sidebar-sheet" role="dialog" aria-modal="true" aria-label={ariaLabel}>
         {title ? <div className="sidebar-sheet-title">{title}</div> : null}
-        <div className="sidebar-sheet-body" role={menuRole} aria-label={menuRole ? ariaLabel : undefined}>{body}</div>
+        <div className="sidebar-sheet-body" role={menuRole} aria-label={menuRole ? ariaLabel : undefined}>
+          {body}
+        </div>
         <button
           type="button"
           className="sidebar-sheet-cancel"
@@ -609,7 +674,12 @@ export function SidebarMenu({
   const activate = (item: MenuAction, shiftKey: boolean) => {
     if (item.disabled) return;
     let keepOpen = false;
-    item.onSelect({ shiftKey, keepOpen: () => { keepOpen = true; } });
+    item.onSelect({
+      shiftKey,
+      keepOpen: () => {
+        keepOpen = true;
+      },
+    });
     if (!keepOpen) onCloseRef.current("select");
   };
   const activateRef = useRef(activate);
@@ -624,12 +694,16 @@ export function SidebarMenu({
       const current = anchorRef.current;
       if (!current) return;
       const rect = surface.getBoundingClientRect();
-      const { left, top } = placeSidebarMenu(current, { width: rect.width, height: rect.height }, {
-        left: viewport?.offsetLeft ?? 0,
-        top: viewport?.offsetTop ?? 0,
-        width: viewport?.width ?? window.innerWidth,
-        height: viewport?.height ?? window.innerHeight,
-      });
+      const { left, top } = placeSidebarMenu(
+        current,
+        { width: rect.width, height: rect.height },
+        {
+          left: viewport?.offsetLeft ?? 0,
+          top: viewport?.offsetTop ?? 0,
+          width: viewport?.width ?? window.innerWidth,
+          height: viewport?.height ?? window.innerHeight,
+        },
+      );
       surface.style.left = `${left}px`;
       surface.style.top = `${top}px`;
     };
@@ -710,13 +784,20 @@ export function SidebarMenu({
       if (!inside && !onPage) return;
       if (event.key === "Tab") {
         // No focus trap: Tab out of the menu closes it, and focus goes on from the opener.
-        if (!inside || tabLeavesSurface(surface, target as Element, event.shiftKey)) onCloseRef.current("outside");
+        if (!inside || tabLeavesSurface(surface, target as Element, event.shiftKey))
+          onCloseRef.current("outside");
         return;
       }
       // The filter field keeps its letters and caret keys; Up and Down go on to the items.
-      const leavesFilter = (event.key === "ArrowDown" || event.key === "ArrowUp") && target?.matches(FILTER_SELECTOR);
+      const leavesFilter =
+        (event.key === "ArrowDown" || event.key === "ArrowUp") && target?.matches(FILTER_SELECTOR);
       if (inside && isTextEntry(target) && !leavesFilter) return;
-      if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Home" || event.key === "End") {
+      if (
+        event.key === "ArrowDown" ||
+        event.key === "ArrowUp" ||
+        event.key === "Home" ||
+        event.key === "End"
+      ) {
         const list = enabledItems(surface);
         if (list.length === 0) return;
         event.preventDefault();
@@ -813,14 +894,30 @@ export function SidebarMenuQuestion({
 }): ReactNode {
   return (
     <div className="sidebar-menu-question">
-      <div className="sidebar-menu-header" title={headingTitle}>{heading}</div>
-      {notes.map((note) => <p key={note} className="sidebar-menu-question-text">{note}</p>)}
+      <div className="sidebar-menu-header" title={headingTitle}>
+        {heading}
+      </div>
+      {notes.map((note) => (
+        <p key={note} className="sidebar-menu-question-text">
+          {note}
+        </p>
+      ))}
       <div className="sidebar-menu-question-buttons">
-        <button type="button" className="sidebar-menu-question-confirm" disabled={confirmDisabled} onClick={onConfirm}>
+        <button
+          type="button"
+          className="sidebar-menu-question-confirm"
+          disabled={confirmDisabled}
+          onClick={onConfirm}
+        >
           {confirmLabel}
         </button>
         {!sheet && (
-          <button type="button" className="sidebar-menu-question-cancel" data-sidebar-menu-autofocus="" onClick={onCancel}>
+          <button
+            type="button"
+            className="sidebar-menu-question-cancel"
+            data-sidebar-menu-autofocus=""
+            onClick={onCancel}
+          >
             {cancelLabel}
           </button>
         )}

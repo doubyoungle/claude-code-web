@@ -45,13 +45,7 @@ export const MobileMinimap = memo(function MobileMinimap({
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const {
-    allNodes,
-    activeIndex,
-    scrollToNode,
-    scrollToAssistant,
-    scrollToHeading,
-  } = useTurnNavigation({
+  const { allNodes, activeIndex, scrollToNode, scrollToAssistant, scrollToHeading } = useTurnNavigation({
     messages,
     turnAnchors,
     messageRefs,
@@ -109,7 +103,16 @@ export const MobileMinimap = memo(function MobileMinimap({
           title={t("chatMinimap.close")}
           aria-label={t("chatMinimap.close")}
         >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            aria-hidden="true"
+          >
             <line x1="5" y1="5" x2="19" y2="19" />
             <line x1="19" y1="5" x2="5" y2="19" />
           </svg>

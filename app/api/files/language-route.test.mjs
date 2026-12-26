@@ -7,8 +7,7 @@ import { NextRequest } from "next/server.js";
 import { createJiti } from "jiti";
 import { refractor } from "refractor/all";
 
-const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-files-language-")));
-process.env.PI_CODING_AGENT_DIR = path.join(root, "agent");
+const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "claude-web-files-language-")));
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
 const jiti = createJiti(import.meta.url, {
@@ -22,18 +21,16 @@ allowFileRoot(root);
 
 const { EXT_TO_LANGUAGE: extensionMap } = await jiti.import("../../../lib/file-languages.ts");
 // PDF and Word files are streamed by ?type=read, never shown as source.
-const textExtensions = Object.keys(extensionMap)
-  .filter((ext) => ext !== "pdf" && ext !== "docx");
+const textExtensions = Object.keys(extensionMap).filter((ext) => ext !== "pdf" && ext !== "docx");
 assert.ok(textExtensions.includes("ts") && textExtensions.every(Boolean), "EXT_TO_LANGUAGE keys not read");
 
 async function languageOf(name) {
   const filePath = path.join(root, name);
   fs.writeFileSync(filePath, "x\n");
   const segments = filePath.replace(/\\/g, "/").split("/").filter(Boolean);
-  const response = await GET(
-    new NextRequest("http://localhost/api/files/x?type=read"),
-    { params: Promise.resolve({ path: segments }) },
-  );
+  const response = await GET(new NextRequest("http://localhost/api/files/x?type=read"), {
+    params: Promise.resolve({ path: segments }),
+  });
   assert.equal(response.status, 200, name);
   return (await response.json()).language;
 }
@@ -72,12 +69,13 @@ test("a binary file without a preview answers binary, never its bytes as text (#
     const filePath = path.join(root, name);
     fs.writeFileSync(filePath, bytes);
     const segments = filePath.replace(/\\/g, "/").split("/").filter(Boolean);
-    return GET(
-      new NextRequest("http://localhost/api/files/x?type=read"),
-      { params: Promise.resolve({ path: segments }) },
-    );
+    return GET(new NextRequest("http://localhost/api/files/x?type=read"), {
+      params: Promise.resolve({ path: segments }),
+    });
   }
-  const zip = await (await read("archive.zip", Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00]))).json();
+  const zip = await (
+    await read("archive.zip", Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00]))
+  ).json();
   assert.equal(zip.binary, true);
   assert.equal(zip.content, "");
   assert.equal(zip.size, 8);
@@ -87,6 +85,9 @@ test("a binary file without a preview answers binary, never its bytes as text (#
   assert.equal(text.content, "plain\n");
 
   // Previewed media is streamed before any text sniffing.
-  const png = await read("pixel.png", Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]));
+  const png = await read(
+    "pixel.png",
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]),
+  );
   assert.equal(png.headers.get("content-type"), "image/png");
 });

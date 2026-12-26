@@ -5,14 +5,10 @@ import path from "node:path";
 import test from "node:test";
 import { createJiti } from "jiti";
 
-const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-upload-route-")));
-const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
-const previousRoots = globalThis.__piAllowedRootsCache;
-process.env.PI_CODING_AGENT_DIR = path.join(base, "agent");
+const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "claude-web-upload-route-")));
+const previousRoots = globalThis.__claudeWebAllowedRootsCache;
 test.after(() => {
-  if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
-  else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
-  globalThis.__piAllowedRootsCache = previousRoots;
+  globalThis.__claudeWebAllowedRootsCache = previousRoots;
   fs.rmSync(base, { recursive: true, force: true });
 });
 
@@ -23,20 +19,31 @@ const { NextRequest } = await jiti.import("next/server");
 
 function fixture() {
   const directory = fs.mkdtempSync(path.join(base, "files-"));
-  globalThis.__piAllowedRootsCache = { roots: new Set([directory]), expiresAt: Date.now() + 60_000 };
+  globalThis.__claudeWebAllowedRootsCache = { roots: new Set([directory]), expiresAt: Date.now() + 60_000 };
   const destination = path.join(directory, "important.txt");
   fs.writeFileSync(destination, "original contents");
   return { directory, destination };
 }
 
-async function upload(directory, strategy = "overwrite", names = ["important.txt"], contents = "replacement", paths = []) {
+async function upload(
+  directory,
+  strategy = "overwrite",
+  names = ["important.txt"],
+  contents = "replacement",
+  paths = [],
+) {
   const encoded = encodeFilePathForApi(directory);
   const form = new FormData();
   for (const name of names) form.append("files", new File([contents], name));
   for (const uploadPath of paths) form.append("paths", uploadPath);
-  return POST(new NextRequest(`http://localhost/api/files/${encoded}?type=upload&conflict=${strategy}`, {
-    method: "POST", headers: { host: "localhost" }, body: form,
-  }), { params: Promise.resolve({ path: encoded.split("/").map(decodeURIComponent) }) });
+  return POST(
+    new NextRequest(`http://localhost/api/files/${encoded}?type=upload&conflict=${strategy}`, {
+      method: "POST",
+      headers: { host: "localhost" },
+      body: form,
+    }),
+    { params: Promise.resolve({ path: encoded.split("/").map(decodeURIComponent) }) },
+  );
 }
 
 for (const partial of [false, true]) {
@@ -56,7 +63,9 @@ for (const partial of [false, true]) {
     assert.equal(injected, true);
     assert.equal(response.status, 207);
     assert.deepEqual(await response.json(), {
-      uploaded: [], skipped: [], errors: [{ name: "important.txt", error: "simulated ENOSPC" }],
+      uploaded: [],
+      skipped: [],
+      errors: [{ name: "important.txt", error: "simulated ENOSPC" }],
     });
     assert.equal(fs.readFileSync(destination, "utf8"), "original contents");
     assert.deepEqual(fs.readdirSync(directory), ["important.txt"]);
@@ -85,7 +94,11 @@ test("successful overwrite and fresh upload leave only complete destination file
   const { directory, destination } = fixture();
   const response = await upload(directory, "overwrite", ["important.txt", "new.txt"]);
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { uploaded: ["important.txt", "new.txt"], skipped: [], errors: [] });
+  assert.deepEqual(await response.json(), {
+    uploaded: ["important.txt", "new.txt"],
+    skipped: [],
+    errors: [],
+  });
   assert.equal(fs.readFileSync(destination, "utf8"), "replacement");
   assert.equal(fs.readFileSync(path.join(directory, "new.txt"), "utf8"), "replacement");
   assert.deepEqual(fs.readdirSync(directory).sort(), ["important.txt", "new.txt"]);
@@ -155,16 +168,24 @@ test("overwrite refuses directories and directory links without touching their t
   assert.equal(response.status, 207);
   const body = await response.json();
   assert.deepEqual(body.uploaded, []);
-  assert.deepEqual(body.errors.map((entry) => entry.name), ["folder", "linked"]);
+  assert.deepEqual(
+    body.errors.map((entry) => entry.name),
+    ["folder", "linked"],
+  );
   assert.equal(fs.lstatSync(path.join(directory, "linked")).isSymbolicLink(), true);
   assert.equal(fs.readFileSync(path.join(outside, "secret.txt"), "utf8"), "private contents");
 });
 
 async function check(directory, paths) {
   const encoded = encodeFilePathForApi(directory);
-  return POST(new NextRequest(`http://localhost/api/files/${encoded}?type=upload-check`, {
-    method: "POST", headers: { host: "localhost", "content-type": "application/json" }, body: JSON.stringify({ paths }),
-  }), { params: Promise.resolve({ path: encoded.split("/").map(decodeURIComponent) }) });
+  return POST(
+    new NextRequest(`http://localhost/api/files/${encoded}?type=upload-check`, {
+      method: "POST",
+      headers: { host: "localhost", "content-type": "application/json" },
+      body: JSON.stringify({ paths }),
+    }),
+    { params: Promise.resolve({ path: encoded.split("/").map(decodeURIComponent) }) },
+  );
 }
 
 test("a folder upload writes each file at its path, creating the folders", async () => {
@@ -177,7 +198,10 @@ test("a folder upload writes each file at its path, creating the folders", async
 
   const checked = await check(directory, [...paths, "data/new.csv"]);
   assert.deepEqual(await checked.json(), { conflicts: paths, nonReplaceable: [] });
-  const skipped = await upload(directory, "skip", ["a.csv", "new.csv"], "again", ["data/a.csv", "data/new.csv"]);
+  const skipped = await upload(directory, "skip", ["a.csv", "new.csv"], "again", [
+    "data/a.csv",
+    "data/new.csv",
+  ]);
   assert.deepEqual(await skipped.json(), { uploaded: ["data/new.csv"], skipped: ["data/a.csv"], errors: [] });
   assert.equal(fs.readFileSync(path.join(directory, "data", "a.csv"), "utf8"), "rows");
 });
@@ -201,7 +225,10 @@ test("a folder upload refuses unsafe paths before writing anything", async () =>
     assert.equal(checked.status, 400, unsafe);
   }
   // Targeting `.git` via NTFS stream syntax as the upload directory itself is refused too.
-  assert.equal((await upload(path.join(directory, ".git::$INDEX_ALLOCATION"), "overwrite", ["config"], "pwned")).status, 403);
+  assert.equal(
+    (await upload(path.join(directory, ".git::$INDEX_ALLOCATION"), "overwrite", ["config"], "pwned")).status,
+    403,
+  );
   assert.equal(fs.readFileSync(path.join(directory, ".git", "config"), "utf8"), "[core]\n");
   const mismatched = await upload(directory, "error", ["a.txt", "b.txt"], "x", ["a.txt"]);
   assert.equal(mismatched.status, 400);
@@ -213,7 +240,11 @@ test("a folder upload never writes through a link or into a file on its way", as
   const { directory } = fixture();
   const outside = fs.mkdtempSync(path.join(base, "upload-link-outside-"));
   fs.symlinkSync(outside, path.join(directory, "linked"), process.platform === "win32" ? "junction" : "dir");
-  const response = await upload(directory, "overwrite", ["x.txt", "y.txt", "z.txt"], "x", ["linked/x.txt", "important.txt/y.txt", "fine/z.txt"]);
+  const response = await upload(directory, "overwrite", ["x.txt", "y.txt", "z.txt"], "x", [
+    "linked/x.txt",
+    "important.txt/y.txt",
+    "fine/z.txt",
+  ]);
   assert.equal(response.status, 207);
   const body = await response.json();
   assert.deepEqual(body.uploaded, ["fine/z.txt"]);
@@ -250,12 +281,19 @@ test("on a case-insensitive disk, overwriting never lets one file of the upload 
   const form = new FormData();
   form.append("files", new File(["first"], "important.txt"));
   form.append("files", new File(["second"], "IMPORTANT.txt"));
-  const response = await POST(new NextRequest(`http://localhost/api/files/${encoded}?type=upload&conflict=overwrite`, {
-    method: "POST", headers: { host: "localhost" }, body: form,
-  }), { params: Promise.resolve({ path: encoded.split("/").map(decodeURIComponent) }) });
+  const response = await POST(
+    new NextRequest(`http://localhost/api/files/${encoded}?type=upload&conflict=overwrite`, {
+      method: "POST",
+      headers: { host: "localhost" },
+      body: form,
+    }),
+    { params: Promise.resolve({ path: encoded.split("/").map(decodeURIComponent) }) },
+  );
   assert.equal(response.status, 207);
   assert.deepEqual(await response.json(), {
-    uploaded: ["important.txt"], skipped: [], errors: [{ name: "IMPORTANT.txt", error: "Already exists" }],
+    uploaded: ["important.txt"],
+    skipped: [],
+    errors: [{ name: "IMPORTANT.txt", error: "Already exists" }],
   });
   assert.equal(fs.readFileSync(path.join(directory, "important.txt"), "utf8"), "first");
 });
