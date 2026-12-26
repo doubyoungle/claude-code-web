@@ -22,7 +22,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test \"app/**/*.test.mjs\" \"scripts/**/*.test.mjs\"",
-    "test:browser": "node scripts/claude-ui-check.mjs && node scripts/claude-message-actions-check.mjs && node scripts/claude-search-settings-check.mjs && node scripts/claude-workspace-check.mjs"
+    "test:browser": "node scripts/claude-ui-check.mjs && node scripts/claude-message-actions-check.mjs && node scripts/claude-search-settings-check.mjs && node scripts/claude-workspace-check.mjs && node scripts/claude-navigation-check.mjs"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.358",
