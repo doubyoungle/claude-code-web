@@ -57,3 +57,9 @@ No Pi session scanner is consulted to derive allowed roots. Selecting/validating
 The Claude page and existing pi-web CSS/layout primitives are preserved: sidebar, resizable panels, minimap, responsive mobile behavior, Markdown/KaTeX/Mermaid/prism rendering, file explorer/viewer, Git diff, terminal, attachments, model selector, and slash menu styling. `components/MessageView.tsx` is now a small Claude-facing view plus retained diff renderer; Pi extension cards, web-card bridge, composer hooks and Pi RPC UI were removed.
 
 The original project attribution and MIT license remain in LICENSE and NOTICE.md. Original pi-web can continue running independently on 30141.
+
+## Standalone boundaries
+
+The server listens on loopback. The Next proxy checks Host and API request origin before dispatch. CLI clients without browser metadata can still access local endpoints. This assumes a trusted single-user machine. Sandboxed HTML preview resources use their own token checks. The Claude-specific routes additionally require the workspace request header.
+
+The frozen upstream demo is retained for reference only and excluded from the application typecheck and lint. The local CI definition runs checks and builds without publishing. Historical Pi desktop packaging, site and release workflows remain in the original Git history.
