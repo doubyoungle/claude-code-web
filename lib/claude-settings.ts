@@ -66,6 +66,32 @@ export function isSensitiveKey(key: string): boolean {
   );
 }
 
+// Treat custom environment variables and HTTP headers as opaque by default.
+// A visible environment field must also pass the embedded credential checks.
+const visibleEnv = new Set([
+  "ANTHROPIC_BASE_URL",
+  "ANTHROPIC_MODEL",
+  "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+  "ANTHROPIC_DEFAULT_SONNET_MODEL",
+  "ANTHROPIC_DEFAULT_OPUS_MODEL",
+  "CLAUDE_CODE_EFFORT_LEVEL",
+]);
+
+function sensitiveField(path: string, key: string): boolean {
+  if (/(?:^|\.)headers$/i.test(path)) return true;
+  if (/(?:^|\.)env$/i.test(path)) return path !== "env" || !visibleEnv.has(key);
+  return isSensitiveKey(key);
+}
+
+function embeddedCredential(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  return (
+    /\b(?:bearer|basic)\s+\S+|\bsk-[a-z0-9_-]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY-----/i.test(value) ||
+    /\b[a-z][a-z0-9+.-]{0,20}:\/\/[^\s/?#]*@/i.test(value) ||
+    /(?:token|secret|password|passwd|authorization|cookie|api[_-]?key|access[_-]?key|signature|[?&]key)["']?\s*[:=]\s*\S/i.test(value)
+  );
+}
+
 function childPath(parent: string, key: string | number): string {
   if (typeof key === "number") return parent + "[" + key + "]";
   return parent ? parent + "." + key : key;
@@ -77,12 +103,12 @@ function maskSensitiveLeaves(value: unknown, sensitive: boolean, path: string, f
   if (isRecord(value)) {
     const out: JsonRecord = {};
     for (const [key, item] of Object.entries(value)) {
-      const fieldSensitive = sensitive || isSensitiveKey(key);
+      const fieldSensitive = sensitive || sensitiveField(path, key);
       out[key] = maskSensitiveLeaves(item, fieldSensitive, childPath(path, key), fields);
     }
     return out;
   }
-  if (sensitive && value !== null && value !== undefined) {
+  if ((sensitive || embeddedCredential(value)) && value !== null && value !== undefined) {
     fields.push(path);
     return SECRET_MASK;
   }
@@ -204,7 +230,7 @@ function mergeRedacted(
   path: string,
 ): unknown {
   if (incoming === SECRET_MASK) {
-    if (!inheritedSensitive) throw new ClaudeSettingsError(400, "掩码占位符只能用于密钥字段");
+    if (!inheritedSensitive && !embeddedCredential(previous)) throw new ClaudeSettingsError(400, "掩码占位符只能用于密钥字段");
     if (previous === undefined)
       throw new ClaudeSettingsError(400, "密钥字段 " + path + " 没有可保留的原值，请移除或输入新值");
     return cloneJson(previous);
@@ -212,7 +238,6 @@ function mergeRedacted(
   if (Array.isArray(incoming)) {
     const old = Array.isArray(previous) ? previous : [];
     if (
-      inheritedSensitive &&
       incoming.some((item) => JSON.stringify(item).includes(SECRET_MASK)) &&
       old.length !== incoming.length
     )
@@ -229,7 +254,7 @@ function mergeRedacted(
       out[key] = mergeRedacted(
         old[key],
         value,
-        inheritedSensitive || isSensitiveKey(key),
+        inheritedSensitive || sensitiveField(path, key),
         childPath(path, key),
       );
     }

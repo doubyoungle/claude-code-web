@@ -295,3 +295,30 @@ test("requests require the local Claude Web headers", async () => {
   const response = await postRoute({ settings: {}, expectedRevision: sha("") }, { host: "evil.example" });
   assert.equal(response.status, 403);
 });
+
+test("custom env, headers and embedded credentials stay masked across unrelated edits", async () => {
+  const original = {
+    env: {
+      CUSTOM_SERVICE: "hidden-one",
+      ANTHROPIC_BASE_URL: "https://user:hidden-two@gateway.invalid",
+      ANTHROPIC_MODEL: "sonnet",
+    },
+    mcpServers: {
+      docs: {
+        env: { ANTHROPIC_MODEL: "hidden-three" },
+        headers: { "X-Client": "hidden-four" },
+        args: ["--header", "Bearer hidden-five", "https://example.test/?api_key=hidden-six"],
+      },
+    },
+    hooks: { command: "run --password=hidden-seven" },
+  };
+  await writeFixture(original);
+  const view = await (await getRoute()).json();
+  assert.doesNotMatch(JSON.stringify(view), /hidden-/);
+  assert.equal(view.settings.env.ANTHROPIC_MODEL, "sonnet");
+  view.settings.model = "opus";
+  const saved = await postRoute({ settings: view.settings, expectedRevision: view.revision });
+  assert.equal(saved.status, 200);
+  assert.doesNotMatch(await saved.text(), /hidden-/);
+  assert.deepEqual(await rawSettings(), { ...original, model: "opus" });
+});
