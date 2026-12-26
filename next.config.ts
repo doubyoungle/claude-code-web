@@ -9,6 +9,8 @@ const gfmAutolinkEmailLoader = join(configDir, "lib/gfm-autolink-email-loader.cj
 
 const nextConfig: NextConfig = {
   outputFileTracingRoot: configDir,
+  // Proxy buffers API bodies. Allow 100 MiB multipart uploads plus framing.
+  experimental: { proxyClientMaxBodySize: "128mb" },
   images: { unoptimized: true },
   turbopack: {
     rules: {
