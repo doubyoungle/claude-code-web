@@ -5,10 +5,22 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { parse } from "parse5";
+import { getWebAssetMime, HTML_PREVIEW_MAX_BYTES } from "./file-types";
 import { injectSandboxedHtmlPolyfill } from "./html-sandbox-polyfill";
 import { HTML_PREVIEW_PICK_SCRIPT, tagHtmlSourceLines } from "./html-preview-pick";
 import { HTML_PREVIEW_PATH_PREFIX } from "./html-preview-sandbox";
 import { hasWindowsStreamSegment, isPathWithinRoots, resolveRealRoots } from "./path-security";
+
+/** Grant and read must agree even when the requested name is an alias. */
+export function htmlEntryError(realFile: string, stat: fs.Stats) {
+  if (!stat.isFile() || getWebAssetMime(realFile) !== "text/html")
+    return { status: 400, error: "Not an HTML file" };
+  const name = path.basename(realFile);
+  if (stat.nlink !== 1 || name.startsWith(".") || name.includes("\\"))
+    return { status: 403, error: "Preview requires a visible, single-link HTML file" };
+  if (stat.size > HTML_PREVIEW_MAX_BYTES) return { status: 413, error: "HTML preview exceeds 10 MiB" };
+  return null;
+}
 
 const GRANT_IDLE_MS = 30 * 60_000;
 const MAX_GRANTS = 200;
@@ -201,50 +213,29 @@ function headerCharset(label: string): string {
   try {
     return new TextDecoder(label).encoding.startsWith("utf-16") ? "utf-8" : label;
   } catch {
-    // Not an encoding Node knows; the browser may (iso-8859-16).
-    return label;
+    return "utf-8";
   }
 }
 
-/**
- * The charset the page's answer names, read from the file as stored. The shim
- * (about 3 KB) goes in ahead of a `<meta charset>`, past the 1,024 bytes a
- * browser prescans for it, and an unlabelled UTF-8 page would be read in the
- * locale's legacy encoding, which a `srcDoc` string never was. So the header
- * carries the page's own label, else UTF-8 when the bytes are valid UTF-8, else
- * none. A BOM wins over the header, so a page with one needs none.
- */
-export function htmlPreviewCharset(bytes: Buffer): string | null {
-  if (
-    (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) ||
-    (bytes[0] === 0xfe && bytes[1] === 0xff) ||
-    (bytes[0] === 0xff && bytes[1] === 0xfe)
-  )
-    return null;
+/** A BOM wins over a declared encoding, with UTF-8 preferred for unlabelled text. */
+function htmlPreviewCharset(bytes: Buffer): string {
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return "utf-16be";
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return "utf-16le";
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return "utf-8";
   const declared = declaredCharset(bytes.subarray(0, 1024).toString("latin1"));
   if (declared) return declared;
   try {
     UTF8.decode(bytes);
     return "utf-8";
   } catch {
-    return null;
+    return "windows-1252";
   }
 }
 
-/**
- * The page's bytes as the preview serves them: each start tag carries the
- * element's source lines, and the storage shim and the element picker go in
- * ahead of the page's scripts (lib/html-preview-pick.ts). Both are ASCII and
- * land between ASCII tags, so working on the bytes as latin1 keeps any
- * ASCII-compatible encoding (UTF-8, GBK, Shift_JIS) intact; line numbers count
- * line breaks, which those encodings share. UTF-16 has no ASCII tags to find
- * and goes out untouched.
- */
-export function htmlPreviewPage(bytes: Buffer): Buffer {
-  if ((bytes[0] === 0xfe && bytes[1] === 0xff) || (bytes[0] === 0xff && bytes[1] === 0xfe)) return bytes;
-  const bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
-  const html = bytes.subarray(bom).toString("latin1");
-  const page = injectSandboxedHtmlPolyfill(tagHtmlSourceLines(html), HTML_PREVIEW_PICK_SCRIPT);
-  if (page === html) return bytes;
-  return Buffer.concat([bytes.subarray(0, bom), Buffer.from(page, "latin1")]);
+/** Parse and serve the same Unicode text, including for UTF-16 and legacy input.
+ * Otherwise the browser may see navigation tags that the server never parsed. */
+export function htmlPreviewPage(bytes: Buffer, entryUrl: URL, assets: string): Buffer {
+  const html = new TextDecoder(htmlPreviewCharset(bytes)).decode(bytes);
+  const tagged = tagHtmlSourceLines(html, entryUrl, assets);
+  return Buffer.from(injectSandboxedHtmlPolyfill(tagged, HTML_PREVIEW_PICK_SCRIPT));
 }

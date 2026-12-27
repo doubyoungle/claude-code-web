@@ -11,7 +11,7 @@ type NativeRows = {
   typed: Set<string>;
   local: Set<string>;
   caveats: Set<string>;
-  outputs: Map<string, SessionMessage[]>;
+  outputs: Map<string, { row: SessionMessage; commandName: string }>;
 };
 
 function userText(row: SessionMessage) {
@@ -39,9 +39,8 @@ async function nativeRows(
   const typed = new Set<string>(),
     local = new Set<string>(),
     caveats = new Set<string>();
-  const outputs = new Map<string, SessionMessage[]>();
-  const roots = new Map<string, string>();
-  for (const uuid of commands.keys()) roots.set(uuid, uuid);
+  const outputs: NativeRows["outputs"] = new Map();
+  const roots = new Map([...commands].map(([uuid, command]) => [uuid, { uuid, name: command.name }]));
   try {
     const path = join(claudeDir(), "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"), id + ".jsonl");
     if ((await realpath(path)) !== path) return;
@@ -90,24 +89,25 @@ async function nativeRows(
           record.type !== "system" ||
           record.subtype !== "local_command" ||
           typeof record.content !== "string" ||
+          !selected.has(uuid) ||
           roots.has(uuid)
         )
           continue;
         const root = roots.get(parentUuid);
         if (!root) continue;
         roots.set(uuid, root);
-        local.add(root);
-
-        const group = outputs.get(root) ?? [];
-        group.push({
-          type: "system",
-          uuid,
-          session_id: id,
-          parent_tool_use_id: null,
-          parent_agent_id: null,
-          message: { role: "system", content: record.content },
+        local.add(root.uuid);
+        outputs.set(uuid, {
+          commandName: root.name,
+          row: {
+            type: "system",
+            uuid,
+            session_id: id,
+            parent_tool_use_id: null,
+            parent_agent_id: null,
+            message: { role: "system", content: record.content },
+          },
         });
-        outputs.set(root, group);
       }
     } finally {
       await file.close();
@@ -134,7 +134,11 @@ function outputRows(row: SessionMessage, text: string, commandName?: string) {
 }
 
 export async function commandHistory(id: string, cwd: string, json = false) {
-  const rows = await getSessionMessages(id, { dir: cwd, includeSystemMessages: json });
+  // SDK 0.3.358 selects the parent chain, but omits trailing system outputs
+  // unless includeCommandRows is set (supported at runtime, not yet typed).
+  // Keep its UUIDs and ordering authoritative even when restoring raw content.
+  const options = { dir: cwd, includeSystemMessages: true, includeCommandRows: "all" };
+  const rows = await getSessionMessages(id, options);
   const commands = new Map<string, Command>();
   const candidates = new Map<string, string>();
   for (const row of rows) {
@@ -145,24 +149,22 @@ export async function commandHistory(id: string, cwd: string, json = false) {
     const text = commandText(raw);
     if (text !== raw) commands.set(row.uuid, { text, name: text.slice(1).split(/\s/, 1)[0] });
   }
-  if (!candidates.size) return rows;
+  if (!candidates.size) return json ? rows : rows.filter((row) => row.type !== "system");
   const native = await nativeRows(id, cwd, new Set(rows.map((row) => row.uuid)), commands);
-  if (json) {
-    const originals = new Map([...(native?.outputs.values() ?? [])].flat().map((row) => [row.uuid, row]));
-    const seen = new Set<string>();
-    const merged: SessionMessage[] = [];
-    for (const row of rows) {
-      for (const item of [row, ...(native?.outputs.get(row.uuid) ?? [])]) {
-        if (seen.has(item.uuid)) continue;
-        seen.add(item.uuid);
-        merged.push(originals.get(item.uuid) ?? item);
-      }
-    }
-    return merged;
-  }
+  if (json) return rows.map((row) => native?.outputs.get(row.uuid)?.row ?? row);
   const result: SessionMessage[] = [];
   let previous: Command | undefined;
   for (const row of rows) {
+    if (row.type === "system") {
+      const output = native?.outputs.get(row.uuid);
+      if (output) {
+        const text = (output.row.message as { content: string }).content;
+        result.push(
+          ...outputRows(output.row, text, output.commandName).filter((item) => item.message.content.trim()),
+        );
+      }
+      continue;
+    }
     const raw = candidates.get(row.uuid);
     // This flag is present on current SDK records but absent from its public typings.
     const local =
@@ -183,10 +185,6 @@ export async function commandHistory(id: string, cwd: string, json = false) {
     if (local && command) {
       result.push({ ...row, message: { role: "user", content: command.text } });
       previous = command;
-      for (const output of native?.outputs.get(row.uuid) ?? []) {
-        const text = (output.message as { content: string }).content;
-        result.push(...outputRows(output, text, command.name).filter((item) => item.message.content.trim()));
-      }
       continue;
     }
     if (local && raw) {

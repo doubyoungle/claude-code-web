@@ -11,7 +11,7 @@ import {
   useMemo,
   useRef,
 } from "react";
-import { dropFileDrafts, hasDirtyFileDraftMatching, moveFileDrafts } from "@/lib/file-drafts";
+import { hasDirtyFileDraftMatching, moveFileDrafts, prepareDraftDeletion } from "@/lib/file-drafts";
 import { movedFilePath } from "./file-tab-state";
 import { getFileIcon, FolderIcon } from "./FileIcons";
 import {
@@ -1114,7 +1114,7 @@ function ChangeRow({
   return (
     <div
       className={`file-tree-row${manage?.menuPath === node.fullPath ? " is-menu-open" : ""}`}
-      onClick={() => onOpenFile(status.filePath, name, { modeHint: "diff" })}
+      onClick={() => onOpenFile(node.fullPath, name, { modeHint: "diff" })}
       onContextMenu={
         manage
           ? (event) => {
@@ -1607,6 +1607,10 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
         );
         parts.push(`${t("files.failedCount", { count: errors.length })}: ${failures}`);
       }
+      if (data.warnings?.length) {
+        const names = summarizeNames(data.warnings, (count) => t("files.moreNames", { count }));
+        parts.push(t("files.uploadCleanupWarning", { names }));
+      }
       parts.push(...notes);
       const added = uploadTopEntries(uploaded);
       const mentionAction =
@@ -1629,7 +1633,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
         notify({
           message: parts.join(" · "),
           actions: mentionAction,
-          sticky: errors.length > 0 || notes.length > 0,
+          sticky: errors.length > 0 || notes.length > 0 || !!data.warnings?.length,
         });
 
       if (uploaded.length > 0) {
@@ -1822,19 +1826,22 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
       const to = joinFilePath(directory, name);
       try {
         await moveFileEntry(from, directory, name);
-        moveFileDrafts((path) => movedFilePath(path, from, to));
+        const conflicts = moveFileDrafts((path) => movedFilePath(path, from, to));
         remapExpanded(from, to);
         onEntryMoved?.(from, to);
         setTreeRefreshKey((key) => key + 1);
-        if (undo) return;
+        if (undo && !conflicts.length) return;
         notify({
-          message: renamed
-            ? t("files.renamedTo", { name })
-            : t("files.movedTo", {
-                name,
-                directory: getRelativeFilePath(directory, cwd) || getFileName(cwd) || cwd,
-              }),
-          actions: [
+          sticky: conflicts.length > 0,
+          message: conflicts.length
+            ? t("files.keptDrafts", { count: conflicts.length })
+            : renamed
+              ? t("files.renamedTo", { name })
+              : t("files.movedTo", {
+                  name,
+                  directory: getRelativeFilePath(directory, cwd) || getFileName(cwd) || cwd,
+                }),
+          actions: undo ? [] : [
             {
               id: "undo",
               label: t("files.undo"),
@@ -1926,12 +1933,15 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
       const matches = (path: string) => movedFilePath(path, node.fullPath, node.fullPath) !== null;
       if (hasDirtyFileDraftMatching(matches) && !window.confirm(t("files.discardEdit", { file: node.name })))
         return;
+      const finishDeletion = prepareDraftDeletion(matches);
       deleteFileEntry(node.fullPath, node.isDir)
         .then(() => {
-          dropFileDrafts(matches);
+          const kept = finishDeletion();
           onEntryDeleted?.(node.fullPath);
           setTreeRefreshKey((key) => key + 1);
-          notify({ message: t("files.deletedEntry", { name: node.name }) });
+          notify(kept.length
+            ? { message: t("files.keptDrafts", { count: kept.length }), sticky: true }
+            : { message: t("files.deletedEntry", { name: node.name }) });
         })
         .catch((failure) => notify({ message: errorMessage(failure) }));
     },

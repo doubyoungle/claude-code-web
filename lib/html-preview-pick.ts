@@ -20,6 +20,7 @@ export const HTML_PICK_ATTRIBUTE = "data-claude-l";
 
 interface Located {
   tagName?: string;
+  attrs?: { name: string; value: string; prefix?: string }[];
   childNodes?: Located[];
   content?: Located;
   sourceCodeLocation?: {
@@ -51,15 +52,52 @@ function trailingLineBreaks(html: string, end: number): number {
   return lineBreaks(html.slice(from, end));
 }
 
-/**
- * The page with each element's source lines on its start tag. The text is the
- * page's bytes read as latin1, so offsets are bytes and the attribute, being
- * ASCII, leaves any ASCII-compatible encoding intact around it.
- */
-export function tagHtmlSourceLines(html: string): string {
+// CSP restricts subresources but not navigation of the sandbox itself. Process
+// parsed attributes before delivery, including entities and duplicate names.
+// Only explicit links to another HTML page of this grant or a fragment survive.
+function staticTag(node: Located, entry: URL, assets: string): string | null {
+  const tag = node.tagName;
+  const attrs = node.attrs ?? [];
+  const attr = (name: string) => attrs.find((a) => a.name.toLowerCase() === name && !a.prefix)?.value;
+  if (
+    (tag === "meta" && attr("http-equiv") !== undefined) ||
+    (tag === "link" && attr("rel")?.toLowerCase().trim() !== "stylesheet") ||
+    tag === "base"
+  )
+    return "<" + tag + ">";
+  // SVG animations can change an anchor's destination after parsing.
+  if ((tag === "set" || tag === "animate") && attr("attributename")?.trim().toLowerCase().endsWith("href"))
+    return "<" + tag + "/>";
+  if (tag !== "a" && tag !== "area") return null;
+  const quote = (value: string) =>
+    value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
+  let result = "<" + tag;
+  for (const { name, value, prefix } of attrs) {
+    if (
+      prefix ||
+      !/^[a-zA-Z_:][a-zA-Z0-9_.:-]*$/.test(name) ||
+      ["ping", "download", "target", "attributionsrc"].includes(name)
+    )
+      continue;
+    if (name === "href" || name === "xlink:href") {
+      if (name !== "href") continue;
+      try {
+        const url = new URL(value, entry);
+        if (url.href.startsWith(assets) && /\.html?$/i.test(url.pathname))
+          result += ' href="' + quote(url.pathname + url.search + url.hash) + '"';
+      } catch {
+        /* Invalid URLs are inert. */
+      }
+    } else result += " " + name + '="' + quote(value) + '"';
+  }
+  return result + ">";
+}
+
+/** Tag the original source lines while neutralizing navigation in the same parse. */
+export function tagHtmlSourceLines(html: string, entry: URL, assets: string): string {
   if (!html) return html;
   const document = parse(html, { sourceCodeLocationInfo: true }) as unknown as Located;
-  const inserts = new Map<number, string>();
+  const edits = new Map<number, { end: number; text: string }>();
   // Tags left open nest one level each and all end at the same place, so a log
   // with an unclosed `<span>` a line is thousands deep: the walk keeps its own
   // stack, and each end is looked at once.
@@ -87,20 +125,29 @@ export function tagHtmlSourceLines(html: string): string {
       );
       const at = written ? location.startTag.startOffset + written[0].length : -1;
       // A reopened formatting element shares its tag with the first one.
-      if (at > 0 && !inserts.has(at)) inserts.set(at, ` ${HTML_PICK_ATTRIBUTE}="${lines}"`);
+      if (at > 0) {
+        const label = " " + HTML_PICK_ATTRIBUTE + '="' + lines + '"';
+        const safe = staticTag(node, entry, assets);
+        const { startOffset, endOffset } = location.startTag;
+        if (safe !== null) {
+          const text = !safe.endsWith("/>") ? safe.slice(0, -1) + label + ">" : safe;
+          edits.set(startOffset, { end: endOffset, text });
+        } else if (!edits.has(at)) edits.set(at, { end: at, text: label });
+      }
     }
     // Popped in document order: the children, then a template's content.
     if (node.content) stack.push(node.content);
     const children = node.childNodes ?? [];
     for (let index = children.length - 1; index >= 0; index--) stack.push(children[index]);
   }
-  if (inserts.size === 0) return html;
-  const offsets = [...inserts.keys()].sort((a, b) => a - b);
+  if (edits.size === 0) return html;
+  const offsets = [...edits.keys()].sort((a, b) => a - b);
   const parts: string[] = [];
   let from = 0;
   for (const offset of offsets) {
-    parts.push(html.slice(from, offset), inserts.get(offset)!);
-    from = offset;
+    const edit = edits.get(offset)!;
+    parts.push(html.slice(from, offset), edit.text);
+    from = edit.end;
   }
   parts.push(html.slice(from));
   return parts.join("");

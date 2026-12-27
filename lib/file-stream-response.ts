@@ -1,13 +1,15 @@
 import fs from "fs";
+import type { FileHandle } from "node:fs/promises";
 import path from "path";
 import { contentDisposition } from "./content-disposition";
 import { frameAncestorsDirective } from "./frame-ancestors";
 
 function createFileBodyStream(
-  filePath: string,
+  source: string | FileHandle,
   range?: { start: number; end: number },
 ): ReadableStream<Uint8Array> {
-  const fileStream = fs.createReadStream(filePath, range);
+  const fileStream =
+    typeof source === "string" ? fs.createReadStream(source, range) : source.createReadStream(range);
   let closed = false;
 
   return new ReadableStream<Uint8Array>({
@@ -78,6 +80,8 @@ export function streamFile(
   requestHeaders: Headers,
   asDownload = false,
   extraHeaders: Record<string, string> = {},
+  // A response with a body owns this handle. For 304/416 the caller still owns it.
+  handle?: FileHandle,
 ): Response {
   const headers: Record<string, string> = {
     "Content-Type": contentType,
@@ -115,12 +119,17 @@ export function streamFile(
   const ifRange = requestHeaders.get("if-range");
   const rangeHeader = ifRange === null || ifRange === etag ? requestHeaders.get("range") : null;
   if (!rangeHeader) {
-    return new Response(createFileBodyStream(filePath), {
-      headers: {
-        ...headers,
-        "Content-Length": String(stat.size),
+    return new Response(
+      handle && stat.size === 0
+        ? null
+        : createFileBodyStream(handle ?? filePath, handle ? { start: 0, end: stat.size - 1 } : undefined),
+      {
+        headers: {
+          ...headers,
+          "Content-Length": String(stat.size),
+        },
       },
-    });
+    );
   }
 
   const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader);
@@ -154,7 +163,7 @@ export function streamFile(
 
   end = Math.min(end, stat.size - 1);
   const chunkSize = end - start + 1;
-  return new Response(createFileBodyStream(filePath, { start, end }), {
+  return new Response(createFileBodyStream(handle ?? filePath, { start, end }), {
     status: 206,
     headers: {
       ...headers,

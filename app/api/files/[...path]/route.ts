@@ -42,7 +42,7 @@ import { FILE_WATCH_HEARTBEAT_MS } from "@/lib/file-version";
 import { pageStreamLabel, registerPageStream } from "@/lib/page-stream-registry";
 import { frameAncestorsDirective } from "@/lib/frame-ancestors";
 import { streamFile } from "@/lib/file-stream-response";
-import { grantHtmlPreview, htmlPreviewRoot, htmlPreviewUrl } from "@/lib/html-preview";
+import { grantHtmlPreview, htmlEntryError, htmlPreviewRoot, htmlPreviewUrl } from "@/lib/html-preview";
 import { languageOfFile } from "@/lib/file-languages";
 import { errorMessage } from "@/lib/errors";
 import {
@@ -270,6 +270,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const conflictSet = new Set(inspection.conflicts);
     const nonReplaceableSet = new Set(inspection.nonReplaceable);
     const uploaded: string[] = [];
+    const warnings: string[] = [];
     const skipped: string[] = [];
     const errors: Array<{ name: string; error: string }> = [];
     // Files this upload wrote, by device and inode: on a case-insensitive disk
@@ -316,7 +317,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
             throw Object.assign(new Error("Already exists"), { code: "EEXIST" });
           }
         }
-        await writeUpload(destination, bytes, conflictSet.has(uploadPath));
+        await writeUpload(destination, bytes, conflictSet.has(uploadPath), () => {
+          warnings.push(uploadPath);
+        });
         const key = fileKey(destination);
         if (key) written.add(key);
         uploaded.push(uploadPath);
@@ -329,7 +332,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       }
     }
 
-    return NextResponse.json({ uploaded, skipped, errors }, { status: errors.length > 0 ? 207 : 200 });
+    return NextResponse.json(
+      { uploaded, skipped, errors, ...(warnings.length ? { warnings } : {}) },
+      { status: errors.length > 0 ? 207 : 200 },
+    );
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error) }, { status: 500 });
   }
@@ -444,6 +450,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
         return NextResponse.json({ error: "Not an HTML file" }, { status: 400 });
       }
       const realFile = fs.realpathSync(filePath);
+      const invalid = htmlEntryError(realFile, stat);
+      if (invalid) return NextResponse.json({ error: invalid.error }, { status: invalid.status });
       const root = htmlPreviewRoot(realFile, allowedRoots);
       if (!root) return NextResponse.json({ error: "Access denied" }, { status: 403 });
       const token = grantHtmlPreview(root, path.dirname(realFile));

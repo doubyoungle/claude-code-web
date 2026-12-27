@@ -23,6 +23,7 @@ git(
 );
 writeFileSync(join(cwd, "example.txt"), "updated-text\n");
 writeFileSync(join(cwd, "other file.md"), "preview-text\n");
+writeFileSync(join(cwd, "denied.html"), "<p>sourceFixture</p><script>window.executed = true</script>");
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 const page = await browser.newPage({
   locale: "zh-CN",
@@ -31,6 +32,7 @@ const page = await browser.newPage({
 });
 const errors = [];
 page.on("console", (m) => {
+  if (m.location().url.includes("type=html-preview") && m.text().includes("403")) return;
   if (m.type() === "error") errors.push(m.text().slice(0, 80));
 });
 page.on("pageerror", (e) => {
@@ -115,6 +117,14 @@ try {
   await panel.getByText("example.txt", { exact: true }).first().click();
   await panel.getByText("updated-text", { exact: true }).first().waitFor();
   console.log("file preview");
+  await page.route("**/api/files/**type=html-preview*", (route) =>
+    route.fulfill({ status: 403, json: { error: "fixture denied" } }),
+  );
+  await panel.getByText("denied.html", { exact: true }).first().click();
+  await panel.getByText(/HTML 预览失败.*fixture denied/).waitFor();
+  await panel.getByText("sourceFixture", { exact: false }).first().waitFor();
+  assert.equal(await panel.locator("iframe[srcdoc]").count(), 0);
+  console.log("Denied HTML preview returned to source with a reason");
   await top("Git Diff").click();
   await panel.locator(".sidebar-files-scroll").getByText("example.txt", { exact: true }).first().click();
   await panel.getByText("original-text", { exact: false }).first().waitFor();

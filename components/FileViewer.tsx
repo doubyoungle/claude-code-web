@@ -29,7 +29,6 @@ import {
 } from "@/lib/file-types";
 import { getFileDirectory, getFileName, getRelativeFilePath } from "@/lib/file-paths";
 import { fileVersion, fileVersionChanged } from "@/lib/file-version";
-import { injectSandboxedHtmlPolyfill } from "@/lib/html-sandbox-polyfill";
 import { HTML_PREVIEW_SANDBOX } from "@/lib/html-preview-sandbox";
 import {
   parsePickedLines,
@@ -1379,15 +1378,11 @@ function TextFileViewer({
   });
   const onStateChangeRef = useRef(onStateChange);
   const [selectedLineRange, setSelectedLineRange] = useState<SelectedLineRange | null>(null);
-  // Whole file for an HTML preview whose source view is still chunked.
-  const [htmlFull, setHtmlFull] = useState<{ text?: string; error?: string } | null>(null);
-  // The HTML preview's page URL (lib/html-preview.ts), or `fallback` when the
-  // server grants none and the page goes into a srcDoc frame on its own.
+  const [previewError, setPreviewError] = useState<{ path: string; reason: string } | null>(null);
   const [htmlFrame, setHtmlFrame] = useState<{
     path: string;
     url?: string;
     version?: string | null;
-    fallback?: boolean;
   } | null>(null);
 
   onStateChangeRef.current = onStateChange;
@@ -1759,12 +1754,7 @@ function TextFileViewer({
     }
   }, [data, isDelimitedTable, updateDisplayMode]);
 
-  // An HTML preview loads the page from the preview route, so its relative CSS,
-  // scripts and images load as they do from disk. Each new version of the file
-  // (a watch change, a reload) asks again (the server hands back the same live
-  // token) and reloads the frame; a change to only a stylesheet or script does
-  // not. A file the server grants no folder for (403: one only a session named)
-  // or a failed request falls back to the srcDoc frame.
+  // Only the authorized route supplies the static preview policy. Show source on failure.
   const htmlPreviewActive = isHtml && effectiveDisplayMode === "preview";
   const htmlVersion = htmlPreviewActive ? fileVersion(data) : null;
   useEffect(() => {
@@ -1773,46 +1763,23 @@ function TextFileViewer({
       return;
     }
     const controller = new AbortController();
+    setPreviewError(null);
     fetch(getFileApiUrl(filePath, "html-preview", sourceSessionId), { signal: controller.signal })
       .then(async (r) => {
-        const body = (await r.json().catch(() => null)) as { url?: unknown } | null;
-        if (!r.ok || typeof body?.url !== "string") throw new Error(`HTTP ${r.status}`);
+        const body = (await r.json().catch(() => null)) as { url?: unknown; error?: unknown } | null;
+        if (controller.signal.aborted) return;
+        if (!r.ok || typeof body?.url !== "string")
+          throw new Error(typeof body?.error === "string" ? body.error : "HTTP " + r.status);
         setHtmlFrame({ path: filePath, url: body.url, version: htmlVersion });
       })
-      .catch(() => {
-        if (!controller.signal.aborted) setHtmlFrame({ path: filePath, fallback: true });
+      .catch((error) => {
+        if (controller.signal.aborted) return;
+        setPreviewError({ path: filePath, reason: error instanceof Error ? error.message : String(error) });
+        updateDisplayMode("source");
       });
     return () => controller.abort();
-  }, [htmlPreviewActive, htmlVersion, filePath, sourceSessionId]);
+  }, [htmlPreviewActive, htmlVersion, filePath, sourceSessionId, updateDisplayMode]);
   const htmlFrameUrl = htmlFrame?.path === filePath ? htmlFrame.url : undefined;
-  const htmlFallback = htmlFrame?.path === filePath && !!htmlFrame.fallback;
-
-  // Large HTML: the source view loads 256 KB chunks, but a half document cannot
-  // render, so the srcDoc fallback fetches the whole file once. A new `data` (watch
-  // change, reload) refetches it; the previous page stays up meanwhile, so a
-  // live change does not flash "Loading".
-  const needsHtmlFull =
-    htmlFallback &&
-    displayMode === "preview" &&
-    data?.language === "html" &&
-    data.truncated &&
-    data.size <= HTML_PREVIEW_MAX_BYTES;
-  useEffect(() => {
-    if (!needsHtmlFull) {
-      setHtmlFull(null);
-      return;
-    }
-    const controller = new AbortController();
-    fetch(getFileApiUrl(filePath, "download", sourceSessionId), { signal: controller.signal })
-      .then(async (r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        setHtmlFull({ text: await r.text() });
-      })
-      .catch((e) => {
-        if (!controller.signal.aborted) setHtmlFull({ error: String(e) });
-      });
-    return () => controller.abort();
-  }, [needsHtmlFull, data, filePath, sourceSessionId]);
 
   useEffect(() => {
     if (gitDiffResolved && !hasGitDiff && displayMode === "diff") updateDisplayMode("source");
@@ -1840,11 +1807,6 @@ function TextFileViewer({
 
   // Plain text needs no Prism language; any other file loads its own once.
   const prismReady = usePrismLanguage(language, Boolean(data) && language !== "text");
-  const rawHtml = data?.truncated ? htmlFull?.text : viewerContent;
-  const htmlPreview = useMemo(
-    () => (htmlPreviewActive && htmlFallback ? injectSandboxedHtmlPolyfill(rawHtml ?? "") : ""),
-    [htmlPreviewActive, htmlFallback, rawHtml],
-  );
   // A partly loaded HTML file previews whole, so Load more belongs to its source view.
   const showLoadMore = !!data?.truncated && !(isHtml && effectiveDisplayMode === "preview");
   // react-syntax-highlighter rebuilds every token element on each render, which
@@ -1922,8 +1884,7 @@ function TextFileViewer({
 
   // Picking an element in the HTML preview (lib/html-preview-pick.ts). A page
   // the preview route served carries the picker and answers the frame's
-  // hello; the srcDoc fallback and a page too large to tag never do, and get
-  // no button. A pick becomes the mention a Source view selection inserts,
+  // hello. A pick becomes the mention a Source view selection inserts,
   // naming the page the frame shows now. One pick ends picking, Shift keeps it.
   const htmlFrameRef = useRef<HTMLIFrameElement | null>(null);
   const [htmlPickReady, setHtmlPickReady] = useState(false);
@@ -2383,6 +2344,12 @@ function TextFileViewer({
         </div>
       </div>
 
+      {previewError?.path === filePath && effectiveDisplayMode === "source" && !editing && (
+        <div role="status" style={{ padding: "6px 12px", fontSize: 12, color: "var(--text-dim)" }}>
+          {t("i18n.htmlPreviewFailed", { reason: previewError.reason })}
+        </div>
+      )}
+
       {showLoadMore && data?.truncated && (
         <div
           className="file-viewer-load-more"
@@ -2496,19 +2463,8 @@ function TextFileViewer({
             style={{ width: "100%", height: "100%", border: "none", background: "var(--bg)" }}
             title={t("i18n.htmlPreview")}
           />
-        ) : htmlPreviewActive && !htmlFallback ? (
+        ) : htmlPreviewActive ? (
           <div style={{ padding: 24, color: "var(--text-dim)", fontSize: 12 }}>{t("i18n.loading")}</div>
-        ) : isHtml && effectiveDisplayMode === "preview" && data?.truncated && !htmlFull?.text ? (
-          <div style={{ padding: 24, color: "var(--text-dim)", fontSize: 12 }}>
-            {htmlFull?.error ?? t("i18n.loading")}
-          </div>
-        ) : isHtml && effectiveDisplayMode === "preview" ? (
-          <iframe
-            srcDoc={htmlPreview}
-            sandbox={HTML_PREVIEW_SANDBOX}
-            style={{ width: "100%", height: "100%", border: "none", background: "var(--bg)" }}
-            title={t("i18n.htmlPreview")}
-          />
         ) : isMarkdown && effectiveDisplayMode === "preview" ? (
           <>
             <div

@@ -34,6 +34,8 @@ import {
 } from "@/components/terminal-tab-state";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useResizablePanel } from "@/hooks/useResizablePanel";
+import { useRecoveryPaths } from "@/lib/file-drafts";
+import { getFileName, normalizeFilePathSlashes } from "@/lib/file-paths";
 import type { FileLinkTarget } from "@/lib/file-links";
 import { movePanelTab, orderPanelTabs } from "@/lib/panel-tab-order";
 import styles from "./Panels.module.css";
@@ -55,7 +57,7 @@ interface Props {
 const maxWidth = () =>
   window.innerWidth - (document.querySelector(".session-sidebar")?.clientWidth || 0) - 360;
 const getDefaultWidth = () => Math.min(640, Math.round(window.innerWidth * 0.42));
-const nameOf = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) || path;
+const nameOf = (path: string) => getFileName(path) || path;
 
 export function Panels(props: Props) {
   const { cwd, active, onChange } = props;
@@ -217,6 +219,7 @@ function Files({ active, cwd, onChange, onMention, refreshKey = 0 }: Props) {
   const [kept, setKept] = useState<string[]>([]);
   const viewing = active === "files" || active === "git";
   const git = active === "git";
+  const recovery = useRecoveryPaths(cwd);
   const shown = orderPanelTabs(tabs, order);
   const current = tabs.some((tab) => tab.id === selected) ? selected : shown.at(-1)?.id;
   const collapsed = folded && !!current;
@@ -229,6 +232,7 @@ function Files({ active, cwd, onChange, onMention, refreshKey = 0 }: Props) {
   }, [viewing, git]);
   useEffect(() => setKept((prev) => updateKeptFileTabIds(prev, tabs, current ?? null)), [tabs, current]);
   function open(filePath: string, label: string, opts?: { modeHint?: "diff"; target?: FileLinkTarget }) {
+    filePath = normalizeFilePathSlashes(filePath);
     const tabId = "file:" + filePath;
     setTabs((prev) =>
       openFileTab(prev, { tabId, filePath, fileName: label, modeHint: opts?.modeHint, ...opts?.target }),
@@ -292,6 +296,14 @@ function Files({ active, cwd, onChange, onMention, refreshKey = 0 }: Props) {
               <EyeIcon />
             </button>
           </>
+        )}
+        {recovery.length > 0 && (
+          <button
+            title="打开移动或删除后保留的草稿"
+            onClick={() => recovery.forEach((path) => open(path, getFileName(path)))}
+          >
+            草稿 ({recovery.length})
+          </button>
         )}
         <button title="刷新文件和变更" onClick={() => setReload((n) => n + 1)}>
           <RefreshIcon />

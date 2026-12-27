@@ -1,10 +1,11 @@
 import fs from "node:fs";
+import type { FileHandle } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { NextRequest } from "next/server";
 import { streamFile } from "@/lib/file-stream-response";
-import { getWebAssetMime, HTML_PREVIEW_MAX_BYTES } from "@/lib/file-types";
+import { getWebAssetMime } from "@/lib/file-types";
 import {
-  htmlPreviewCharset,
+  htmlEntryError,
   htmlPreviewPage,
   lookupHtmlPreview,
   resolveHtmlPreviewFile,
@@ -33,33 +34,15 @@ function notFound(): Response {
   return new Response("Not found", { status: 404, headers: PREVIEW_HEADERS });
 }
 
-async function readPage(filePath: string, expected: fs.Stats) {
-  if (expected.size > HTML_PREVIEW_MAX_BYTES) return null;
-  const file = await fs.promises.open(
-    filePath,
-    fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
-  );
-  try {
-    const stat = await file.stat();
-    if (
-      !stat.isFile() ||
-      stat.dev !== expected.dev ||
-      stat.ino !== expected.ino ||
-      stat.size !== expected.size ||
-      stat.nlink !== 1
-    )
-      return null;
-    const bytes = Buffer.alloc(stat.size + 1);
-    let offset = 0;
-    while (offset < bytes.length) {
-      const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, offset);
-      if (!bytesRead) break;
-      offset += bytesRead;
-    }
-    return offset === stat.size ? bytes.subarray(0, offset) : null;
-  } finally {
-    await file.close();
+async function readPage(file: FileHandle, size: number) {
+  const bytes = Buffer.alloc(size + 1);
+  let offset = 0;
+  while (offset < bytes.length) {
+    const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, offset);
+    if (!bytesRead) break;
+    offset += bytesRead;
   }
+  return offset === size ? bytes.subarray(0, offset) : null;
 }
 
 export async function GET(
@@ -71,19 +54,34 @@ export async function GET(
   if (!grant) return notFound();
   const filePath = resolveHtmlPreviewFile(grant, segments);
   if (!filePath) return notFound();
+  let file: FileHandle | undefined;
   try {
     const stat = await fs.promises.lstat(filePath);
     if (!stat.isFile() || stat.nlink !== 1 || resolveHtmlPreviewFile(grant, segments) !== filePath)
       return notFound();
+    file = await fs.promises.open(
+      filePath,
+      fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
+    );
+    const opened = await file.stat();
+    if (
+      !opened.isFile() ||
+      opened.dev !== stat.dev ||
+      opened.ino !== stat.ino ||
+      opened.size !== stat.size ||
+      opened.nlink !== 1 ||
+      resolveHtmlPreviewFile(grant, segments) !== filePath
+    )
+      return notFound();
     const contentType = getWebAssetMime(filePath);
     if (contentType === "text/html") {
-      const bytes = await readPage(filePath, stat);
+      if (htmlEntryError(filePath, opened)) return notFound();
+      const bytes = await readPage(file, opened.size);
       if (!bytes) return notFound();
-      const body = htmlPreviewPage(bytes);
-      const charset = htmlPreviewCharset(bytes);
       const host = request.headers.get("host") || new URL(request.url).host;
       if (!/^(?:localhost|127\.0\.0\.1)(?::\d+)?$/i.test(host)) return notFound();
       const assets = "http://" + host + HTML_PREVIEW_PATH_PREFIX + token + "/";
+      const body = htmlPreviewPage(bytes, new URL(request.nextUrl.pathname, assets), assets);
       const policy = [
         "sandbox " + HTML_PREVIEW_SANDBOX,
         "default-src 'none'",
@@ -101,7 +99,7 @@ export async function GET(
         headers: {
           ...PREVIEW_HEADERS,
           "Content-Security-Policy": policy,
-          "Content-Type": charset ? `${contentType}; charset=${charset}` : contentType,
+          "Content-Type": "text/html; charset=utf-8",
           "Content-Length": String(body.length),
         },
       });
@@ -115,8 +113,12 @@ export async function GET(
     const extra = contentType.startsWith("font/")
       ? { ...PREVIEW_HEADERS, "Access-Control-Allow-Origin": "null" }
       : PREVIEW_HEADERS;
-    return streamFile(filePath, stat, contentType, request.headers, false, extra);
+    const response = streamFile(filePath, opened, contentType, request.headers, false, extra, file);
+    if (response.body) file = undefined; // FileHandle.createReadStream closes it on end or cancellation.
+    return response;
   } catch {
     return notFound();
+  } finally {
+    await file?.close();
   }
 }

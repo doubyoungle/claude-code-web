@@ -1,3 +1,4 @@
+import { normalizeFilePathSlashes } from "./file-paths";
 import { useCallback, useSyncExternalStore } from "react";
 import type { FileViewerDisplayMode } from "./file-viewer-state";
 
@@ -24,13 +25,20 @@ export interface FileDraft {
   revision: number;
   /** The last save found the file changed on disk. */
   conflict: boolean;
+  /** The original path was removed or replaced. Keep a way back even after closing the tab. */
+  recovery?: boolean;
 }
 
 const drafts = new Map<string, FileDraft>();
 const listeners = new Set<() => void>();
 let revision = 0;
 
+let recoverable: string[] = [];
 function notify(): void {
+  const next = [...drafts].filter(([, draft]) => draft.recovery).map(([path]) => path);
+  if (next.length !== recoverable.length || next.some((path, i) => path !== recoverable[i])) {
+    recoverable = next;
+  }
   for (const listener of listeners) listener();
 }
 
@@ -44,11 +52,11 @@ export function isFileDraftDirty(draft: FileDraft | undefined): boolean {
 }
 
 export function getFileDraft(filePath: string): FileDraft | undefined {
-  return drafts.get(filePath);
+  return drafts.get(normalizeFilePathSlashes(filePath));
 }
 
 export function hasUnsavedFileDraft(filePath: string): boolean {
-  return isFileDraftDirty(drafts.get(filePath));
+  return isFileDraftDirty(getFileDraft(filePath));
 }
 
 export function hasDirtyFileDraftMatching(matches: (filePath: string) => boolean): boolean {
@@ -61,23 +69,28 @@ export function startFileDraft(
   filePath: string,
   draft: Pick<FileDraft, "text" | "base" | "returnMode">,
 ): void {
-  drafts.set(filePath, { ...draft, original: draft.text, revision: ++revision, conflict: false });
+  drafts.set(normalizeFilePathSlashes(filePath), {
+    ...draft,
+    original: draft.text,
+    revision: ++revision,
+    conflict: false,
+  });
   notify();
 }
 
 export function endFileDraft(filePath: string): void {
-  if (drafts.delete(filePath)) notify();
+  if (drafts.delete(normalizeFilePathSlashes(filePath))) notify();
 }
 
 /** The textarea's new text: listeners hear of it only when the draft turns dirty or clean. */
 export function setFileDraftText(filePath: string, text: string): void {
-  const draft = drafts.get(filePath);
+  const draft = getFileDraft(filePath);
   if (!draft || draft.text === text) return;
   const wasDirty = isFileDraftDirty(draft);
   draft.text = text;
   if (wasDirty !== isFileDraftDirty(draft)) {
     // A new object, so a snapshot comparison sees the dirty state change.
-    drafts.set(filePath, { ...draft });
+    drafts.set(normalizeFilePathSlashes(filePath), { ...draft });
     notify();
   }
 }
@@ -89,7 +102,7 @@ export function setFileDraftText(filePath: string, text: string): void {
  * not touch. Typing and a rebase keep the revision; only a new draft bumps it.
  */
 export function getFileDraftRevision(filePath: string, revision: number): FileDraft | undefined {
-  const draft = drafts.get(filePath);
+  const draft = getFileDraft(filePath);
   return draft?.revision === revision ? draft : undefined;
 }
 
@@ -142,33 +155,67 @@ export function markFileDraftConflict(revision: number): void {
   notify();
 }
 
-/** The explorer moved or renamed entries: drafts follow (`target` maps a path, null when unaffected). */
-export function moveFileDrafts(target: (filePath: string) => string | null): void {
+/** Return paths to reopen for recovery when a destination draft already exists. */
+export function moveFileDrafts(target: (filePath: string) => string | null): string[] {
+  const conflicts: string[] = [];
   let changed = false;
   for (const [filePath, draft] of [...drafts]) {
     const next = target(filePath);
     if (next === null || next === filePath) continue;
-    drafts.delete(filePath);
-    drafts.set(next, draft);
+    const existing = drafts.get(next);
+    if (existing) {
+      // The old file is gone, but its tab can still display the original draft.
+      drafts.set(filePath, { ...draft, conflict: true, recovery: true });
+      drafts.set(next, { ...existing, conflict: true, recovery: true });
+      conflicts.push(filePath, next);
+    } else {
+      drafts.delete(filePath);
+      drafts.set(next, draft);
+    }
     changed = true;
   }
   if (changed) notify();
+  return conflicts;
 }
 
-/** The explorer deleted entries: their drafts go with them. */
-export function dropFileDrafts(matches: (filePath: string) => boolean): void {
-  let changed = false;
-  for (const filePath of [...drafts.keys()]) {
-    if (!matches(filePath)) continue;
-    drafts.delete(filePath);
-    changed = true;
+/** Snapshot by value. Typing mutates text in place without bumping the draft revision.
+ * Invoke the returned function only once the deletion succeeded on disk. */
+export function prepareDraftDeletion(matches: (path: string) => boolean): () => string[] {
+  const approved = new Map<string, FileDraft>();
+  for (const [path, draft] of drafts) {
+    if (matches(path)) approved.set(path, { ...draft });
   }
-  if (changed) notify();
+  return () => {
+    const kept: string[] = [];
+    for (const [path, current] of drafts) {
+      if (!matches(path)) continue;
+      const before = approved.get(path);
+      if (
+        before?.revision === current.revision &&
+        before.text === current.text &&
+        before.base === current.base &&
+        before.original === current.original
+      ) {
+        drafts.delete(path);
+      } else {
+        drafts.set(path, { ...current, conflict: true, recovery: true });
+        kept.push(path);
+      }
+    }
+    if (approved.size || kept.length) notify();
+    return kept;
+  };
+}
+
+export function useRecoveryPaths(cwd: string): string[] {
+  const paths = useSyncExternalStore(subscribe, () => recoverable, () => recoverable);
+  const prefix = normalizeFilePathSlashes(cwd).replace(/\/$/, "") + "/";
+  return paths.filter((path) => path.startsWith(prefix));
 }
 
 /** The draft of `filePath`, re-rendering when it starts, ends, turns dirty or clean, or conflicts. */
 export function useFileDraft(filePath: string): FileDraft | undefined {
-  const read = useCallback(() => drafts.get(filePath), [filePath]);
+  const read = useCallback(() => getFileDraft(filePath), [filePath]);
   return useSyncExternalStore(subscribe, read, () => undefined);
 }
 

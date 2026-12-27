@@ -165,11 +165,11 @@ export function prepareUploadDestination(directory: string, uploadPath: string):
   return path.join(current, segments[segments.length - 1]);
 }
 
-function replaceableMode(destination: string, stat: fs.Stats): number {
+function replaceableMode(stat: fs.Stats | fs.BigIntStats): number {
   if (!stat.isFile() || stat.isSymbolicLink()) {
     throw new Error("Cannot replace a directory or symbolic link");
   }
-  return stat.mode & 0o777;
+  return Number(stat.mode) & 0o777;
 }
 
 // A private directory beside the destination keeps the rename on the same
@@ -196,12 +196,18 @@ export function pinDirectory(directory: string) {
 
 // Only the write to a pinned descriptor can yield. Never reopen a path for
 // chmod or cleanup after a different folder has taken its place.
-export async function writeUpload(destination: string, bytes: Buffer, overwrite: boolean) {
+export async function writeUpload(
+  destination: string,
+  bytes: Buffer,
+  overwrite: boolean,
+  onCleanupWarning?: () => void,
+) {
   const parent = pinDirectory(path.dirname(destination));
   parent();
-  const mode = overwrite ? replaceableMode(destination, fs.lstatSync(destination)) : undefined;
+  const initial = overwrite ? fs.lstatSync(destination, { bigint: true }) : null;
+  const mode = initial ? replaceableMode(initial) : undefined;
   const stage = overwrite ? fs.mkdtempSync(stagingDirectoryPrefix(destination)) : null;
-  const checkStage = stage ? pinDirectory(stage) : undefined;
+  let checkStage: (() => void) | undefined;
   const target = stage ? path.join(stage, "upload") : destination;
   let owned: fs.BigIntStats | undefined;
   const verify = () => {
@@ -215,6 +221,7 @@ export async function writeUpload(destination: string, bytes: Buffer, overwrite:
   };
   let committed = false;
   try {
+    if (stage) checkStage = pinDirectory(stage);
     verify();
     const fd = fs.openSync(target, "wx", mode);
     try {
@@ -227,20 +234,35 @@ export async function writeUpload(destination: string, bytes: Buffer, overwrite:
       fs.closeSync(fd);
     }
     verify();
-    if (stage) {
-      replaceableMode(destination, fs.lstatSync(destination));
+    if (stage && initial) {
+      const current = fs.lstatSync(destination, { bigint: true });
+      replaceableMode(current);
+      if (
+        current.dev !== initial.dev ||
+        current.ino !== initial.ino ||
+        current.ctimeNs !== initial.ctimeNs ||
+        current.size !== initial.size
+      )
+        throw Error("Upload destination changed");
       fs.renameSync(target, destination);
     }
     committed = true;
   } finally {
-    if (!committed && owned) {
-      verify();
-      fs.unlinkSync(target);
-    }
-    if (stage) {
-      parent();
-      checkStage?.();
-      fs.rmdirSync(stage);
+    // Cleanup is secondary. Never replace a write error or report a committed
+    // rename as failed. Leave uncertain paths untouched for manual inspection.
+    try {
+      if (!committed && owned) {
+        verify();
+        fs.unlinkSync(target);
+      }
+      if (stage) {
+        parent();
+        if (!checkStage) throw Error("Unverified upload folder");
+        checkStage();
+        fs.rmdirSync(stage);
+      }
+    } catch {
+      onCleanupWarning?.();
     }
   }
 }
@@ -254,13 +276,13 @@ export async function writeUpload(destination: string, bytes: Buffer, overwrite:
  * the server, while a save is at most a few MB.
  */
 export function replaceFileContentsSync(destination: string, bytes: Buffer, beforeRename?: () => void): void {
-  const mode = replaceableMode(destination, fs.lstatSync(destination));
+  const mode = replaceableMode(fs.lstatSync(destination));
   const stagingDirectory = fs.mkdtempSync(stagingDirectoryPrefix(destination));
   const stagingFile = path.join(stagingDirectory, "upload");
   try {
     fs.writeFileSync(stagingFile, bytes, { flag: "wx", mode });
     fs.chmodSync(stagingFile, mode);
-    replaceableMode(destination, fs.lstatSync(destination));
+    replaceableMode(fs.lstatSync(destination));
     beforeRename?.();
     fs.renameSync(stagingFile, destination);
   } finally {

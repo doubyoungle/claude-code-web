@@ -1,5 +1,5 @@
 export function normalizeFilePathSlashes(filePath: string): string {
-  if (/^[a-zA-Z]:[\\/]/.test(filePath) || filePath.startsWith("\\\\")) {
+  if (/^[a-zA-Z]:[\\/]/.test(filePath) || filePath.startsWith("\\\\") || filePath.startsWith("//")) {
     return filePath.replace(/\\/g, "/");
   }
   return filePath;

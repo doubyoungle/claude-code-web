@@ -229,7 +229,7 @@ async function sessionUnits(
   terms: string[],
 ) {
   const key = JSON.stringify([
-    "local-command-v3",
+    "local-command-v4",
     sessionId,
     cwd,
     lastModified,

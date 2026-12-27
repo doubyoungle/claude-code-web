@@ -1,3 +1,4 @@
+import { cwdAccessRefusal } from "@/lib/file-access";
 import { commandCatalog } from "./commands/catalog";
 import { normalizeCommandAlias } from "@/app/claude/command-alias.mjs";
 import { commandHistory } from "@/lib/claude-history";
@@ -143,6 +144,17 @@ export async function POST(req: Request) {
     )
       return failure("请检查项目路径和消息");
     if (id !== undefined && (typeof id !== "string" || !id)) return failure("会话与项目不匹配", 404);
+    const requestId = req.headers.get("x-claude-request");
+    const cancelled = () => req.signal.aborted || submissionCancelled(requestId);
+    if (cancelled()) return failure("提交已取消", 409);
+    if (id && active.has(id)) return failure("会话正在运行", 409);
+    let commandPrompt = normalizeCommandAlias(prompt);
+    const discoverAlias = trusted === true && commandPrompt !== prompt;
+    if (discoverAlias) {
+      const denied = await cwdAccessRefusal(cwd);
+      if (denied) return denied;
+    }
+    if (id && !(await valid(id, cwd).catch(() => false))) return failure("会话与项目不匹配", 404);
     if (mode === "inherit" && !plan) {
       const resolved = await resolveSettings({ cwd, settingSources: ["user", "project", "local"] });
       const filtered = filterEscalatingDefaultMode(resolved).permissions?.defaultMode;
@@ -157,20 +169,25 @@ export async function POST(req: Request) {
     if (!toolSet) return failure("无效工具预设");
     const env = claudeEnvironment();
     const executable = cli();
-    const preserve =
-      trusted === true &&
-      normalizeCommandAlias(prompt) !== prompt &&
-      (await commandCatalog(cwd, env)).some((c) => c.name === "auto-compact");
-    const commandPrompt = preserve ? prompt : normalizeCommandAlias(prompt);
-    if (id && active.has(id)) return failure("会话正在运行", 409);
     const managed = req.headers.get("x-claude-background") === "1";
-    const requestId = req.headers.get("x-claude-request");
     const sessionId: string = id || randomUUID();
     const abortController = new AbortController();
+    // Reserve after async validation and before starting a discovery subprocess.
+    if (cancelled()) return failure("提交已取消", 409);
+    if (active.has(sessionId)) return failure("会话正在运行", 409);
     active.add(sessionId);
-    if (id && !(await valid(id, cwd).catch(() => false))) {
-      active.delete(sessionId);
-      return failure("会话与项目不匹配", 404);
+    if (discoverAlias) {
+      try {
+        const commands = await commandCatalog(cwd, env);
+        if (commands.some((c) => c.name === "auto-compact")) commandPrompt = prompt;
+      } catch {
+        active.delete(sessionId);
+        return failure("无法确认项目中的 /auto-compact 命令，请重试", 503);
+      }
+      if (cancelled()) {
+        active.delete(sessionId);
+        return failure("提交已取消", 409);
+      }
     }
     const execute = async (send: (event: TaskEvent) => void) => {
       const transcript = new Transcript((tool) => send({ tool }));

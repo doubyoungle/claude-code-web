@@ -137,3 +137,78 @@ test("picked page rejects decoded separators, dot paths and different tokens", a
     assert.equal(pick(name), null);
   assert.equal(pickedPagePath("/project/site/index.html", entry, "/api/html-preview/other/t.html"), null);
 });
+
+test("grant and page agree on canonical HTML, size, visibility and link count", async () => {
+  const root = path.join(project, "root.html");
+  fs.writeFileSync(root, "<h1>root</h1>");
+  const { body } = await grantUrl(root);
+  assert.equal((await serve(body.url)).status, 200);
+  fs.linkSync(root, path.join(project, "alias.html"));
+  assert.equal((await grantUrl(root)).status, 403);
+  assert.equal((await serve(body.url)).status, 404);
+  fs.unlinkSync(path.join(project, "alias.html"));
+  fs.truncateSync(root, 10 * 1024 * 1024 + 1);
+  assert.equal((await grantUrl(root)).status, 413);
+  assert.equal((await serve(body.url)).status, 404);
+  fs.writeFileSync(path.join(project, ".hidden.html"), "");
+  assert.equal((await grantUrl(path.join(project, ".hidden.html"))).status, 403);
+  if (process.platform !== "win32") {
+    fs.symlinkSync("site/style.css", path.join(project, "alias.html"));
+    assert.equal((await grantUrl(path.join(project, "alias.html"))).status, 400);
+  }
+  const { lookupHtmlPreview } = await jiti.import("../../../lib/html-preview.ts");
+  assert.equal(lookupHtmlPreview(body.url.split("/")[3], Date.now() + 31 * 60_000), null);
+  assert.equal((await serve(body.url)).status, 404);
+});
+
+test("asset replacement cannot redirect an opened range, invalid ranges and cancellation release handles", async (t) => {
+  const { body } = await grantUrl(path.join(project, "site/index.html"));
+  const asset = path.join(project, "site/movie.mp4");
+  fs.writeFileSync(asset, "0123456789");
+  const url = body.url.replace("index.html", "movie.mp4");
+  const open = fs.promises.open;
+  const handles = [];
+  t.mock.method(fs.promises, "open", async (...args) => {
+    const handle = await open(...args);
+    if (args[0] === asset) {
+      handles.push(handle);
+      if (handles.length === 1) {
+        fs.renameSync(asset, asset + ".old");
+        fs.writeFileSync(asset, "replaced!!");
+      }
+    }
+    return handle;
+  });
+  const ranged = await serve(url, { headers: { range: "bytes=2-5" } });
+  assert.equal(ranged.status, 206);
+  assert.equal(await ranged.text(), "2345");
+  assert.equal((await serve(url, { headers: { range: "bytes=100-" } })).status, 416);
+  await (await serve(url)).body.cancel();
+  assert.equal(handles.length, 3);
+  for (const handle of handles) {
+    if (handle.fd !== -1) await new Promise((resolve) => handle.once("close", resolve));
+    assert.equal(handle.fd, -1);
+  }
+});
+
+test("navigation checks handle encoded refresh, UTF-16, link hints and SVG anchors", async () => {
+  const pagePath = path.join(project, "site/utf16.html");
+  fs.writeFileSync(
+    pagePath,
+    Buffer.from(
+      '\uFEFF<meta http-equiv="refr&#101;sh" content="0;url=https://example.invalid">' +
+        '<link rel="preconnect" href="https://example.invalid">' +
+        '<a href="https://example.invalid" href="/other">外链</a>' +
+        '<svg><a xlink:href="https://example.invalid"><set attributeName="href" to="https://example.invalid"/></a></svg>' +
+        '<a href="index.html#part">返回</a>',
+      "utf16le",
+    ),
+  );
+  const { body } = await grantUrl(pagePath);
+  const page = await serve(body.url);
+  const html = await page.text();
+  assert.equal(page.headers.get("content-type"), "text/html; charset=utf-8");
+  assert.doesNotMatch(html, /example\.invalid|http-equiv|preconnect|href="\/other"/);
+  assert.ok(html.includes('href="' + body.url.replace("utf16.html", "index.html#part") + '"'));
+  assert.ok(html.includes("外链"));
+});

@@ -319,5 +319,54 @@ test("a directory changed while uploading cannot receive the staged replacement"
   );
   const response = await upload(directory, "overwrite", ["important.txt"], "new", ["sub/important.txt"]);
   assert.equal(response.status, 207);
+  const body = await response.json();
+  assert.equal(body.errors[0].error, "Upload directory changed");
+  assert.deepEqual(body.warnings, ["sub/important.txt"]);
   assert.equal(fs.readFileSync(path.join(parent, "important.txt"), "utf8"), "keep");
+});
+
+test("cleanup failure after commit reports a warning without retrying a successful upload", async (t) => {
+  const { directory, destination } = fixture();
+  const remove = fs.rmdirSync;
+  t.mock.method(fs, "rmdirSync", (p, ...args) => {
+    if (path.basename(p).startsWith(".claude-upload-")) throw Error("cleanup failed");
+    return remove(p, ...args);
+  });
+  const response = await upload(directory);
+  const result = await response.json();
+  assert.equal(response.status, 200);
+  assert.deepEqual(result.uploaded, ["important.txt"]);
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.warnings, ["important.txt"]);
+  assert.equal(fs.readFileSync(destination, "utf8"), "replacement");
+});
+
+test("a failed write preserves the original error and never cleans a substituted file", async (t) => {
+  const { directory, destination } = fixture();
+  let target;
+  t.mock.method(fs, "writeFile", (_fd, _bytes, done) => {
+    target = path.join(directory, fs.readdirSync(directory).find(n => n.startsWith(".claude-upload-")), "upload");
+    fs.renameSync(target, target + "-old");
+    fs.writeFileSync(target, "unrelated");
+    done(Error("original write error"));
+  });
+  const response = await upload(directory);
+  const result = await response.json();
+  assert.equal(response.status, 207);
+  assert.equal(result.errors[0].error, "original write error");
+  assert.equal(result.warnings.length, 1);
+  assert.equal(fs.readFileSync(target, "utf8"), "unrelated");
+  assert.equal(fs.readFileSync(destination, "utf8"), "original contents");
+});
+
+test("concurrent edits during an overwrite survive the upload", async (t) => {
+  const { directory, destination } = fixture();
+  const write = fs.writeFile;
+  t.mock.method(fs, "writeFile", (fd, bytes, done) => write(fd, bytes, (error) => {
+    fs.writeFileSync(destination, "new local version");
+    done(error);
+  }));
+  assert.equal((await upload(directory)).status, 207);
+  assert.equal(fs.readFileSync(destination, "utf8"), "new local version");
+  assert.deepEqual(fs.readdirSync(directory), ["important.txt"]);
 });

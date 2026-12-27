@@ -11,6 +11,7 @@ export interface UploadError {
 
 export interface UploadResponse {
   uploaded?: string[];
+  warnings?: string[];
   skipped?: string[];
   errors?: UploadError[];
   conflicts?: string[];

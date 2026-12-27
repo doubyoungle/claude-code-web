@@ -1,3 +1,4 @@
+import { getFileName, normalizeFilePathSlashes } from "@/lib/file-paths";
 import type { FileLineRange } from "@/lib/file-links";
 import type { FileViewerState } from "@/lib/file-viewer-state";
 import type { Tab } from "./TabBar";
@@ -181,12 +182,12 @@ export function saveFileViewerState(
 
 /** Where `filePath` is after `from` moved to `to`: the entry itself, or anything below a moved folder. */
 export function movedFilePath(filePath: string, from: string, to: string): string | null {
-  if (filePath === from) return to;
-  for (const separator of ["/", "\\"]) {
-    const prefix = from.endsWith(separator) ? from : from + separator;
-    if (filePath.startsWith(prefix)) return to + filePath.slice(from.length);
-  }
-  return null;
+  const path = normalizeFilePathSlashes(filePath);
+  const source = normalizeFilePathSlashes(from);
+  const destination = normalizeFilePathSlashes(to);
+  if (path === source) return destination;
+  const prefix = source.endsWith("/") ? source : source + "/";
+  return path.startsWith(prefix) ? destination.replace(/\/$/, "") + "/" + path.slice(prefix.length) : null;
 }
 
 /** The explorer moved or renamed `from`: its open tabs follow, keeping their viewer state. */
@@ -197,10 +198,11 @@ export function retargetFileTabs(tabs: Tab[], from: string, to: string): Tab[] {
     const filePath = movedFilePath(tab.filePath, from, to);
     if (filePath === null) return tab;
     changed = true;
-    const label = filePath.split(/[\\/]/).at(-1) || tab.label;
+    const label = getFileName(filePath) || tab.label;
     return { ...tab, id: `file:${filePath}`, filePath, label };
   });
-  return changed ? next : tabs;
+  // The destination can already have an open tab from a previously removed file.
+  return changed ? [...new Map(next.map((tab) => [tab.id, tab])).values()] : tabs;
 }
 
 /** The explorer deleted `deleted`: tabs of it, or of anything below it, close. */
