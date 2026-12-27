@@ -53,8 +53,14 @@ export function resolveRealRoots(roots: Set<string>): Set<string> {
  * in Windows paths; elsewhere it is part of a file name.
  */
 export function hasParentDirectorySegment(target: string): boolean {
-  const separator = process.platform === "win32" || isWindowsAbsolutePath(target) ? /[\\/]/ : "/";
-  return target.split(separator).includes("..");
+  if (process.platform !== "win32" && !isWindowsAbsolutePath(target)) return target.split("/").includes("..");
+  return target
+    .split(/[\\/]/)
+    .some((segment) => segment === ".." || (segment !== "." && unsafeWindowsName(segment)));
+}
+
+export function unsafeWindowsName(name: string): boolean {
+  return /[. ]$/.test(name) || /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:[ .:]|$)/i.test(name);
 }
 
 /**

@@ -31,3 +31,41 @@ test("a deleted folder is refused with the typed cwd-missing body, not a 500 nam
     cwd: gone,
   });
 });
+
+test("terminal routes reject malformed and oversized requests before dispatch", async () => {
+  const send = await jiti.import("./[id]/route.ts");
+  for (const fn of [POST, send.POST]) {
+    for (const [body, status] of [
+      ["null", 400],
+      ["{", 400],
+      ["a".repeat(400000), 413],
+    ]) {
+      const req = new Request("http://localhost/api/terminal", { method: "POST", body });
+      assert.equal((await fn(req, { params: Promise.resolve({ id: "fixture" }) })).status, status);
+    }
+  }
+});
+test("terminal event streams bound subscriptions and stop attaching on replay backpressure", async (t) => {
+  const { GET } = await jiti.import("./events/route.ts");
+  const old = globalThis.__claudeWebTerminals;
+  const map = (globalThis.__claudeWebTerminals = new Map());
+  t.after(() => {
+    for (const record of map.values()) clearTimeout(record.cleanupTimer);
+    globalThis.__claudeWebTerminals = old;
+  });
+  const ids = Array.from({ length: 65 }, (_, i) => i.toString(16).padStart(32, "0"));
+  const get = (names) => GET(new Request("http://localhost/api/terminal/events?t=" + names.join("&t=")));
+  assert.equal((await get(ids)).status, 400);
+  assert.equal((await get(["bad"])).status, 400);
+  for (const id of ids.slice(0, 6))
+    map.set(id, {
+      cwd: os.tmpdir(),
+      backlog: "\0".repeat(128 * 1024),
+      listeners: new Set(),
+      offset: 128 * 1024,
+    });
+  const response = await get(ids.slice(0, 12));
+  assert.equal(response.status, 200);
+  for (const record of map.values()) assert.equal(record.listeners.size, 0);
+  await response.body.cancel();
+});

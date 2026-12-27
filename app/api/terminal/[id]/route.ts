@@ -1,3 +1,4 @@
+import { terminalBody } from "@/app/api/terminal/body";
 import { NextResponse } from "next/server";
 import { getTerminalCwd, killTerminal, resizeTerminal, writeTerminal } from "@/lib/terminal-manager";
 import { errorMessage } from "@/lib/errors";
@@ -16,7 +17,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
-    const body = (await req.json()) as { type?: unknown; data?: unknown; cols?: unknown; rows?: unknown };
+    const body = await terminalBody(req);
+    if (body instanceof Response) return body;
     if (body.type === "input" && typeof body.data === "string" && body.data.length <= 64 * 1024) {
       return writeTerminal(id, body.data)
         ? NextResponse.json({ success: true })

@@ -405,6 +405,12 @@ function Terminals({ cwd, active, onChange }: Props) {
   const [selected, setSelected] = useState(initial.activeId);
   const [order, setOrder] = useState<string[]>([]);
   const current = tabs.find((tab) => tab.id === selected) ?? tabs.at(-1);
+  const previousCount = useRef(tabs.length);
+  useEffect(() => {
+    const emptied = previousCount.current > 0 && tabs.length === 0;
+    previousCount.current = tabs.length;
+    if (emptied && active === "terminal") onChange(null);
+  }, [active, tabs.length, onChange]);
   const strip = orderPanelTabs(
     tabs.map(
       (tab): Tab => ({
@@ -473,7 +479,6 @@ function Terminals({ cwd, active, onChange }: Props) {
                 prev.flatMap((item) => (item.id !== tab.id ? [item] : replacement ? [replacement] : [])),
               );
               if (replacement && current?.id === tab.id) setSelected(replacement.id);
-              if (!replacement && tabs.length === 1 && active === "terminal") onChange(null);
             }}
           />
         </div>

@@ -91,6 +91,9 @@ test("isolated native checkpoint rewind", async (t) => {
         body: JSON.stringify({ id, cwd, uuid: messageId, action, confirm }),
       }),
     );
+  assert.equal((await request("timeline")).status, 403);
+  const { allowFileRoot } = await jiti.import("@/lib/file-access");
+  allowFileRoot(cwd);
   assert.equal((await request("preview", undefined, toolResult.uuid)).status, 404);
   assert.equal((await request("preview", undefined, notification.uuid)).status, 404);
   assert.equal((await request("restore")).status, 400);

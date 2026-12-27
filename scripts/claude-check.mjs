@@ -1,11 +1,12 @@
 import { claudeEnvironment } from "../lib/claude-env.mjs";
-import { mkdtempSync } from "node:fs";
+import { rmSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 const cwd = mkdtempSync(join(tmpdir(), "claude-web-check-"));
+process.once("exit", () => rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }));
 const env = claudeEnvironment();
 const cli = execFileSync("which", ["claude"], { encoding: "utf8" }).trim();
 const code = () => randomUUID().slice(0, 8);

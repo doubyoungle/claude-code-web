@@ -96,3 +96,19 @@ test("a watch sends a ping event each heartbeat until the client goes", async (t
   client.abort();
   assert.equal((await reader.read()).done, true);
 });
+
+test("a watch stops reporting metadata when the target leaves its authorized root", async (t) => {
+  const file = path.join(root, "change-link.txt");
+  const external = fs.mkdtempSync(path.join(os.tmpdir(), "watch-outside-"));
+  t.after(() => fs.rmSync(external, { recursive: true, force: true }));
+  fs.writeFileSync(file, "start");
+  const watcher = fs.watch;
+  let handle;
+  t.mock.method(fs, "watch", (...args) => (handle = watcher(...args)));
+  const reader = await openWatch(file);
+  t.after(() => reader.cancel());
+  fs.unlinkSync(file);
+  fs.symlinkSync(external, file, process.platform === "win32" ? "junction" : "dir");
+  handle.emit("change", "rename", path.basename(file));
+  assert.match(decoder.decode((await reader.read()).value), /"size":0/);
+});

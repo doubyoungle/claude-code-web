@@ -105,6 +105,7 @@ try {
   page.setDefaultTimeout(12000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  await page.route("**/api/cwd/validate", (route) => route.fulfill({ json: { cwd, success: true } }));
   await page.route("**/api/claude**", async (route) => {
     const req = route.request();
     const url = new URL(req.url());
@@ -239,6 +240,8 @@ try {
   await page.waitForURL((url) => url.hash.includes("22222222-2222-4222-8222-000000000002"));
   await waitForRunning();
   assert.equal(actions.at(-2).body.before, true);
+  await page.getByText("第一答", { exact: true }).first().waitFor();
+  await page.getByText("第二问", { exact: true }).first().waitFor();
   assert.equal(actions.at(-2).body.messageId, "u2");
   assert.equal(actions.at(-1).body.id, "22222222-2222-4222-8222-000000000002");
   assert.equal(actions.at(-1).body.prompt, "第二问");
@@ -249,6 +252,8 @@ try {
   await page.locator('[data-message-actions="u1"] [data-action="edit"]').click();
   const editor = page.getByLabel("编辑消息");
   await editor.fill("改后的第一问");
+  await editor.dispatchEvent("keydown", { key: "Escape", isComposing: true });
+  assert.equal(await editor.inputValue(), "改后的第一问");
   await page.locator('[data-action="save-edit"]').click();
   await page.waitForURL((url) => url.hash.includes("33333333-3333-4333-8333-000000000001"));
   await waitForRunning();

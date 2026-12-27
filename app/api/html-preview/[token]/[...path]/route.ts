@@ -1,4 +1,5 @@
-import fs from "fs";
+import fs from "node:fs";
+import { createHash } from "node:crypto";
 import { NextRequest } from "next/server";
 import { streamFile } from "@/lib/file-stream-response";
 import { getWebAssetMime, HTML_PREVIEW_MAX_BYTES } from "@/lib/file-types";
@@ -8,28 +9,57 @@ import {
   lookupHtmlPreview,
   resolveHtmlPreviewFile,
 } from "@/lib/html-preview";
-import { HTML_PREVIEW_SANDBOX } from "@/lib/html-preview-sandbox";
+import { HTML_PREVIEW_SANDBOX, HTML_PREVIEW_PATH_PREFIX } from "@/lib/html-preview-sandbox";
+import { SANDBOX_STORAGE_POLYFILL_SCRIPT } from "@/lib/html-sandbox-polyfill";
+import { HTML_PREVIEW_PICK_SCRIPT } from "@/lib/html-preview-pick";
 
-// A previewed page and the files it loads (lib/html-preview.ts). The frame is
-// an opaque origin, so these requests arrive cross-site with no cookie and
-// `proxy.ts` lets this path through on the token alone.
-//
-// Every answer is sandboxed by its own policy, so even opened outside the
-// viewer's frame (a link, a new tab) a page or SVG never runs in Claude Web's
-// origin. No frame-ancestors: a page that frames another of its own pages
-// has an opaque ancestor, which no source list matches. The token is the
-// secret, so the page's own requests need CORS (modules, fetch) and the page
-// sends no Referer, as one opened from disk sends none.
+// The opaque frame can run the two fixed helpers only. Never authorize code
+// supplied by the page, inline event handlers, or arbitrary network requests.
+const scripts = [SANDBOX_STORAGE_POLYFILL_SCRIPT, HTML_PREVIEW_PICK_SCRIPT]
+  .map((tag) => {
+    const body = tag.slice(tag.indexOf(">") + 1, tag.lastIndexOf("</script>"));
+    return "'sha256-" + createHash("sha256").update(body).digest("base64") + "'";
+  })
+  .join(" ");
 const PREVIEW_HEADERS: Record<string, string> = {
-  "Content-Security-Policy": `sandbox ${HTML_PREVIEW_SANDBOX}`,
-  "Access-Control-Allow-Origin": "*",
+  "Content-Security-Policy": "sandbox; default-src 'none'; base-uri 'none'; form-action 'none'",
   "Referrer-Policy": "no-referrer",
   "X-Content-Type-Options": "nosniff",
+  "X-DNS-Prefetch-Control": "off",
   "Cache-Control": "no-store, no-transform",
 };
 
 function notFound(): Response {
   return new Response("Not found", { status: 404, headers: PREVIEW_HEADERS });
+}
+
+async function readPage(filePath: string, expected: fs.Stats) {
+  if (expected.size > HTML_PREVIEW_MAX_BYTES) return null;
+  const file = await fs.promises.open(
+    filePath,
+    fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
+  );
+  try {
+    const stat = await file.stat();
+    if (
+      !stat.isFile() ||
+      stat.dev !== expected.dev ||
+      stat.ino !== expected.ino ||
+      stat.size !== expected.size ||
+      stat.nlink !== 1
+    )
+      return null;
+    const bytes = Buffer.alloc(stat.size + 1);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, offset);
+      if (!bytesRead) break;
+      offset += bytesRead;
+    }
+    return offset === stat.size ? bytes.subarray(0, offset) : null;
+  } finally {
+    await file.close();
+  }
 }
 
 export async function GET(
@@ -41,29 +71,52 @@ export async function GET(
   if (!grant) return notFound();
   const filePath = resolveHtmlPreviewFile(grant, segments);
   if (!filePath) return notFound();
-  let stat: fs.Stats;
   try {
-    stat = fs.statSync(filePath);
+    const stat = await fs.promises.lstat(filePath);
+    if (!stat.isFile() || stat.nlink !== 1 || resolveHtmlPreviewFile(grant, segments) !== filePath)
+      return notFound();
+    const contentType = getWebAssetMime(filePath);
+    if (contentType === "text/html") {
+      const bytes = await readPage(filePath, stat);
+      if (!bytes) return notFound();
+      const body = htmlPreviewPage(bytes);
+      const charset = htmlPreviewCharset(bytes);
+      const host = request.headers.get("host") || new URL(request.url).host;
+      if (!/^(?:localhost|127\.0\.0\.1)(?::\d+)?$/i.test(host)) return notFound();
+      const assets = "http://" + host + HTML_PREVIEW_PATH_PREFIX + token + "/";
+      const policy = [
+        "sandbox " + HTML_PREVIEW_SANDBOX,
+        "default-src 'none'",
+        "base-uri 'none'",
+        "form-action 'none'",
+        "script-src " + scripts,
+        "style-src 'unsafe-inline' " + assets,
+        "img-src data: " + assets,
+        "font-src data: " + assets,
+        "media-src data: " + assets,
+        "connect-src 'none'",
+        "frame-src 'none'",
+      ].join("; ");
+      return new Response(new Uint8Array(body), {
+        headers: {
+          ...PREVIEW_HEADERS,
+          "Content-Security-Policy": policy,
+          "Content-Type": charset ? `${contentType}; charset=${charset}` : contentType,
+          "Content-Length": String(body.length),
+        },
+      });
+    }
+    if (
+      !/^(image|audio|video|font)\//.test(contentType) &&
+      !["text/css", "text/vtt", "application/vnd.ms-fontobject"].includes(contentType)
+    )
+      return notFound();
+    // Fonts requested by the opaque frame require CORS.
+    const extra = contentType.startsWith("font/")
+      ? { ...PREVIEW_HEADERS, "Access-Control-Allow-Origin": "null" }
+      : PREVIEW_HEADERS;
+    return streamFile(filePath, stat, contentType, request.headers, false, extra);
   } catch {
     return notFound();
   }
-  if (!stat.isFile()) return notFound();
-
-  const contentType = getWebAssetMime(filePath);
-  if (contentType === "text/html" && stat.size <= HTML_PREVIEW_MAX_BYTES) {
-    // The storage shim goes into every page, as the viewer's frame cannot
-    // grant real storage, and so does the element picker with each tag's
-    // source lines; the file on disk is never changed.
-    const bytes = fs.readFileSync(filePath);
-    const body = htmlPreviewPage(bytes);
-    const charset = htmlPreviewCharset(bytes);
-    return new Response(new Uint8Array(body), {
-      headers: {
-        ...PREVIEW_HEADERS,
-        "Content-Type": charset ? `${contentType}; charset=${charset}` : contentType,
-        "Content-Length": String(body.length),
-      },
-    });
-  }
-  return streamFile(filePath, stat, contentType, request.headers, false, PREVIEW_HEADERS);
 }

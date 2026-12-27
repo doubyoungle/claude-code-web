@@ -1,16 +1,5 @@
-// The HTML preview's folder grants. The viewer frames an HTML file from
-// `/api/html-preview/<token>/<path>`, so the page's relative CSS, scripts,
-// modules, fetches and images resolve as they do opened from disk. The frame
-// is sandboxed into an opaque origin: its requests arrive cross-site and
-// without Claude Web's cookie, so the token in the path is what authorizes them.
-//
-// A token grants reading one folder: the deepest allowed root holding the
-// HTML file, so `../` up to the project works. A root holding the home folder
-// (a session in `~` or `/`) would hand the page every file there, so such a
-// page gets only its own folder, or no grant when that holds home too. Dot
-// entries below the root stay out (`.env`, `.git`, `.ssh`), apart from the
-// page's own folder when it sits in a dot folder. Grants live in memory: a server restart or 30 idle minutes ends them,
-// and the viewer asks for a new one when it loads the page again.
+// HTML preview tokens cover static resources under the opened page’s own folder.
+// They expire after 30 idle minutes or when the server restarts.
 import crypto from "crypto";
 import fs from "fs";
 import os from "os";
@@ -97,25 +86,16 @@ function realHome(): string | null {
   }
 }
 
-/**
- * The deepest allowed root holding the (canonical) file, canonical too. A root
- * holding the home folder gives way to the file's own folder, and to no grant
- * when that holds home too.
- */
+/** Check the project boundary, then give the page only its own directory. */
 export function htmlPreviewRoot(
   realFile: string,
   allowedRoots: Set<string>,
   home = realHome(),
 ): string | null {
-  let best: string | null = null;
-  for (const realRoot of resolveRealRoots(allowedRoots)) {
-    if (!isPathWithinRoots(realFile, new Set([realRoot]))) continue;
-    if (best === null || realRoot.length > best.length) best = realRoot;
-  }
-  const holdsHome = (folder: string) => home !== null && isPathWithinRoots(home, new Set([folder]));
-  if (best === null || !holdsHome(best)) return best;
   const own = path.dirname(realFile);
-  return holdsHome(own) ? null : own;
+  if (home !== null && isPathWithinRoots(home, new Set([own]))) return null;
+  if (own.split(path.sep).some((segment) => segment.toLowerCase() === ".git")) return null;
+  return isPathWithinRoots(realFile, resolveRealRoots(allowedRoots)) ? own : null;
 }
 
 function relativeSegments(root: string, target: string): string[] {
@@ -160,7 +140,7 @@ export function resolveHtmlPreviewFile(grant: HtmlPreviewGrant, segments: string
     if (!segment || segment === "." || segment === ".." || /[\\/\0]/.test(segment)) return null;
   }
   const lexical = path.join(grant.root, ...segments);
-  if (hasWindowsStreamSegment(lexical)) return null;
+  if (!isPathWithinRoots(lexical, new Set([grant.entryDir])) || hasWindowsStreamSegment(lexical)) return null;
   const entrySegments = relativeSegments(grant.root, grant.entryDir);
   if (isHiddenBelowRoot(segments, entrySegments)) return null;
   let real: string;
@@ -169,7 +149,7 @@ export function resolveHtmlPreviewFile(grant: HtmlPreviewGrant, segments: string
   } catch {
     return null;
   }
-  if (!isPathWithinRoots(real, new Set([grant.root]))) return null;
+  if (!isPathWithinRoots(real, new Set([grant.entryDir]))) return null;
   if (isHiddenBelowRoot(relativeSegments(grant.root, real), entrySegments)) return null;
   return real;
 }

@@ -59,6 +59,12 @@ export function Checkpoint({
       setTimeline([]);
     }
     try {
+      const registration = await fetch("/api/cwd/validate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cwd }),
+      });
+      if (!registration.ok) throw Error("项目目录不可用");
       const call = (action: string) =>
         fetch("/api/claude/checkpoint", {
           method: "POST",

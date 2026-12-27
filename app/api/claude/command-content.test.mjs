@@ -67,7 +67,13 @@ test("native CLI command results survive SDK history, search and export", async 
   };
   await writeFile(
     join(dir, id + ".jsonl"),
-    [command, output].map((v) => JSON.stringify(v)).join("\n") + "\n",
+    [
+      command,
+      output,
+      { ...command, uuid: randomUUID(), parentUuid: output.uuid, message: { role: "user", content: "next" } },
+    ]
+      .map((v) => JSON.stringify(v))
+      .join("\n") + "\n",
   );
   const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() }, interopDefault: true });
   const { commandHistory } = await jiti.import("@/lib/claude-history.ts");
@@ -85,6 +91,7 @@ test("native CLI command results survive SDK history, search and export", async 
       uuid: output.uuid,
     },
   ];
+  expected.push({ role: "user", text: "next", uuid: rows.at(-1).uuid });
   assert.deepEqual(log.finish(), expected);
   assert.deepEqual(
     extractClaudeSearchUnits(rows),
@@ -139,4 +146,40 @@ test("mixed terminal streams preserve alignment, ANSI is removed and stderr rema
   const files = [{ name: "a.txt", mimeType: "text/plain", data: "YQ==" }];
   for await (const item of attachmentPrompt("/auto-compact 100k", files))
     assert.equal(item.message.content.at(-1).text, "/autocompact 100k");
+});
+
+test("preserve examples and aligned text while filtering blank output and embedded notifications", async () => {
+  const { commandEvents, stripTaskNotifications } = await import("../../../lib/claude-command.mjs");
+  const notice = "<task-notification><task-id>foo</task-id><status>completed</status></task-notification>";
+  const code = "~~~xml\n" + notice + "\n~~~";
+  let calls = 0;
+  assert.equal(
+    stripTaskNotifications(notice + "\n<system-reminder></system-reminder>\n" + code, () => calls++),
+    code,
+  );
+  assert.equal(calls, 1);
+  assert.deepEqual(commandEvents("   ", "usage"), []);
+  const log = new Transcript();
+  log.accept("user", { content: notice, literalInput: true });
+  assert.equal(log.finish()[0].text, notice);
+  const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() } });
+  const { extractClaudeSearchUnits } = await jiti.import("@/lib/claude-search.ts");
+  const units = extractClaudeSearchUnits([
+    { type: "user", message: { content: code + "\n<system-reminder>hidden</system-reminder>" } },
+  ]);
+  assert.match(units[0].text, /task-id/);
+  assert.doesNotMatch(units[0].text, /hidden/);
+});
+test("skill exact bare name outranks a command prefix", async () => {
+  const { filterSlashCommands, buildSlashCommandLayout } = await import(
+    "../../../lib/composer-slash-commands.ts"
+  );
+  const items = [
+    { source: "skill", name: "skill:review" },
+    { source: "prompt", name: "review-pr" },
+  ];
+  assert.equal(
+    buildSlashCommandLayout(filterSlashCommands(items, "review"), "review").commands[0].name,
+    "skill:review",
+  );
 });

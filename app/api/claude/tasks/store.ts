@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { Message } from "@/app/claude/types";
 import type { TaskInfo, TaskSnapshot, TaskEvent, TaskUpdate } from "@/app/claude/task-types";
 type Job = {
+  requestId?: string;
   controls?: {
     stopTask: (taskId: string) => Promise<void>;
     backgroundTasks: (toolId: string) => Promise<boolean>;
@@ -16,6 +17,20 @@ type Listener = (id: string, summaryChanged: boolean) => void;
 type Store = { jobs: Map<string, Job>; recent: Map<string, TaskInfo>; listeners: Set<Listener> };
 const host = globalThis as typeof globalThis & { claudeJobs?: Store };
 const store: Store = (host.claudeJobs ??= { jobs: new Map(), recent: new Map(), listeners: new Set() });
+// Stop can reach the server before the original POST finishes reading its body.
+const cancelHost = globalThis as typeof globalThis & { claudeCancelled?: Map<string, number> };
+const cancelled = (cancelHost.claudeCancelled ??= new Map<string, number>());
+export function cancelSubmission(key: string) {
+  for (const job of store.jobs.values())
+    if (job.requestId === key) return stopJob(job.info.id, job.info.runId);
+  for (const [id, time] of cancelled) if (Date.now() - time > 300000) cancelled.delete(id);
+  if (cancelled.size >= 1024) return false;
+  cancelled.set(key, Date.now());
+  return true;
+}
+export function submissionCancelled(key: string | null) {
+  return !!key && cancelled.delete(key);
+}
 export const currentJob = (id: string) => store.jobs.get(id);
 export function taskList() {
   return [...Array.from(store.jobs.values(), (job) => job.info), ...store.recent.values()].sort(
@@ -34,9 +49,11 @@ export function startJob(
   base: Message[],
   summary: string,
   controller: AbortController,
+  requestId?: string,
 ): Job {
   const runId = randomUUID();
   const job: Job = {
+    requestId,
     info: { id, cwd, runId, summary, started: Date.now(), status: "running" },
     controller,
     base,

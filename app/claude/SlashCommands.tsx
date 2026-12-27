@@ -26,7 +26,7 @@ const labels = {
   prompt: "Claude Code CLI",
   skill: "Skills · 技能",
   custom: "自定义命令",
-  builtin: "内置",
+  builtin: "其他来源",
 };
 
 interface Props {
@@ -46,9 +46,10 @@ export function useSlashCommands({ cwd, trusted, draft, setDraft, input, disable
   const panel = useRef<HTMLDivElement>(null);
   const [catalog, setCatalog] = useState<Catalog>();
   const name = draft.slice(1).toLowerCase();
+  const exactAlias = trusted && catalog?.cwd === cwd && catalog.commands.some((c) => c.name === name);
   const query =
     !disabled && /^\/[^/\s]*$/.test(draft)
-      ? "auto-compact".startsWith(name)
+      ? !exactAlias && "auto-compact".startsWith(name)
         ? name.replace(/^auto-/, "auto")
         : name
       : null;
@@ -64,10 +65,18 @@ export function useSlashCommands({ cwd, trusted, draft, setDraft, input, disable
   );
 
   useEffect(() => {
-    if (!open || !trusted || !cwd || (data && data.expires > Date.now())) return;
+    if (!open || !trusted || !cwd) return;
+    const delay = data ? Math.max(0, data.expires - Date.now()) : 100;
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       try {
+        const registration = await fetch("/api/cwd/validate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cwd }),
+          signal: controller.signal,
+        });
+        if (!registration.ok) throw Error("项目目录不可用");
         const response = await fetch("/api/claude/commands", {
           method: "POST",
           headers: { "Content-Type": "application/json", "x-claude-web": "1" },
@@ -79,7 +88,7 @@ export function useSlashCommands({ cwd, trusted, draft, setDraft, input, disable
         if (!controller.signal.aborted)
           setCatalog({
             cwd,
-            commands: commands.filter((c) => !localNames.has(c.name)),
+            commands: commands.filter((c) => !localNames.has(c.name) && !localNames.has(c.aliasOf ?? "")),
             error: false,
             expires: Date.now() + 30000,
           });
@@ -87,7 +96,7 @@ export function useSlashCommands({ cwd, trusted, draft, setDraft, input, disable
         if (!controller.signal.aborted)
           setCatalog({ cwd, commands: [], error: true, expires: Date.now() + 3000 });
       }
-    }, 100);
+    }, delay);
     return () => {
       clearTimeout(timer);
       controller.abort();
@@ -113,6 +122,7 @@ export function useSlashCommands({ cwd, trusted, draft, setDraft, input, disable
   }
   function handleSubmit(prompt: string) {
     const match = prompt.trim().match(/^\/([^\s]+)(?:\s+([\s\S]*))?$/);
+    if (match?.[1] === "reset" && !data?.commands.some((c) => c.name === "reset")) match[1] = "clear";
     if (!match || !localNames.has(match[1])) return false;
     if (match[1] === "help") {
       setDraft("/");
@@ -137,7 +147,7 @@ export function useSlashCommands({ cwd, trusted, draft, setDraft, input, disable
       if (
         key === "Enter" &&
         ((sendMode === "ctrlEnter" && !e.ctrlKey && !e.metaKey) ||
-          normalizeCommandAlias(draft) === "/" + commands[index].name)
+          (exactAlias ? draft : normalizeCommandAlias(draft)) === "/" + commands[index].name)
       )
         return false;
       e.preventDefault();

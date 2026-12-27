@@ -1,4 +1,4 @@
-import {claudeDir} from "./claude-env.mjs";
+import { claudeDir } from "./claude-env.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import {
   chmod,
@@ -86,6 +86,7 @@ const visibleEnv = new Set([
   "ANTHROPIC_DEFAULT_HAIKU_MODEL",
   "ANTHROPIC_DEFAULT_SONNET_MODEL",
   "ANTHROPIC_DEFAULT_OPUS_MODEL",
+  "ANTHROPIC_DEFAULT_FABLE_MODEL",
   "CLAUDE_CODE_EFFORT_LEVEL",
 ]);
 
@@ -438,6 +439,16 @@ async function backupCurrent(state: FileState) {
   const id = Date.now() + "-" + randomUUID() + ".json";
   await atomicWrite(join(folder, id), state.text, 0o600);
 }
+// Hold the same queue as web saves through the entire CLI mutation.
+export function mutateSettingsWithCli(revision: string | undefined, run: () => Promise<string>) {
+  return withSettingsQueue(async () => {
+    const current = await readSettingsState(claudeSettingsPath());
+    if (current.revision !== revision) throw new ClaudeSettingsError(409, "设置已变化，请刷新");
+    await backupCurrent(current);
+    await run();
+  });
+}
+
 export async function settingsBackup(action: string, revision?: string, id?: string) {
   return withSettingsQueue(async () => {
     const folder = await backupDir();

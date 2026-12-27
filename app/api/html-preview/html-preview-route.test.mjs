@@ -50,10 +50,10 @@ function serve(url, init) {
   });
 }
 
-test("an HTML file in an allowed folder gets a page URL under its deepest root", async () => {
+test("an HTML file in an allowed folder gets a page URL under its own directory", async () => {
   const { status, body } = await grantUrl(path.join(project, "site/index.html"));
   assert.equal(status, 200);
-  assert.match(body.url, /^\/api\/html-preview\/[A-Za-z0-9_-]+\/site\/index\.html$/);
+  assert.match(body.url, /^\/api\/html-preview\/[A-Za-z0-9_-]+\/index\.html$/);
   assert.equal((await grantUrl(path.join(project, "site/style.css"))).status, 400);
   assert.equal((await grantUrl(path.join(base, "loose.html"))).status, 403);
 });
@@ -63,8 +63,12 @@ test("the page and its files come back sandboxed, the page with the storage shim
   const page = await serve(body.url);
   assert.equal(page.status, 200);
   assert.equal(page.headers.get("content-type"), "text/html; charset=utf-8");
-  assert.equal(page.headers.get("content-security-policy"), `sandbox ${HTML_PREVIEW_SANDBOX}`);
-  assert.equal(page.headers.get("access-control-allow-origin"), "*");
+  const policy = page.headers.get("content-security-policy");
+  assert.ok(policy.startsWith("sandbox " + HTML_PREVIEW_SANDBOX + ";"));
+  assert.ok(policy.includes("connect-src 'none'"));
+  assert.ok(policy.includes("form-action 'none'"));
+  assert.match(policy, /script-src 'sha256-[^']+' 'sha256-[^']+';/);
+  assert.equal(page.headers.get("access-control-allow-origin"), null);
   assert.equal(page.headers.get("x-content-type-options"), "nosniff");
   assert.match(
     await page.text(),
@@ -76,10 +80,13 @@ test("the page and its files come back sandboxed, the page with the storage shim
   assert.equal(css.headers.get("content-type"), "text/css");
   assert.equal(await css.text(), "body{color:red}");
 
-  // An SVG takes the preview's sandbox, not the file route's script-free policy.
+  // Standalone SVG documents get no script permissions.
   const svg = await serve(body.url.replace("index.html", "pic.svg"));
   assert.equal(svg.headers.get("content-type"), "image/svg+xml");
-  assert.equal(svg.headers.get("content-security-policy"), `sandbox ${HTML_PREVIEW_SANDBOX}`);
+  assert.equal(
+    svg.headers.get("content-security-policy"),
+    "sandbox; default-src 'none'; base-uri 'none'; form-action 'none'",
+  );
 
   const ranged = await serve(body.url.replace("index.html", "style.css"), {
     headers: { range: "bytes=0-3" },
@@ -92,12 +99,41 @@ test("unknown tokens, dot files and missing files are not found", async () => {
   const { body } = await grantUrl(path.join(project, "site/index.html"));
   for (const url of [
     body.url.replace(/html-preview\/[^/]+/, "html-preview/nope"),
-    body.url.replace("site/index.html", ".env"),
+    body.url.replace("index.html", ".env"),
     body.url.replace("index.html", "missing.css"),
-    body.url.replace("site/index.html", "site"),
+    body.url.replace("index.html", "site"),
   ]) {
     const response = await serve(url);
     assert.equal(response.status, 404, url);
-    assert.equal(response.headers.get("content-security-policy"), `sandbox ${HTML_PREVIEW_SANDBOX}`);
+    assert.equal(
+      response.headers.get("content-security-policy"),
+      "sandbox; default-src 'none'; base-uri 'none'; form-action 'none'",
+    );
   }
+});
+
+test("preview covers static assets only, without sibling folders or oversized pages", async () => {
+  const { body } = await grantUrl(path.join(project, "site/index.html"));
+  fs.writeFileSync(path.join(project, "sibling.css"), "outside");
+  fs.writeFileSync(path.join(project, "site/private.json"), "{}");
+  fs.writeFileSync(path.join(project, "site/app.js"), "");
+  fs.writeFileSync(path.join(project, "site/large.html"), "");
+  fs.truncateSync(path.join(project, "site/large.html"), 10 * 1024 * 1024 + 1);
+  for (const file of ["sibling.css", "private.json", "app.js", "large.html"]) {
+    assert.equal((await serve(body.url.replace("index.html", file))).status, 404, file);
+  }
+  if (process.platform !== "win32") {
+    fs.symlinkSync("../sibling.css", path.join(project, "site/escape.css"));
+    assert.equal((await serve(body.url.replace("index.html", "escape.css"))).status, 404);
+  }
+});
+
+test("picked page rejects decoded separators, dot paths and different tokens", async () => {
+  const { pickedPagePath } = await jiti.import("../../../lib/html-preview-pick-client.ts");
+  const entry = "/api/html-preview/token/index.html";
+  const pick = (name) => pickedPagePath("/project/site/index.html", entry, entry.replace("index.html", name));
+  assert.equal(pick("child/page%20two.html"), "/project/site/child/page two.html");
+  for (const name of ["a%2Fb.html", "a%5Cb.html", ".env/file.html", "%2E%2E/test.html"])
+    assert.equal(pick(name), null);
+  assert.equal(pickedPagePath("/project/site/index.html", entry, "/api/html-preview/other/t.html"), null);
 });

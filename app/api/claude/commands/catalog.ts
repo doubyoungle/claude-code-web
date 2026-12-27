@@ -38,7 +38,7 @@ async function sourceFor(
     )
       return "custom";
   }
-  return "skill";
+  return command.source && !["user", "project", "skill"].includes(command.source) ? "builtin" : "skill";
 }
 
 export async function menuCommands(commands: SlashCommand[], cwd: string, env: NodeJS.ProcessEnv) {
@@ -47,7 +47,7 @@ export async function menuCommands(commands: SlashCommand[], cwd: string, env: N
     if (validName(command.name) && (!unique.has(command.name) || command.builtin))
       unique.set(command.name, command);
   }
-  const rows = await Promise.all(
+  const rows: SlashCommandInfo[] = await Promise.all(
     [...unique.values()].map(async (command) => ({
       name: command.name,
       description: [command.argumentHint, command.description].filter(Boolean).join(" · ").slice(0, 500),
@@ -59,7 +59,12 @@ export async function menuCommands(commands: SlashCommand[], cwd: string, env: N
     for (const alias of unique.get(entry.name)?.aliases ?? []) {
       if (!validName(alias) || names.has(alias)) continue;
       names.add(alias);
-      rows.push({ ...entry, name: alias, description: `/${entry.name} 的别名 · ${entry.description}` });
+      rows.push({
+        ...entry,
+        name: alias,
+        aliasOf: entry.name,
+        description: `/${entry.name} 的别名 · ${entry.description}`,
+      });
     }
   }
   return rows;

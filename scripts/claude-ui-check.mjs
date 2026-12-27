@@ -14,13 +14,35 @@ try {
   const errors = [];
   const compact =
     'Compacted PostCompact [if [ -x "$HOME/hook" ]; then echo **ok** 2>&1; fi] completed successfully: {}';
-  const literal = "PostCompact failed: [log](https://example.invalid) **error**";
+  const literal = "Diagnostic: [log](https://example.invalid) **error**";
   const usage = "  Estimated cost:        $0.0000\n  Model:                 **opus**\n";
   const long = "  Literal [link](https://example.invalid)\n".repeat(40);
   const failure = "SessionStart [example] failed: " + "x".repeat(1300);
   page.on("pageerror", (e) => errors.push(e.name));
+  // A finite route.fulfill body disconnects useClaudeSync immediately. Keep
+  // this synthetic watch open until the caller aborts, including after resume.
+  await page.addInitScript(() => {
+    const original = window.fetch;
+    window.fetch = async (resource, init) => {
+      const url = new URL(resource instanceof Request ? resource.url : resource, location.href);
+      if (url.pathname !== "/api/claude/watch") return original(resource, init);
+      const body = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"ready":true,"tasks":[]}\n'));
+          init?.signal?.addEventListener("abort", () => controller.close(), { once: true });
+        },
+      });
+      return new Response(body, { headers: { "Content-Type": "application/x-ndjson" } });
+    };
+  });
   await page.route("**/api/claude**", async (route) => {
     const req = route.request();
+    const url = new URL(req.url());
+    if (url.pathname === "/api/claude/runtime")
+      return route.fulfill({
+        json: { models: [], sources: {}, warnings: [], version: "test", auth: "gateway" },
+      });
+    if (!["/api/claude", "/api/claude/session"].includes(url.pathname)) return route.fulfill({ json: {} });
     if (req.method() === "POST") {
       if (req.url().endsWith("/session")) {
         const body = req.postDataJSON();
@@ -37,6 +59,7 @@ try {
       const events = [
         { id, cwd },
         { delta: literal, commandOutput: true, commandError: true },
+        { delta: "## Streamed Context", commandOutput: true, commandName: "context" },
         { delta: "回复" },
         { delta: "成功" },
         { done: true, id },
@@ -98,6 +121,7 @@ try {
   assert.equal(page.url(), origin + "/");
   await page.locator(".session-tree-main").click();
   await page.getByText("上次提问").waitFor();
+  await page.getByLabel("同步在线", { exact: true }).waitFor();
   const summary = page.getByText("上下文已压缩 · PostCompact 执行成功", { exact: true });
   await summary.waitFor();
   const output = page.getByText(compact, { exact: true }).first();
@@ -139,6 +163,7 @@ try {
   await page.locator("textarea").fill("继续");
   await page.locator("textarea").press("Enter");
   await page.getByText("回复成功").waitFor();
+  await page.getByRole("heading", { name: "Streamed Context", exact: true }).first().waitFor();
   const errorText = page.getByText(literal, { exact: true }).first();
   await errorText.waitFor();
   assert.equal(await errorText.getAttribute("data-command-error"), "true");

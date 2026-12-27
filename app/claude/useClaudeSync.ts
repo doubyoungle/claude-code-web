@@ -10,8 +10,8 @@ type SyncOptions = {
   cwd: string;
   busy: boolean;
   onTasks: (update: TaskUpdate) => void;
-  onList: (signal: AbortSignal) => void;
-  onHistory: (signal: AbortSignal) => void;
+  onList: (signal: AbortSignal) => Promise<unknown>;
+  onHistory: (signal: AbortSignal) => Promise<unknown> | undefined;
 };
 
 // Deliver live task snapshots immediately. Reconcile persisted history once the active turn ends.
@@ -52,13 +52,20 @@ export function useClaudeSync(options: SyncOptions): boolean {
     let stale: ReturnType<typeof setTimeout> | undefined;
     function deliver() {
       if (disposed || !dirty || latest.current.busy || latest.current.id !== id) return;
+      syncRequest.current?.abort();
       const history = changed && !!id;
       dirty = changed = false;
-      syncRequest.current?.abort();
       const request = new AbortController();
       syncRequest.current = request;
-      latest.current.onList(request.signal);
-      if (history) latest.current.onHistory(request.signal);
+      const retry = () => {
+        dirty = true;
+        changed ||= history;
+      };
+      request.signal.addEventListener("abort", retry, { once: true });
+      void Promise.allSettled([
+        latest.current.onList(request.signal),
+        history ? latest.current.onHistory(request.signal) : undefined,
+      ]).then(() => request.signal.removeEventListener("abort", retry));
     }
     flush.current = deliver;
     async function connect() {

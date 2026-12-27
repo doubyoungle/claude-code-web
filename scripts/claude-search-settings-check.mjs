@@ -223,7 +223,6 @@ try {
   await toggle.click();
   assert.equal(await toggle.getAttribute("aria-expanded"), "false");
 
-
   // Web preferences apply to the current transcript without saving Claude configuration.
   const settingsButton = page.getByRole("button", { name: "设置", exact: true });
   await settingsButton.click();
@@ -308,6 +307,13 @@ try {
   const tokenInput = dialog.getByLabel("环境变量值 ANTHROPIC_AUTH_TOKEN", { exact: true });
   assert.equal(await tokenInput.inputValue(), MASK);
   assert.equal(await tokenInput.getAttribute("type"), "password");
+  await dialog.getByRole("button", { name: "添加环境变量" }).click();
+  await dialog.getByLabel("环境变量值 3", { exact: true }).fill("draft");
+  await dialog.getByText(/环境变量缺少名称/).waitFor();
+  await dialog.getByText(/有未保存更改/).waitFor();
+  assert.equal(await dialog.getByRole("button", { name: "保存设置", exact: true }).isDisabled(), true);
+  await dialog.getByLabel("删除环境变量 3", { exact: true }).click();
+  await dialog.getByText("设置已同步", { exact: true }).waitFor();
   await modelInput.fill("opus");
   await dialog.getByRole("tab", { name: "Web 偏好" }).click();
   await page.keyboard.press("Control+s");

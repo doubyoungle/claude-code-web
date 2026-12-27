@@ -1,5 +1,5 @@
 import { commandHistory } from "./claude-history";
-import { stripTaskNotifications, commandText } from "./claude-command.mjs";
+import { outsideFences, stripTaskNotifications, commandText } from "./claude-command.mjs";
 import { makeFilter, mayMatch, searchIndex } from "./claude-index";
 import { listSessions } from "@anthropic-ai/claude-agent-sdk";
 import { getClaudeUiState } from "./claude-ui-state";
@@ -51,7 +51,7 @@ function cache(): Map<string, CacheEntry> {
 }
 
 function cleanText(value: string): string {
-  if (!value.includes("```")) value = value.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, " ");
+  value = outsideFences(value, (part) => part.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, " "));
   return value
     .replace(/\0/g, "")
 
@@ -85,9 +85,9 @@ function inputText(value: unknown): string {
 export function extractClaudeSearchUnits(messages: readonly unknown[]): SearchUnit[] {
   const units: SearchUnit[] = [];
   let totalChars = 0;
-  const add = (kind: SearchUnit["kind"], raw: string, uuid?: string, toolUseId?: string) => {
+  const add = (kind: SearchUnit["kind"], raw: string, uuid?: string, toolUseId?: string, literal = false) => {
     if (units.length >= MAX_UNITS_PER_SESSION || totalChars >= MAX_TOTAL_CHARS_PER_SESSION) return;
-    if (kind === "user") {
+    if (kind === "user" && !literal) {
       raw = stripTaskNotifications(raw);
     }
     let text = cleanText(raw).slice(0, MAX_CHARS_PER_UNIT);
@@ -105,19 +105,30 @@ export function extractClaudeSearchUnits(messages: readonly unknown[]): SearchUn
 
   for (const item of messages) {
     if (!item || typeof item !== "object") continue;
-    const row = item as { type?: unknown; uuid?: unknown; message?: { content?: unknown } };
+    const row = item as {
+      type?: unknown;
+      uuid?: unknown;
+      message?: { content?: unknown; literalInput?: boolean };
+    };
     const uuid = typeof row.uuid === "string" ? row.uuid : undefined;
     const content = row.message?.content;
     if (row.type === "user") {
       if (typeof content === "string") {
-        add("user", content, uuid);
+        add("user", content, uuid, undefined, row.message?.literalInput);
         continue;
       }
       if (!Array.isArray(content)) continue;
       for (const part of content) {
         if (!part || typeof part !== "object") continue;
         const block = part as { type?: unknown; text?: unknown; tool_use_id?: unknown; content?: unknown };
-        if (block.type === "text" && typeof block.text === "string") add("user", block.text, uuid);
+        if (block.type === "text" && typeof block.text === "string")
+          add(
+            "user",
+            block.text,
+            uuid,
+            undefined,
+            row.message?.literalInput || block.text.startsWith("[Claude Web attachment] "),
+          );
         else if (block.type === "tool_result") {
           const output = toolResultText(block.content);
           if (output)
@@ -218,7 +229,7 @@ async function sessionUnits(
   terms: string[],
 ) {
   const key = JSON.stringify([
-    "local-command-v2",
+    "local-command-v3",
     sessionId,
     cwd,
     lastModified,

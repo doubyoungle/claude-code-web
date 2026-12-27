@@ -1,9 +1,7 @@
 import { validMode } from "@/app/claude/permission-mode";
 import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
-import { readFileSync } from "node:fs";
-import { claudeDir, authStrategy } from "../../../lib/claude-env.mjs";
+import { readSettingsJson, authStrategy } from "../../../lib/claude-env.mjs";
 import { effortLevels } from "../../../app/claude/permission-mode";
-import { join } from "node:path";
 
 const efforts = effortLevels;
 export function isEffort(value: unknown): value is EffortLevel {
@@ -18,7 +16,7 @@ export function modelSettings() {
   // Only return whitelisted model fields, never serialize settings.env.
   let settings;
   try {
-    settings = JSON.parse(readFileSync(join(claudeDir(), "settings.json"), "utf8"));
+    settings = readSettingsJson();
   } catch {
     settings = {};
   }

@@ -8,6 +8,7 @@ private let logURL = home.appendingPathComponent("Library/Logs/ClaudeCodeWeb/ser
 final class App: NSObject, NSApplicationDelegate {
     private let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private var child: Process?
+    private var quitting = false
     private var stopping = false
     private var ready = false
     private var detail = "服务已停止"
@@ -28,7 +29,7 @@ final class App: NSObject, NSApplicationDelegate {
         _ = item("Claude Code Web · " + detail, nil)
         _ = item("打开工作区", ready ? #selector(open) : nil)
         _ = item("复制本机地址", #selector(copyURL))
-        _ = item("查看日志", #selector(logs))
+        _ = item("查看日志", FileManager.default.fileExists(atPath: logURL.path) ? #selector(logs) : nil)
         menu.addItem(.separator())
         _ = item(child == nil ? "启动服务" : "停止服务", stopping ? nil : (child == nil ? #selector(start) : #selector(stop)))
         let login = item("登录时启动", #selector(toggleLogin))
@@ -43,16 +44,20 @@ final class App: NSObject, NSApplicationDelegate {
         let descriptor = socket(AF_INET, SOCK_STREAM, 0)
         guard descriptor >= 0 else { return false }
         defer { close(descriptor) }
-        var reuse: Int32 = 1
-        setsockopt(descriptor, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
         var endpoint = sockaddr_in()
         endpoint.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         endpoint.sin_family = sa_family_t(AF_INET)
         endpoint.sin_port = UInt16(30142).bigEndian
         endpoint.sin_addr.s_addr = inet_addr("127.0.0.1")
+        // Check for both wildcard and explicit listeners before probing bind.
+        let probe = socket(AF_INET, SOCK_STREAM, 0)
+        guard probe >= 0 else { return false }
+        defer { close(probe) }
         return withUnsafePointer(to: &endpoint) { pointer in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
+                let length = socklen_t(MemoryLayout<sockaddr_in>.size)
+                guard Darwin.connect(probe, $0, length) != 0 else { return false }
+                return Darwin.bind(descriptor, $0, length) == 0
             }
         }
     }
@@ -72,7 +77,7 @@ final class App: NSObject, NSApplicationDelegate {
             process.arguments = ["server.js"]
             process.currentDirectoryURL = runtime
             var environment = ProcessInfo.processInfo.environment
-            for key in ["NODE_OPTIONS", "NODE_PATH", "NODE_EXTRA_CA_CERTS", "KEEP_ALIVE_TIMEOUT", "__NEXT_PRIVATE_STANDALONE_CONFIG"] {
+            for key in ["NEXT_MANUAL_SIG_HANDLE", "NODE_OPTIONS", "NODE_PATH", "NODE_EXTRA_CA_CERTS", "KEEP_ALIVE_TIMEOUT", "__NEXT_PRIVATE_STANDALONE_CONFIG"] {
                 environment.removeValue(forKey: key)
             }
             environment["HOSTNAME"] = "127.0.0.1"
@@ -136,6 +141,7 @@ final class App: NSObject, NSApplicationDelegate {
         ready = false
         detail = stopping ? "服务已停止" : "启动失败或服务已退出，请检查端口和日志"
         stopping = false
+        if quitting { NSApp.reply(toApplicationShouldTerminate: true); return }
         updateMenu()
     }
 
@@ -172,20 +178,28 @@ final class App: NSObject, NSApplicationDelegate {
     }
     @objc private func stop() {
         guard let process = child, process.isRunning, confirm(), process.isRunning else { return }
+        terminateService(process)
+    }
+    private func terminateService(_ process: Process) {
         stopping = true
         ready = false
         detail = "正在停止…"
         updateMenu()
         process.terminate()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+            guard let self, self.child === process, self.stopping, process.isRunning else { return }
+            Darwin.kill(process.processIdentifier, SIGKILL)
+        }
     }
     @objc private func quit() { NSApp.terminate(nil) }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if let process = child, process.isRunning, !stopping {
-            if !confirm() { return .terminateCancel }
-            if process.isRunning { process.terminate() }
-        }
-        return .terminateNow
+        guard let process = child, process.isRunning else { return .terminateNow }
+        if !stopping && !confirm() { return .terminateCancel }
+        guard child === process, process.isRunning else { return .terminateNow }
+        quitting = true
+        if !stopping { terminateService(process) }
+        return .terminateLater
     }
 }
 

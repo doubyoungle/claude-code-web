@@ -47,3 +47,19 @@ test("command output stays separate from adjacent Markdown deltas", () => {
   ]);
   completeJob(job);
 });
+
+test("stop before registration and after registration targets only the matching submission", async () => {
+  const { cancelSubmission, submissionCancelled } = await import("./store.ts");
+  assert.ok(cancelSubmission("early"));
+  assert.ok(submissionCancelled("early"));
+  assert.equal(submissionCancelled("early"), false);
+  const a = startJob("test-a", "/tmp", [], "test", new AbortController(), "first");
+  const b = startJob("test-b", "/tmp", [], "test", new AbortController(), "second");
+  assert.ok(cancelSubmission("first"));
+  assert.ok(a.controller.signal.aborted);
+  assert.ok(!b.controller.signal.aborted);
+  for (const job of [a, b]) {
+    completeJob(job);
+    dismiss(job.info.id);
+  }
+});

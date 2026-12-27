@@ -57,16 +57,24 @@ export function pickedPagePath(entryFile: string, entryUrl: string, pagePathname
   if (
     !entry ||
     !page ||
-    page.some((segment) => !segment || segment === "." || segment === ".." || /[\0-\x1f\x7f"]/.test(segment))
+    page.some(
+      (segment) =>
+        !segment ||
+        segment === "." ||
+        segment === ".." ||
+        /[\\/]/.test(segment) ||
+        /[\0-\x1f\x7f"]/.test(segment),
+    )
   )
     return null;
-  if (!/\.html?$/i.test(page[page.length - 1])) return null;
+  if (page.some((segment) => segment.startsWith(".")) || !/\.html?$/i.test(page[page.length - 1]))
+    return null;
   const entryDir = entry.slice(0, -1);
   let shared = 0;
   while (shared < entryDir.length && shared < page.length - 1 && entryDir[shared] === page[shared]) shared++;
   const fileDir = normalizeFilePathSlashes(entryFile).split("/").slice(0, -1);
   const ups = entryDir.length - shared;
-  if (ups > fileDir.length - 1) return null;
+  if (ups !== 0) return null;
   return [...fileDir.slice(0, fileDir.length - ups), ...page.slice(shared)].join("/");
 }
 

@@ -51,6 +51,11 @@ export function hasUnsavedFileDraft(filePath: string): boolean {
   return isFileDraftDirty(drafts.get(filePath));
 }
 
+export function hasDirtyFileDraftMatching(matches: (filePath: string) => boolean): boolean {
+  for (const [path, draft] of drafts) if (matches(path) && isFileDraftDirty(draft)) return true;
+  return false;
+}
+
 /** Starts (or restarts, from the file as it is now) editing `filePath`. */
 export function startFileDraft(
   filePath: string,

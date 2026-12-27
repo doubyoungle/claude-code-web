@@ -124,6 +124,15 @@ function asPiMessage(message: Message): AgentMessage {
   cachedRows.set(message, row);
   return row;
 }
+const commandBodies = new WeakMap<Message, React.ReactElement>();
+function commandBody(message: Message, located: boolean) {
+  if (located) return <CommandOutput message={message} located />;
+  const existing = commandBodies.get(message);
+  if (existing) return existing;
+  const body = <CommandOutput message={message} located={false} />;
+  commandBodies.set(message, body);
+  return body;
+}
 const modelNames = { "anthropic:Claude Code": "Claude Code" };
 const searchKindLabels: Record<SearchResult["kind"], string> = {
   user: "用户",
@@ -187,7 +196,10 @@ function TrustProject({ cwd, close }: { cwd: string; close: (accept: boolean) =>
 
 async function request(path = "", options?: RequestInit) {
   const res = await fetch("/api/claude" + path, { cache: "no-store", headers, ...options });
-  if (!res.ok) throw Error((await res.json()).error || "无法连接本地服务");
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw Error(typeof data?.error === "string" ? data.error : "本地服务请求失败 (HTTP " + res.status + ")");
+  }
   return res;
 }
 
@@ -565,7 +577,22 @@ function Workspace() {
     setCwd(task.cwd);
     if (trusted) setTrustedPath(task.cwd);
   }
+  const submission = useRef<{ key: string; stopping: boolean } | null>(null);
+  const navigationVersion = useRef(0);
+  const renderVersion = navigationVersion.current;
   function stop() {
+    const pending = submission.current;
+    if (pending) {
+      pending.stopping = true;
+      void request("/tasks", {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "cancel", requestId: pending.key }),
+      }).catch(() => {
+        if (submission.current === pending) setError("停止请求未确认，等待任务响应");
+      });
+      return;
+    }
     if (activeTask) void taskAction(activeTask);
     else abort.current?.abort();
   }
@@ -649,7 +676,7 @@ function Workspace() {
       setLive(update.live);
     },
     onList(signal) {
-      void refresh(signal)
+      return refresh(signal)
         .then(() => {
           if (!signal.aborted) setSyncIssue(false);
         })
@@ -660,10 +687,10 @@ function Workspace() {
     onHistory(signal) {
       if (!id) return;
       const query = "?" + new URLSearchParams({ id, cwd });
-      void request(query, { signal })
+      return request(query, { signal })
         .then((res) => res.json())
         .then((data) => {
-          if (signal.aborted || abort.current) return;
+          if (signal.aborted || abort.current || renderVersion !== navigationVersion.current) return;
           setMessages(data.messages);
           setUsage(data.usage);
           setRefreshKey((v) => v + 1);
@@ -716,12 +743,14 @@ function Workspace() {
   async function open(nextId: string, path: string, force = false, locate?: string) {
     if (navigating) return;
     if (!force && !nextId && !id && draft.trim() && !window.confirm("清空当前草稿并新建会话？")) return;
+    const version = ++navigationVersion.current;
     setReading(true);
     setError("");
     try {
       const data = nextId
         ? await (await request("?" + new URLSearchParams({ id: nextId, cwd: path }))).json()
         : { messages: [] };
+      if (version !== navigationVersion.current) return;
       if (nextId !== id) {
         if (force) drafts.current.delete(draftKey);
         else drafts.current.set(draftKey, draft);
@@ -750,7 +779,7 @@ function Workspace() {
     } catch (e) {
       setError((e as Error).message);
     } finally {
-      setReading(false);
+      if (version === navigationVersion.current) setReading(false);
     }
   }
 
@@ -775,6 +804,8 @@ function Workspace() {
       return;
     }
     const ctrl = new AbortController();
+    const pending = { key: crypto.randomUUID(), stopping: false };
+    submission.current = pending;
     abort.current = ctrl;
     setRunning(true);
     setError("");
@@ -791,7 +822,12 @@ function Workspace() {
       const res = await request("", {
         method: "POST",
         signal: ctrl.signal,
-        headers: { ...headers, "x-claude-background": "1", "Content-Type": "application/json" },
+        headers: {
+          ...headers,
+          "x-claude-background": "1",
+          "x-claude-request": pending.key,
+          "Content-Type": "application/json",
+        },
         body: JSON.stringify({
           attachments: files.length ? files : undefined,
           id: id || undefined,
@@ -802,11 +838,15 @@ function Workspace() {
       });
       if (res.status === 202) {
         const { task }: { task: TaskInfo } = await res.json();
+        submission.current = null;
         adoptTask(task);
+        if (pending.stopping && !task.ended && task.status !== "stopping") void taskAction(task);
         attachments.clear();
         return;
       }
       attachments.clear();
+      submission.current = null;
+      if (pending.stopping) ctrl.abort();
       await receive(res, (event) => {
         if (event.usage) setUsage(event.usage);
         if (event.cwd) {
@@ -845,10 +885,11 @@ function Workspace() {
           }),
         ]);
       }
-      setError(ctrl.signal.aborted ? "已停止，刷新可查看已保存的消息。" : (e as Error).message);
+      setError(ctrl.signal.aborted ? "连接已中断，请核对后台任务状态。" : (e as Error).message);
       ctrl.abort();
     } finally {
       setApproval(null);
+      submission.current = null;
       abort.current = null;
       setRunning(false);
       setRefreshKey((v) => v + 1);
@@ -926,9 +967,9 @@ function Workspace() {
           <MessageView
             message={asPiMessage(message)}
             assistantBody={
-              message.commandOutput ? (
-                <CommandOutput message={message} located={located === "message:" + message.uuid} />
-              ) : undefined
+              message.commandOutput
+                ? commandBody(message, !!message.uuid && located === "message:" + message.uuid)
+                : undefined
             }
             modelNames={modelNames}
             isStreaming={
@@ -1302,14 +1343,15 @@ function Workspace() {
                       onChange={async (action, key) => {
                         if (action === "delete") {
                           drafts.current.delete(key);
-                          if (id === key) {
+                          if (id === key && renderVersion === navigationVersion.current) {
                             attachments.clear();
                             await open("", path, true);
                             drafts.current.delete(key);
                           }
                         }
                         await refresh();
-                        if (action === "fork") await open(key, path);
+                        if (action === "fork" && renderVersion === navigationVersion.current)
+                          await latestActions.current.open(key, path);
                       }}
                     />
                   </div>

@@ -49,15 +49,13 @@ async function upload(
 for (const partial of [false, true]) {
   test(`failed overwrite preserves original and cleans staging (partial write: ${partial})`, async (t) => {
     const { directory, destination } = fixture();
-    const write = fs.promises.writeFile;
     let injected = false;
-    t.mock.method(fs.promises, "writeFile", async (target, ...args) => {
-      if (String(target).startsWith(directory + path.sep)) {
-        injected = true;
-        if (partial) await write(target, "partial replacement", args[1]);
-        throw Object.assign(new Error("simulated ENOSPC"), { code: "ENOSPC" });
-      }
-      return write(target, ...args);
+    const write = fs.writeFile;
+    t.mock.method(fs, "writeFile", (target, bytes, callback) => {
+      if (typeof target !== "number") return write(target, bytes, callback);
+      injected = true;
+      if (partial) fs.writeFileSync(target, "partial replacement");
+      callback(Object.assign(new Error("simulated ENOSPC"), { code: "ENOSPC" }));
     });
     const response = await upload(directory);
     assert.equal(injected, true);
@@ -108,15 +106,14 @@ test("refuses a destination changed to a link while the replacement is staged", 
   const { directory, destination } = fixture();
   const outside = fs.mkdtempSync(path.join(base, "changed-outside-"));
   fs.writeFileSync(path.join(outside, "secret.txt"), "private contents");
-  const write = fs.promises.writeFile;
-  t.mock.method(fs.promises, "writeFile", async (target, ...args) => {
-    const result = await write(target, ...args);
-    if (String(target).startsWith(directory + path.sep)) {
+  const write = fs.writeFile;
+  t.mock.method(fs, "writeFile", (target, bytes, callback) =>
+    write(target, bytes, (error) => {
       fs.unlinkSync(destination);
       fs.symlinkSync(outside, destination, process.platform === "win32" ? "junction" : "dir");
-    }
-    return result;
-  });
+      callback(error);
+    }),
+  );
   const response = await upload(directory);
   assert.equal(response.status, 207);
   assert.equal((await response.json()).errors[0].error, "Cannot replace a directory or symbolic link");
@@ -257,11 +254,11 @@ test("a folder upload never writes through a link or into a file on its way", as
 
 test("a name taken after the check fails as already existing, without the server's path", async (t) => {
   const { directory } = fixture();
-  const write = fs.promises.writeFile;
-  // Another writer (or, on a case-insensitive disk, `A/x` before `a/x`) takes the name first.
-  t.mock.method(fs.promises, "writeFile", async (target, ...args) => {
-    if (String(target) === path.join(directory, "data", "late.txt")) fs.writeFileSync(target, "theirs");
-    return write(target, ...args);
+  const open = fs.openSync;
+  t.mock.method(fs, "openSync", (target, flags, ...args) => {
+    if (flags === "wx" && target === path.join(directory, "data", "late.txt"))
+      fs.writeFileSync(target, "theirs");
+    return open(target, flags, ...args);
   });
   const response = await upload(directory, "error", ["late.txt"], "mine", ["data/late.txt"]);
   assert.equal(response.status, 207);
@@ -296,4 +293,31 @@ test("on a case-insensitive disk, overwriting never lets one file of the upload 
     errors: [{ name: "IMPORTANT.txt", error: "Already exists" }],
   });
   assert.equal(fs.readFileSync(path.join(directory, "important.txt"), "utf8"), "first");
+});
+
+test("upload checks Windows path aliases and preserves POSIX literal backslashes", async () => {
+  const { hasParentDirectorySegment } = await jiti.import("@/lib/path-security");
+  const { normalizeSlashes } = await jiti.import("@/lib/file-access");
+  for (const name of [".. ", "file.", "CON", "LPT1.txt", "aux "])
+    assert.equal(hasParentDirectorySegment("C:/root/" + name + "/file"), true);
+  assert.equal(hasParentDirectorySegment("C:/root/.config/file"), false);
+  if (process.platform !== "win32") assert.equal(normalizeSlashes("/root/a\\b"), "/root/a\\b");
+});
+test("a directory changed while uploading cannot receive the staged replacement", async (t) => {
+  const { directory } = fixture();
+  const parent = path.join(directory, "sub");
+  fs.mkdirSync(parent);
+  fs.writeFileSync(path.join(parent, "important.txt"), "old");
+  const original = fs.writeFile;
+  t.mock.method(fs, "writeFile", (fd, bytes, done) =>
+    original(fd, bytes, (error) => {
+      fs.renameSync(parent, parent + "-old");
+      fs.mkdirSync(parent);
+      fs.writeFileSync(path.join(parent, "important.txt"), "keep");
+      done(error);
+    }),
+  );
+  const response = await upload(directory, "overwrite", ["important.txt"], "new", ["sub/important.txt"]);
+  assert.equal(response.status, 207);
+  assert.equal(fs.readFileSync(path.join(parent, "important.txt"), "utf8"), "keep");
 });

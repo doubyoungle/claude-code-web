@@ -11,6 +11,8 @@ import {
   useMemo,
   useRef,
 } from "react";
+import { dropFileDrafts, hasDirtyFileDraftMatching, moveFileDrafts } from "@/lib/file-drafts";
+import { movedFilePath } from "./file-tab-state";
 import { getFileIcon, FolderIcon } from "./FileIcons";
 import {
   CopyIcon,
@@ -442,7 +444,7 @@ export function listingOnRefresh(folder: {
   loading: boolean;
   failed: boolean;
 }): "list" | "forget" | null {
-  if (folder.loaded) return folder.open ? "list" : "forget";
+  if (folder.loaded || folder.loading) return folder.open ? "list" : "forget";
   return folder.open && folder.failed && !folder.loading ? "list" : null;
 }
 
@@ -600,20 +602,23 @@ export function TreeNode({
     setAllowLinkError(null);
   }, [node.outsideLinkTarget]);
 
+  const listingRequest = useRef(0);
   const loadChildren = useCallback(
     async (force = false) => {
       if (loaded && !force) return;
+      const request = ++listingRequest.current;
       setLoading(true);
       try {
         const entries = await fetchEntries(node.fullPath, showHidden);
+        if (request !== listingRequest.current) return;
         setChildren(entries);
         setLoaded(true);
         // Cleared only now, so a retry that fails again keeps its line in place.
         setLoadError(null);
       } catch (error) {
-        setLoadError(errorMessage(error));
+        if (request === listingRequest.current) setLoadError(errorMessage(error));
       } finally {
-        setLoading(false);
+        if (request === listingRequest.current) setLoading(false);
       }
     },
     [loaded, node.fullPath, showHidden],
@@ -625,9 +630,12 @@ export function TreeNode({
   useEffect(() => {
     if (listedShowHiddenRef.current === showHidden) return;
     listedShowHiddenRef.current = showHidden;
-    if (!loaded) return;
     if (open && !pendingLinkTarget) loadChildren(true);
-    else setLoaded(false);
+    else {
+      ++listingRequest.current;
+      setLoaded(false);
+      setLoading(false);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showHidden]);
 
@@ -644,7 +652,11 @@ export function TreeNode({
     if (refreshToken === undefined || pendingLinkTarget) return;
     const action = listingOnRefresh({ open, loaded, loading, failed: loadError !== null });
     if (action === "list") loadChildren(true);
-    else if (action === "forget") setLoaded(false);
+    else if (action === "forget") {
+      ++listingRequest.current;
+      setLoaded(false);
+      setLoading(false);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshToken]);
 
@@ -1810,6 +1822,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
       const to = joinFilePath(directory, name);
       try {
         await moveFileEntry(from, directory, name);
+        moveFileDrafts((path) => movedFilePath(path, from, to));
         remapExpanded(from, to);
         onEntryMoved?.(from, to);
         setTreeRefreshKey((key) => key + 1);
@@ -1910,8 +1923,12 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
 
   const deleteNode = useCallback(
     (node: FileNode) => {
+      const matches = (path: string) => movedFilePath(path, node.fullPath, node.fullPath) !== null;
+      if (hasDirtyFileDraftMatching(matches) && !window.confirm(t("files.discardEdit", { file: node.name })))
+        return;
       deleteFileEntry(node.fullPath, node.isDir)
         .then(() => {
+          dropFileDrafts(matches);
           onEntryDeleted?.(node.fullPath);
           setTreeRefreshKey((key) => key + 1);
           notify({ message: t("files.deletedEntry", { name: node.name }) });

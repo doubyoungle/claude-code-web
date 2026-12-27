@@ -25,7 +25,8 @@ import {
   inspectUploadTargets,
   parseUploadConflictStrategy,
   prepareUploadDestination,
-  replaceFileContents,
+  writeUpload,
+  pinDirectory,
   validateUploadPaths,
 } from "@/lib/file-upload";
 import {
@@ -199,6 +200,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const uploadDirectory = await getUploadDirectory(segments);
     if ("response" in uploadDirectory) return uploadDirectory.response;
     const { directory } = uploadDirectory;
+    const checkDirectory = pinDirectory(directory);
 
     // Each file's path is relative to the upload folder: its name, or
     // `folder/sub/name` for a file of an uploaded folder.
@@ -212,6 +214,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       if (validationError) {
         return NextResponse.json({ error: validationError }, { status: 400 });
       }
+      checkDirectory();
       return NextResponse.json(inspectUploadTargets(directory, uploadPaths));
     }
 
@@ -251,6 +254,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       return NextResponse.json({ error: validationError }, { status: 400 });
     }
 
+    checkDirectory();
     const inspection = inspectUploadTargets(directory, uploadPaths);
     if (strategy === "error" && inspection.conflicts.length > 0) {
       return NextResponse.json(
@@ -301,6 +305,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       }
 
       try {
+        checkDirectory();
         const destination = prepareUploadDestination(directory, uploadPath);
         // Async writes: a 100MB file written synchronously would stall every
         // stream and request this process serves until the disk catches up.
@@ -310,10 +315,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
           if (key && written.has(key)) {
             throw Object.assign(new Error("Already exists"), { code: "EEXIST" });
           }
-          await replaceFileContents(destination, bytes);
-        } else {
-          await fs.promises.writeFile(destination, bytes, { flag: "wx" });
         }
+        await writeUpload(destination, bytes, conflictSet.has(uploadPath));
         const key = fileKey(destination);
         if (key) written.add(key);
         uploaded.push(uploadPath);
@@ -586,6 +589,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
               )
                 return;
               try {
+                if (!isExistingFilePathAllowed(filePath, allowedRoots))
+                  throw Error("Watch target unavailable");
                 const s = fs.statSync(filePath);
                 // Some platforms emit watch events for file reads/attribute
                 // access. Ignore those or the client's refresh read loops.

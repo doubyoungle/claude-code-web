@@ -109,7 +109,7 @@ function materializeEnv(draft: JsonObject, rows: EnvRow[]): { value?: JsonObject
     seen.add(key);
     env[key] = row.value;
   }
-  if (Object.keys(env).length) next.env = env;
+  if (Object.keys(env).length || (isRecord(draft.env) && !Object.keys(draft.env).length)) next.env = env;
   else delete next.env;
   return { value: next };
 }
@@ -201,8 +201,10 @@ export function Settings({
   }, []);
 
   const formResult = useMemo(() => materializeEnv(draft, envRows), [draft, envRows]);
-  const formDraft = formResult.value ?? draft;
-  const dirty = mode === "form" ? JSON.stringify(formDraft) !== baseline : rawText !== baselineRaw;
+  const formError = mode === "form" ? formResult.error : undefined;
+  const visibleError = formError || error;
+  const dirty =
+    mode === "form" ? !!formError || JSON.stringify(formResult.value) !== baseline : rawText !== baselineRaw;
   const unsaved = dirty && !saving;
 
   const permissions = isRecord(draft.permissions) ? draft.permissions : {};
@@ -737,9 +739,12 @@ export function Settings({
                 任务正在运行。保存会写入设置文件，但运行中的进程不会热加载，新启动的进程才会使用新设置。
               </div>
             )}
-            {(error || notice) && (
-              <div className={error ? styles.error : styles.success} role={error ? "alert" : "status"}>
-                {error || notice}
+            {(visibleError || notice) && (
+              <div
+                className={visibleError ? styles.error : styles.success}
+                role={visibleError ? "alert" : "status"}
+              >
+                {visibleError || notice}
               </div>
             )}
 
@@ -764,7 +769,7 @@ export function Settings({
               <button
                 type="button"
                 className={styles.primary}
-                disabled={!dirty || saving || loading}
+                disabled={!dirty || !!formError || saving || loading}
                 onClick={() => void save()}
               >
                 {saving ? "正在保存…" : "保存设置"}

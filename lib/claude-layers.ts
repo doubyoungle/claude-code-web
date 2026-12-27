@@ -30,8 +30,9 @@ export async function projectPath(cwd: string, trusted?: boolean) {
   if (!(await stat(path)).isDirectory()) return fail("项目目录不存在");
   return path;
 }
-export async function regular(path: string) {
+export async function regular(path: string, userRead = false) {
   try {
+    if (userRead) path = await realpath(path);
     const file = await lstat(path);
     if (!file.isFile() || file.nlink !== 1 || file.size > 2 * 1024 * 1024 || (await realpath(path)) !== path)
       return fail("只支持 2 MiB 以内的普通配置文件");
@@ -41,10 +42,17 @@ export async function regular(path: string) {
     throw e;
   }
 }
-export async function jsonFile(path: string) {
-  const file = await regular(path);
+function parseJson(text: string) {
+  try {
+    return JSON.parse(text.replace(/^\uFEFF/, ""));
+  } catch {
+    return fail("配置文件不是有效的 JSON", 422);
+  }
+}
+export async function jsonFile(path: string, userRead = false) {
+  const file = await regular(path, userRead);
   if (!file) return {};
-  const value = JSON.parse(file.text.replace(/^\uFEFF/, ""));
+  const value = parseJson(file.text);
   if (!value || typeof value !== "object" || Array.isArray(value)) return fail("配置文件必须是 JSON 对象");
   return value;
 }
@@ -52,15 +60,15 @@ export async function layer(cwd: string, scope: Scope, text?: string, revision?:
   const dir = scope === "user" ? claudeDir() : join(cwd, ".claude");
   const file = scope === "local" ? "settings.local.json" : "settings.json";
   const path = join(dir, file);
-  const state = await regular(path);
+  const state = await regular(path, scope === "user");
   const current = state ? hash(state.text) : "new";
-  const parsed = state ? JSON.parse(state.text.replace(/^\uFEFF/, "")) : {};
+  const parsed = state ? parseJson(state.text) : {};
   validateSettings(parsed);
   const shown = () => Object.fromEntries(Object.entries(parsed).filter(([k]) => keys.includes(k)));
   if (text !== undefined) {
     if (scope === "user") return fail("请在主设置页修改用户配置");
     if (current !== revision) return fail("文件已修改，请重新读取", 409);
-    const incoming = JSON.parse(text);
+    const incoming = parseJson(text);
     validateSettings(incoming);
     if (!Object.keys(incoming).every((k) => keys.includes(k)))
       return fail("仅支持所列字段，认证与环境变量请在用户设置中管理");

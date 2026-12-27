@@ -13,7 +13,7 @@ export function GET(request: Request) {
   if (!allowed(request)) return Response.json({ error: "仅限本机工作区" }, { status: 403 });
   const id = new URL(request.url).searchParams.get("id");
   if (id && !sessionIdPattern.test(id)) return Response.json({ error: "会话 ID 无效" }, { status: 400 });
-  let close: () => void;
+  let cleanup: () => void;
   const stream = new ReadableStream({
     start(controller) {
       const encoder = new TextEncoder();
@@ -28,20 +28,24 @@ export function GET(request: Request) {
       const delta = new URL(request.url).searchParams.get("delta") === "1";
       const detachTasks = subscribeTasks(id, (update) => send(delta ? encode(update) : update));
       const heartbeat = setInterval(() => send({ ping: true }), 12000);
-      close = () => {
+      const close = () => {
+        if (closed) return;
+        cleanup();
+        controller.close();
+      };
+      cleanup = () => {
         if (closed) return;
         closed = true;
         clearInterval(heartbeat);
         unsubscribe();
         detachTasks();
         request.signal.removeEventListener("abort", close);
-        if (controller.desiredSize !== null) controller.close();
       };
       if (request.signal.aborted) return close();
       request.signal.addEventListener("abort", close, { once: true });
     },
     cancel() {
-      close();
+      cleanup();
     },
   });
   return new Response(stream, {

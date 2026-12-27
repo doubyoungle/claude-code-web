@@ -1,5 +1,5 @@
 import { pageStreamLabel, registerPageStream } from "@/lib/page-stream-registry";
-import { subscribeTerminal, type TerminalEvent } from "@/lib/terminal-manager";
+import { getTerminalCwd, subscribeTerminal, type TerminalEvent } from "@/lib/terminal-manager";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -16,12 +16,16 @@ export async function GET(req: Request) {
   const terminals = new Map<string, number | undefined>();
   for (const value of new URL(req.url).searchParams.getAll("t")) {
     const [id, cursor] = value.split(":");
-    if (!id) continue;
+    if (!/^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.test(id))
+      return Response.json({ error: "Invalid terminal id" }, { status: 400 });
     const after =
       cursor && /^\d+$/.test(cursor) && Number.isSafeInteger(Number(cursor)) ? Number(cursor) : undefined;
     terminals.set(id, after);
+    if (terminals.size > 64)
+      return Response.json({ error: "Too many terminal subscriptions" }, { status: 400 });
   }
 
+  const activeCount = [...terminals.keys()].filter((id) => getTerminalCwd(id) !== undefined).length;
   let closeStream: (closeController: boolean) => void = () => {};
   const stream = new ReadableStream<Uint8Array>(
     {
@@ -68,6 +72,7 @@ export async function GET(req: Request) {
         closeStream = cleanup;
         controller.enqueue(encoder.encode(":\n\n"));
         for (const [id, after] of terminals) {
+          if (closed) break;
           const subscription = subscribeTerminal(id, (event) => send({ ...event, id }), after);
           if (!subscription) {
             send({ type: "missing", id });
@@ -97,7 +102,7 @@ export async function GET(req: Request) {
       },
       // Per terminal, room for its replayed history (128 Ki characters, more in bytes) and live output.
     },
-    { highWaterMark: 512 * 1024 * Math.max(1, terminals.size), size: (chunk) => chunk.byteLength },
+    { highWaterMark: 512 * 1024 * Math.max(1, activeCount), size: (chunk) => chunk.byteLength },
   );
 
   return new Response(stream, {

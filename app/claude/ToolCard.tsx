@@ -34,12 +34,13 @@ const agentStates = {
 };
 
 function Copy({ label, text }: { label: string; text: string }) {
-  const [feedback, setFeedback] = useState("");
+  const [result, setResult] = useState<{ label: string }>();
+  const feedback = result?.label;
   useEffect(() => {
-    if (!feedback) return;
-    const timer = setTimeout(() => setFeedback(""), 1600);
+    if (!result) return;
+    const timer = setTimeout(() => setResult(undefined), 1600);
     return () => clearTimeout(timer);
-  }, [feedback]);
+  }, [result]);
   return (
     <button
       className={styles.copy}
@@ -48,8 +49,8 @@ function Copy({ label, text }: { label: string; text: string }) {
       aria-label={feedback || label}
       onClick={() =>
         void copyText(text).then(
-          () => setFeedback("已复制"),
-          () => setFeedback("复制失败"),
+          () => setResult({ label: "已复制" }),
+          () => setResult({ label: "复制失败" }),
         )
       }
     >

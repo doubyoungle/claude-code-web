@@ -40,9 +40,17 @@ function markdown(info: SDKSessionInfo, messages: SessionMessage[]) {
     const content = (message as { content?: unknown })?.content;
     const parts: string[] = [];
     const speaker = type;
-    const meta = message as { commandOutput?: boolean; commandName?: string; commandError?: boolean };
+    const meta = message as {
+      literalInput?: boolean;
+      commandOutput?: boolean;
+      commandName?: string;
+      commandError?: boolean;
+    };
     const addText = (text: string) => {
-      const value = type === "user" ? stripTaskNotifications(text) : text;
+      const value =
+        type === "user" && !meta.literalInput && !text.startsWith("[Claude Web attachment] ")
+          ? stripTaskNotifications(text)
+          : text;
       if (value)
         parts.push(
           meta.commandOutput && !commandMarkdown(meta.commandName, meta.commandError) ? fenced(value) : value,

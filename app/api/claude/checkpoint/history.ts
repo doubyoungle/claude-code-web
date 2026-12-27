@@ -90,7 +90,9 @@ export async function previewFiles(
         local === ".." ||
         local.startsWith(".." + sep) ||
         isAbsolute(local) ||
-        /(^|[\\/])(\.env(?:\.|$)|\.claude(?:[\\/]|$)|\.ssh(?:[\\/]|$)|.*\.(pem|key)$)/i.test(local)
+        /(^|[\\/])(\.env(?:\.|$)|\.claude(?:[\\/]|$)|\.ssh(?:[\\/]|$)|\.(?:aws|gnupg|kube|azure|docker|gcloud)(?:[\\/]|$)|\.(?:netrc|npmrc|pypirc|git-credentials)$|(?:credentials|secrets)(?:\.json)?$|id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?$|.*\.(?:pem|key|p12|pfx)$)/i.test(
+          local,
+        )
       )
         return null;
       if (backup !== null && (typeof backup !== "string" || !/^[a-f0-9]{16}@v\d+$/i.test(backup)))

@@ -99,7 +99,7 @@ export function useFileWatch({
   const esRef = useRef<EventSource | null>(null);
   const syncRequestRef = useRef(0);
   // The version on screen; a reconnect that finds it unchanged loads nothing.
-  const shownVersionRef = useRef<string | null>(null);
+  const shownVersionRef = useRef<string | null | undefined>(undefined);
   const onNewContentRef = useRef(onNewContent);
   onNewContentRef.current = onNewContent;
   const tooLargeRef = useRef(tooLarge);
@@ -119,16 +119,17 @@ export function useFileWatch({
     onNewContentRef.current?.();
     setError(null);
     setWatching(false);
-    shownVersionRef.current = null;
+    shownVersionRef.current = undefined;
     if (!readMetaAtOnce) return;
 
     let active = true;
     const requestId = ++syncRequestRef.current;
     fetch(getFileApiUrl(filePath, "meta", sourceSessionId))
       .then((r) => r.json())
-      .then((d: { size?: number; error?: string }) => {
+      .then((d: { size?: number; mtime?: string; error?: string }) => {
         if (!active || requestId !== syncRequestRef.current) return;
         if (d.error) setError(d.error);
+        else shownVersionRef.current = fileVersion(d);
         if (typeof d.size === "number") acceptSize(d.size);
       })
       .catch((nextError) => {
@@ -164,6 +165,12 @@ export function useFileWatch({
           if (typeof next.size === "number" && !acceptSize(next.size)) return;
           setError(null);
           const version = fileVersion(next);
+          // The first connection establishes a baseline for the initial URL.
+          // A change event (even with missing metadata) always forces a reload.
+          if (shownVersionRef.current === undefined) {
+            shownVersionRef.current = version;
+            return;
+          }
           if (!fileVersionChanged(shownVersionRef.current, version)) return;
           shownVersionRef.current = version;
           onNewContentRef.current?.();

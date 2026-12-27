@@ -12,14 +12,18 @@ export const validName = (name: string) =>
   !["constructor", "__proto__", "prototype"].includes(name);
 const dict = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 export async function serverSources(cwd: string) {
-  const dir = claudeDir();
+  const dir = await realpath(claudeDir()).catch(() => claudeDir());
+  const issues: string[] = [];
   const root = await jsonFile(
     process.env.CLAUDE_CONFIG_DIR
       ? join(dir, ".claude.json")
       : join(process.env.HOME || homedir(), ".claude.json"),
-  );
+    true,
+  ).catch(() => {
+    issues.push(".claude.json");
+    return {};
+  });
   const entries = new Map<string, Entry>();
-  const issues: string[] = [];
   function add(source: string, servers: unknown, pluginRoot?: string) {
     if (!dict(servers)) return;
     for (const [id, item] of Object.entries(servers)) {
@@ -55,7 +59,7 @@ export async function serverSources(cwd: string) {
       join(cwd, ".claude", "settings.json"),
       join(cwd, ".claude", "settings.local.json"),
     ]) {
-      const s = await jsonFile(file);
+      const s = await jsonFile(file, file === join(dir, "settings.json"));
       if (dict(s.enabledPlugins)) Object.assign(enabled, s.enabledPlugins);
     }
     for (const [plugin, installs] of Object.entries(db.plugins)) {

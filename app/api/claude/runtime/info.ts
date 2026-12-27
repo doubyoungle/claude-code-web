@@ -70,7 +70,7 @@ async function probe(cwd: string, executable: string) {
 }
 async function capabilities(cwd: string, executable: string) {
   return Promise.allSettled([
-    promisify(execFile)(executable, ["--version"], { cwd, timeout: 3000, maxBuffer: 4096 }),
+    promisify(execFile)(executable, ["--version"], { cwd, timeout: 8000, maxBuffer: 4096 }),
     probe(cwd, executable),
   ]);
 }

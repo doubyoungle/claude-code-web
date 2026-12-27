@@ -1,11 +1,12 @@
 // Exercise the real local file, Git and PTY endpoints. Never submit a prompt.
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
-import { mkdtempSync, realpathSync, writeFileSync, existsSync } from "node:fs";
+import { rmSync, mkdtempSync, realpathSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 const cwd = realpathSync(mkdtempSync(join(tmpdir(), "claude-workspace-")));
+process.once("exit", () => rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }));
 const git = (...args) => execFileSync("git", ["-c", "core.hooksPath=/dev/null", ...args], { cwd });
 git("init", "-q");
 writeFileSync(join(cwd, "example.txt"), "original-text\n");
@@ -56,7 +57,11 @@ try {
       },
     }),
   );
-  await page.route("**/api/claude", (route) => {
+  // Keep real watch events and verify the installed sync transport. History
+  // belongs to our synthetic session, never to the local user's projects.
+  await page.route(/\/api\/claude(?:\?.*)?$/, (route) => {
+    if (new URL(route.request().url()).searchParams.has("id"))
+      return route.fulfill({ json: { messages: [] } });
     if (route.request().method() === "POST") {
       sent.push(route.request().postDataJSON());
       const events = [
@@ -139,13 +144,14 @@ try {
   await term.focus();
   await page.keyboard.type("exit");
   await page.keyboard.press("Enter");
-  assert.equal(await page.getByText("请先结束同一会话的 CLI 任务").count(), 0);
+  assert.equal(await input.isEditable(), true);
   await modes.selectOption("acceptEdits");
   await page.waitForFunction(
     () => document.querySelector('select[aria-label="Effort"]')?.options.length === 3,
   );
   await page.getByLabel("工具预设").selectOption("readonly");
   await input.fill("test");
+  assert.equal(await button("发送").isEnabled(), true);
   await button("发送").click();
   await page.waitForFunction(() => document.querySelector('[aria-label="发送"]'));
   assert.equal(sent.at(-1).permissionMode, "acceptEdits");

@@ -3,13 +3,13 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { lstat, mkdir, readdir, readFile, rename } from "node:fs/promises";
-import { claudeDir, claudeExecutable } from "./claude-env.mjs";
+import { claudeDir, claudeExecutable, claudeEnvironment } from "./claude-env.mjs";
 import { layer, projectPath, type Scope } from "./claude-layers";
 import { serverSources, validName as valid } from "./claude-mcp-sources";
 import {
   atomicWrite,
   ClaudeSettingsError,
-  getClaudeSettings,
+  mutateSettingsWithCli,
   settingsBackup,
   withSettingsQueue,
 } from "./claude-settings";
@@ -94,7 +94,7 @@ async function documents(
 }
 
 function cli(args: string[], input = "") {
-  const env = { ...process.env };
+  const env = claudeEnvironment({ requireCredentials: false });
 
   return new Promise<string>((resolve, reject) => {
     const child = execFile(
@@ -158,17 +158,9 @@ export async function resource({
   if (["plugins", "install", "uninstall", "enable", "disable"].includes(action)) {
     if (action !== "plugins") {
       if (!/^[\w][\w.-]{0,119}@[\w][\w.-]{0,119}$/.test(id)) fail("请使用 插件名@市场名");
-      const state = await getClaudeSettings();
-      if (state.revision !== revision) fail("设置已变化，请刷新", 409);
-      if (state.exists) await settingsBackup("backup", revision);
-      await cli([
-        "plugin",
-        action,
-        "--scope",
-        "user",
-        ...(action === "uninstall" ? ["--keep-data"] : []),
-        id,
-      ]);
+      await mutateSettingsWithCli(revision, () =>
+        cli(["plugin", action, "--scope", "user", ...(action === "uninstall" ? ["--keep-data"] : []), id]),
+      );
     }
     const list = JSON.parse(await cli(["plugin", "list", "--json"]));
     return {

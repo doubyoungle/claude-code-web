@@ -72,10 +72,13 @@ test("session pin and archive metadata is atomic, validated and isolated from se
   assert.equal((await getClaudeUiState()).pinned.length, 20);
   await updateClaudeUiState("pin", second);
   await updateClaudeUiState("archive", second);
-  await removeClaudeUiState(second);
+  await removeClaudeUiState(second.toUpperCase());
   assert.equal((await getClaudeUiState()).pinned.includes(second), false);
   assert.equal((await getClaudeUiState()).archived.includes(second), false);
 
+  await writeFile(claudeUiStatePath(), JSON.stringify({ pinned: [id.toUpperCase(), id] }));
+  assert.deepEqual((await getClaudeUiState()).pinned, [id]);
+  assert.deepEqual((await updateClaudeUiState("archive", id.toUpperCase())).archived, [id]);
   await writeFile(claudeUiStatePath(), "{broken");
   assert.deepEqual(await getClaudeUiState(), { pinned: [], archived: [] });
   await updateClaudeUiState("pin", id);

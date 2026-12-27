@@ -167,3 +167,108 @@ test("custom directory, project, local and installed plugin MCP require separate
     delete process.env.CLAUDE_CONFIG_DIR;
   }
 });
+
+test("shared settings parser handles BOM, shape and authentication environment isolation", async (t) => {
+  const previous = { ...process.env };
+  const dir = join(home, "isolated-env");
+  Object.assign(process.env, {
+    CLAUDE_WEB_AUTH: "gateway",
+    CLAUDE_CONFIG_DIR: dir,
+    CLAUDE_CODE_USE_BEDROCK: "1",
+    CLAUDE_CODE_USE_VERTEX: "1",
+    CLAUDE_CODE_USE_FOUNDRY: "1",
+    AWS_BEARER_TOKEN_BEDROCK: "inherited",
+    CLAUDE_CODE_OAUTH_TOKEN: "inherited",
+    ANTHROPIC_API_KEY: "inherited",
+  });
+  t.after(() => {
+    for (const key of Object.keys(process.env)) if (!(key in previous)) delete process.env[key];
+    Object.assign(process.env, previous);
+  });
+  await mkdir(dir);
+  const raw = {
+    env: {
+      ANTHROPIC_DEFAULT_FABLE_MODEL: "example-model",
+      ANTHROPIC_AUTH_TOKEN: "fake",
+      ANTHROPIC_BASE_URL: "https://example.invalid",
+      ANTHROPIC_MODEL: "opus",
+    },
+  };
+  const file = join(dir, "settings.json");
+  await writeFile(file, "\uFEFF" + JSON.stringify(raw));
+  const { claudeEnvironment } = await jiti.import("@/lib/claude-env.mjs");
+  const { modelSettings } = await jiti.import("./../options.ts");
+  assert.equal(modelSettings().defaultModel, "opus");
+  assert.equal((await getClaudeSettings()).settings.env.ANTHROPIC_DEFAULT_FABLE_MODEL, "example-model");
+  for (const env of [claudeEnvironment(), claudeEnvironment({ requireCredentials: false })]) {
+    for (const k of [
+      "CLAUDE_CODE_USE_BEDROCK",
+      "CLAUDE_CODE_USE_VERTEX",
+      "CLAUDE_CODE_USE_FOUNDRY",
+      "AWS_BEARER_TOKEN_BEDROCK",
+      "CLAUDE_CODE_OAUTH_TOKEN",
+      "ANTHROPIC_API_KEY",
+    ])
+      assert.equal(env[k], undefined);
+    assert.equal(env.CLAUDE_CONFIG_DIR, dir);
+  }
+  process.env.CLAUDE_WEB_AUTH = "native";
+  assert.equal(claudeEnvironment().ANTHROPIC_API_KEY, "inherited");
+  process.env.CLAUDE_WEB_AUTH = "gateway";
+  for (const sample of ["null", "[]", '{"env":null}']) {
+    await writeFile(file, sample);
+    assert.equal(modelSettings().defaultModel, "");
+    assert.throws(() => claudeEnvironment());
+  }
+});
+
+test("MCP configuration errors are scoped to the damaged source, symlink user settings remain readable", async (t) => {
+  const dir = join(home, "sources"),
+    cwd = join(home, "trusted-fixture");
+  process.env.CLAUDE_CONFIG_DIR = dir;
+  t.after(() => {
+    delete process.env.CLAUDE_CONFIG_DIR;
+  });
+  await mkdir(dir);
+  await mkdir(join(cwd, ".claude"), { recursive: true });
+  await writeFile(join(dir, ".claude.json"), "{broken");
+  await writeFile(join(cwd, ".mcp.json"), JSON.stringify({ mcpServers: { demo: { command: "fixture" } } }));
+  const args = { trusted: true, cwd };
+  const view = await resource({ ...args, action: "mcp" });
+  assert.deepEqual(view.issues, [".claude.json"]);
+  assert.equal(view.servers[0].id, "demo");
+  const file = join(cwd, ".claude", "settings.json");
+  await writeFile(file, "[invalid");
+  await assert.rejects(resource({ ...args, action: "layers" }), { status: 422 });
+  if (process.platform !== "win32") {
+    const target = join(home, "safe-user-settings.json");
+    await writeFile(target, JSON.stringify({ model: "sonnet" }));
+    await symlink(target, join(dir, "settings.json"));
+    assert.equal((await resource({ action: "layers" })).layers.user.settings.model, "sonnet");
+    await rm(file);
+    await symlink(target, file);
+    await assert.rejects(resource({ ...args, action: "layers" }));
+  }
+});
+
+test("plugin mutation and web save share the revision lock", async (t) => {
+  const dir = join(home, "plugin-lock");
+  process.env.CLAUDE_CONFIG_DIR = dir;
+  t.after(() => {
+    delete process.env.CLAUDE_CONFIG_DIR;
+  });
+  await mkdir(dir);
+  const file = join(dir, "settings.json");
+  await writeFile(file, "{}");
+  const { revision } = await getClaudeSettings();
+  const { mutateSettingsWithCli } = await jiti.import("@/lib/claude-settings");
+  const changed = { enabledPlugins: { "demo@fixtures": true } };
+  const mutation = mutateSettingsWithCli(revision, async () => {
+    await writeFile(file, JSON.stringify(changed));
+    return "";
+  });
+  const save = saveClaudeSettings({ model: "opus" }, revision);
+  await mutation;
+  await assert.rejects(save, { status: 409 });
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")), changed);
+});

@@ -36,8 +36,9 @@ export function attachmentPrompt(
   prompt: string,
   files: ClaudeAttachment[],
   sessionId?: string,
+  keepAlias = false,
 ): string | AsyncIterable<SDKUserMessage> {
-  const normalized = normalizeCommandAlias(prompt);
+  const normalized = keepAlias ? prompt : normalizeCommandAlias(prompt);
   if (!files.length) return normalized;
   async function* input(): AsyncGenerator<SDKUserMessage> {
     const content: Exclude<SDKUserMessage["message"]["content"], string> = [];

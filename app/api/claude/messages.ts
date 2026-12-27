@@ -223,6 +223,10 @@ export class Transcript {
     const next: unknown[] = [];
     for (const block of content) {
       if (block && typeof block === "object" && block.type === "text" && typeof block.text === "string") {
+        if (block.text.startsWith("[Claude Web attachment] ")) {
+          next.push(block);
+          continue;
+        }
         const cleaned = this.consumeNotifications(block.text);
         if (cleaned !== block.text) {
           changed = true;
@@ -475,7 +479,10 @@ export class Transcript {
     const identity = uuid ? { uuid } : {};
     if (parent && !isAgent(this.tools.get(parent)?.tool)) return;
     const original = (message as { content?: unknown })?.content;
-    const raw = !parent && role === "user" ? this.cleanContent(original) : original;
+    const raw =
+      !parent && role === "user" && !(message as { literalInput?: boolean })?.literalInput
+        ? this.cleanContent(original)
+        : original;
     const pushText = (value: string) => {
       const meta = message as Message;
       if (value)

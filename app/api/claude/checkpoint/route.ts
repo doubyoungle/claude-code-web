@@ -1,3 +1,5 @@
+import { cwdAccessRefusal } from "@/lib/file-access";
+import { stripTaskNotifications } from "@/lib/claude-command.mjs";
 import { getSessionInfo, getSessionMessages, query } from "@anthropic-ai/claude-agent-sdk";
 import { claudeExecutable } from "../../../../lib/claude-env.mjs";
 import { createHash } from "node:crypto";
@@ -20,7 +22,7 @@ function isUserPrompt(message: unknown) {
   const content = (message as { content?: unknown })?.content;
   if (typeof content === "string") {
     const value = content.trim();
-    return !!value && !/<task-notification>/.test(value);
+    return !!stripTaskNotifications(value).trim();
   }
   if (!Array.isArray(content) || !content.length) return false;
   if (content.some((block) => block?.type === "tool_result")) return false;
@@ -31,7 +33,7 @@ function isUserPrompt(message: unknown) {
       (block?.type === "text" &&
         typeof block.text === "string" &&
         block.text.trim() &&
-        !/<task-notification>/.test(block.text)),
+        !!stripTaskNotifications(block.text).trim()),
   );
 }
 
@@ -77,6 +79,8 @@ export async function POST(request: Request) {
     (action === "restore" && (typeof confirm !== "string" || !/^[a-f0-9]{64}$/.test(confirm)))
   )
     return fail("检查点参数无效");
+  const denied = await cwdAccessRefusal(cwd);
+  if (denied) return denied;
   if (registry.active.has(id) || currentJob(id)) return fail("会话正在运行，请稍后重试", 409);
   registry.active.add(id);
   let abortController: AbortController | undefined;

@@ -1,10 +1,12 @@
+import { commandCatalog } from "./commands/catalog";
+import { normalizeCommandAlias } from "@/app/claude/command-alias.mjs";
 import { commandHistory } from "@/lib/claude-history";
 import { commandText, commandEvents } from "@/lib/claude-command.mjs";
 import { validMode, resolveTools } from "@/app/claude/permission-mode";
 import { homedir } from "node:os";
 import { approvedServers } from "@/lib/claude-resources";
 import { randomUUID } from "node:crypto";
-import { startJob, completeJob, currentJob, publish, taskList } from "./tasks/store";
+import { submissionCancelled, startJob, completeJob, currentJob, publish, taskList } from "./tasks/store";
 import { attachmentPrompt, validateAttachments } from "./attachments";
 import type { TaskEvent } from "@/app/claude/task-types";
 import { isEffort, isModel, messageUsage, modelSettings } from "./options";
@@ -155,8 +157,14 @@ export async function POST(req: Request) {
     if (!toolSet) return failure("无效工具预设");
     const env = claudeEnvironment();
     const executable = cli();
+    const preserve =
+      trusted === true &&
+      normalizeCommandAlias(prompt) !== prompt &&
+      (await commandCatalog(cwd, env)).some((c) => c.name === "auto-compact");
+    const commandPrompt = preserve ? prompt : normalizeCommandAlias(prompt);
     if (id && active.has(id)) return failure("会话正在运行", 409);
     const managed = req.headers.get("x-claude-background") === "1";
+    const requestId = req.headers.get("x-claude-request");
     const sessionId: string = id || randomUUID();
     const abortController = new AbortController();
     active.add(sessionId);
@@ -173,7 +181,7 @@ export async function POST(req: Request) {
         finished = false;
       try {
         const run = query({
-          prompt: attachmentPrompt(prompt, files, sessionId),
+          prompt: attachmentPrompt(commandPrompt, files, sessionId, true),
           options: {
             cwd,
             env,
@@ -243,8 +251,11 @@ export async function POST(req: Request) {
             partial = true;
             send({ delta: m.event.delta.text });
           }
+          if (m.type === "system" && m.subtype === "informational" && m.level !== "info") {
+            for (const event of commandEvents(m.content, undefined, m.level === "warning")) send(event);
+          }
           if (m.type === "system" && m.subtype === "local_command_output") {
-            for (const event of commandEvents(m.content, prompt.trim().match(/^\/([^\s]+)/)?.[1])) {
+            for (const event of commandEvents(m.content, commandPrompt.trim().match(/^\/([^\s]+)/)?.[1])) {
               partial = true;
               send(event);
             }
@@ -335,7 +346,18 @@ export async function POST(req: Request) {
       const messages = base.finish();
       const text = prompt.trim() || "请查看所附文件。";
       messages.push({ role: "user", text, attachments: files });
-      const job = startJob(sessionId, cwd, messages, text.slice(0, 90), abortController);
+      if (req.signal.aborted || submissionCancelled(requestId)) {
+        active.delete(sessionId);
+        return failure("提交已取消", 409);
+      }
+      const job = startJob(
+        sessionId,
+        cwd,
+        messages,
+        text.slice(0, 90),
+        abortController,
+        requestId ?? undefined,
+      );
       void execute((event) => publish(job, event)).finally(() => completeJob(job));
       return json({ task: job.info }, 202);
     }

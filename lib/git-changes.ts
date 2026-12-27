@@ -24,13 +24,14 @@ interface GitRunOptions {
 // `git diff` refreshes the index's stat cache under `.git/index.lock` once it met a
 // file whose stat changed but whose content did not, and `GIT_OPTIONAL_LOCKS=0`
 // does not stop that: these diffs only read.
-const READ_ONLY_GIT_CONFIG = ["-c", "diff.autoRefreshIndex=false"];
+const READ_ONLY_GIT_CONFIG = ["-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
 
 async function git(
   cwd: string,
   args: string[],
   { maxBuffer = GIT_STATUS_MAX_BUFFER, signal }: GitRunOptions = {},
 ): Promise<string> {
+  signal?.throwIfAborted();
   const { stdout } = await execFileAsync("git", ["-C", cwd, ...READ_ONLY_GIT_CONFIG, ...args], {
     timeout: GIT_TIMEOUT_MS,
     maxBuffer,
@@ -70,13 +71,11 @@ function toGitPath(filePath: string): string {
 
 async function readStatusEntries(
   repositoryRoot: string,
-  gitConfig: readonly string[] = [],
   { pathspec, signal }: { pathspec?: string; signal?: AbortSignal } = {},
 ): Promise<GitPorcelainEntry[]> {
   const output = await git(
     repositoryRoot,
     [
-      ...gitConfig,
       ...(pathspec === undefined ? [] : ["--literal-pathspecs"]),
       "status",
       "--porcelain=v1",
@@ -97,20 +96,13 @@ async function readStatusEntries(
 async function readStagedRenameSource(
   repositoryRoot: string,
   relativePath: string,
-  gitConfig: readonly string[],
+  signal?: AbortSignal,
 ): Promise<string | undefined> {
   try {
     const records = (
-      await git(repositoryRoot, [
-        ...gitConfig,
-        "diff",
-        "--cached",
-        "--no-ext-diff",
-        "-M",
-        "--name-status",
-        "-z",
-        "HEAD",
-      ])
+      await git(repositoryRoot, ["diff", "--cached", "--no-ext-diff", "-M", "--name-status", "-z", "HEAD"], {
+        signal,
+      })
     ).split("\0");
     // `-z` writes each change as its status, then one path, or two for a rename or copy.
     for (let i = 0; i < records.length && records[i]; ) {
@@ -248,7 +240,7 @@ export async function getGitStatus(cwd: string, signal?: AbortSignal): Promise<G
   const realRoot = resolveExistingPath(repositoryRoot);
   const realCwd = resolveExistingPath(cwd);
   const [entries, trackedLineStats] = await Promise.all([
-    readStatusEntries(repositoryRoot, [], { signal }),
+    readStatusEntries(repositoryRoot, { signal }),
     readTrackedLineStats(realRoot, realCwd, signal),
   ]);
   // The rejected commands above are how a replaced refresh ends, and there is no
@@ -312,24 +304,14 @@ async function createTrackedFilePatch(
   repositoryRoot: string,
   relativePath: string,
   originalPath?: string,
-  gitConfig: readonly string[] = [],
+  signal?: AbortSignal,
 ): Promise<string | null> {
   const paths = originalPath && originalPath !== relativePath ? [originalPath, relativePath] : [relativePath];
   try {
     return await git(
       repositoryRoot,
-      [
-        ...gitConfig,
-        "--literal-pathspecs",
-        "diff",
-        "--no-color",
-        "--no-ext-diff",
-        "--unified=3",
-        "HEAD",
-        "--",
-        ...paths,
-      ],
-      { maxBuffer: GIT_DIFF_MAX_BYTES },
+      ["--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--unified=3", "HEAD", "--", ...paths],
+      { signal, maxBuffer: GIT_DIFF_MAX_BYTES },
     );
   } catch {
     return null;
@@ -339,32 +321,37 @@ async function createTrackedFilePatch(
 // The file's own repository, not the cwd's: a session may start in a plain folder
 // holding several repositories. A deleted file's folder may be gone too, so start
 // from its nearest existing ancestor; fall back to the cwd.
-async function findFileRepositoryRoot(cwd: string, filePath: string): Promise<string | null> {
+async function findFileRepositoryRoot(
+  cwd: string,
+  filePath: string,
+  signal?: AbortSignal,
+): Promise<string | null> {
   let directory = path.dirname(path.resolve(filePath));
   while (!fs.existsSync(directory)) {
     const parent = path.dirname(directory);
     if (parent === directory) break;
     directory = parent;
   }
-  return (await findRepositoryRoot(directory)) ?? (await findRepositoryRoot(cwd));
+  return (await findRepositoryRoot(directory, signal)) ?? (await findRepositoryRoot(cwd, signal));
 }
 
 /** Whether HEAD holds a blob at this path; a missing path or a failed git command holds none. */
-async function hasHeadBlob(
-  repositoryRoot: string,
-  gitPath: string,
-  gitConfig: readonly string[],
-): Promise<boolean> {
+async function hasHeadBlob(repositoryRoot: string, gitPath: string, signal?: AbortSignal): Promise<boolean> {
   try {
-    const type = await git(repositoryRoot, [...gitConfig, "cat-file", "-t", `HEAD:${gitPath}`]);
+    const type = await git(repositoryRoot, ["cat-file", "-t", `HEAD:${gitPath}`], { signal });
     return type.trim() === "blob";
   } catch {
     return false;
   }
 }
 
-export async function getGitFileDiff(cwd: string, filePath: string): Promise<GitFileDiffResponse> {
-  const repositoryRoot = await findFileRepositoryRoot(cwd, filePath);
+export async function getGitFileDiff(
+  cwd: string,
+  filePath: string,
+  signal?: AbortSignal,
+): Promise<GitFileDiffResponse> {
+  const repositoryRoot = await findFileRepositoryRoot(cwd, filePath, signal);
+  signal?.throwIfAborted();
   if (!repositoryRoot) return { supported: false };
   // Git names the repository by its real path, while the file and the cwd may be named
   // through a link: compare real paths. A file whose real path leaves the repository
@@ -372,27 +359,22 @@ export async function getGitFileDiff(cwd: string, filePath: string): Promise<Git
   const realRoot = resolveExistingPath(repositoryRoot);
   const realFilePath = resolveExistingPath(filePath);
   if (!isWithinPath(realRoot, realFilePath)) return { supported: false };
-  // Reading the index runs a repository-configured fsmonitor hook. Opening a
-  // file in another checkout (one nested in the cwd, say) must not run its hook,
-  // as expanding that folder in the file tree does not (lib/file-tree-visibility.ts);
-  // the cwd's own repository keeps its fsmonitor.
-  const gitConfig = isWithinPath(realRoot, resolveExistingPath(cwd)) ? [] : ["-c", "core.fsmonitor=false"];
 
   const resolvedFilePath = path.resolve(filePath);
   const relativePath = toGitPath(path.relative(realRoot, realFilePath));
   // Only this path's status: a whole-repository status stats every tracked file, which on
   // a slow mount (a Windows folder through WSL) is seconds for one click.
-  const entries = await readStatusEntries(repositoryRoot, gitConfig, { pathspec: relativePath });
+  const entries = await readStatusEntries(repositoryRoot, { signal, pathspec: relativePath });
   let entry = entries.find((candidate) => candidate.path === relativePath);
   if (!entry) return { supported: false };
   if (entry.indexStatus === "A") {
-    const originalPath = await readStagedRenameSource(repositoryRoot, relativePath, gitConfig);
+    const originalPath = await readStagedRenameSource(repositoryRoot, relativePath, signal);
     if (originalPath) entry = { ...entry, indexStatus: "R", originalPath };
   }
 
   const { status } = classifyGitStatus(entry);
   if (status === "deleted") {
-    const patch = await createTrackedFilePatch(repositoryRoot, relativePath, entry.originalPath, gitConfig);
+    const patch = await createTrackedFilePatch(repositoryRoot, relativePath, entry.originalPath, signal);
     if (!patch?.includes("\n@@ ")) return { supported: false };
     return { supported: true, status, patch };
   }
@@ -408,11 +390,11 @@ export async function getGitFileDiff(cwd: string, filePath: string): Promise<Git
   // blob) may need its bytes for an added-file patch, so only those are bounded.
   // A rename's blob lives under its old name in HEAD.
   const hasHeadFile =
-    status !== "untracked" &&
-    (await hasHeadBlob(repositoryRoot, entry.originalPath ?? relativePath, gitConfig));
+    status !== "untracked" && (await hasHeadBlob(repositoryRoot, entry.originalPath ?? relativePath, signal));
   let newContent: string | undefined;
   if (!hasHeadFile) {
     if (stat.size > TEXT_PREVIEW_MAX_BYTES) return { supported: false };
+    signal?.throwIfAborted();
     const buffer = fs.readFileSync(resolvedFilePath);
     if (hasNullByte(buffer)) return { supported: false };
     newContent = buffer.toString("utf8");
@@ -426,7 +408,7 @@ export async function getGitFileDiff(cwd: string, filePath: string): Promise<Git
       repositoryRoot,
       relativePath,
       entry.originalPath,
-      gitConfig,
+      signal,
     );
     if (trackedPatch === null) {
       if (status !== "added" || newContent === undefined) return { supported: false };

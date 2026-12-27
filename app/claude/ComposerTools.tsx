@@ -191,7 +191,7 @@ export function useMentions(
   const active = !!token && cwd.startsWith("/");
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || browsing) return;
     const ctrl = new AbortController();
     const signal = ctrl.signal;
     async function load() {
@@ -212,21 +212,22 @@ export function useMentions(
       if (!signal.aborted) setIndex({ cwd, entries: [], truncated: false, failed: true });
     });
     return () => ctrl.abort();
-  }, [active, cwd]);
+  }, [active, browsing, cwd]);
 
   const local = index?.cwd === cwd ? index : null;
   const remote = useDebouncedQuery<PathListingResponse & { matches?: FileIndexEntry[] }>(
-    !active || !local || local.failed
+    !active
       ? null
       : browsing
         ? "/api/file-index/browse?" + new URLSearchParams({ cwd, path: query })
-        : query && local.truncated
+        : query && local?.truncated && !local.failed
           ? "/api/file-index?" + new URLSearchParams({ cwd, q: query })
           : null,
   );
   const matches = useMemo(() => {
-    if (!active || !local) return [];
+    if (!active) return [];
     if (browsing) return (remote.data?.entries ?? []).slice(0, AT_RESULT_LIMIT);
+    if (!local) return [];
     return remote.data?.matches ?? filterFileEntries(local.entries, query);
   }, [active, local, query, browsing, remote.data]);
   const {
@@ -284,7 +285,7 @@ export function useMentions(
     else if (e.key === "Tab" || e.key === "Enter") {
       const entry = matches[row];
       if (entry) insert(entry.path, entry.isDir);
-      else if (local && !remote.loading) {
+      else if ((browsing || local) && !remote.loading) {
         close();
         return false;
       }
@@ -293,7 +294,7 @@ export function useMentions(
     e.stopPropagation();
     return true;
   }
-  const loading = !local || remote.loading;
+  const loading = (!browsing && !local) || remote.loading;
   const menu = open && (
     <div className={styles.menu} ref={menuRef}>
       <div className={styles.title}>
@@ -303,7 +304,7 @@ export function useMentions(
       <div role="listbox" aria-label="引用文件" className={styles.options}>
         {!matches.length && (
           <div className={styles.message}>
-            {local?.failed || remote.failed
+            {(!browsing && local?.failed) || remote.failed
               ? "无法读取目录，请检查项目路径"
               : loading
                 ? "正在搜索…"

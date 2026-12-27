@@ -27,7 +27,13 @@ export function claudeUiStatePath(): string {
 
 function uuidList(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
-  return [...new Set(value.filter((id): id is string => typeof id === "string" && UUID_RE.test(id)))];
+  return [
+    ...new Set(
+      value
+        .filter((id): id is string => typeof id === "string" && UUID_RE.test(id))
+        .map((id) => id.toLowerCase()),
+    ),
+  ];
 }
 
 function normalizeState(value: unknown): ClaudeUiState {
@@ -71,6 +77,7 @@ function serialized<T>(operation: () => Promise<T>): Promise<T> {
 export function updateClaudeUiState(action: ClaudeUiStateAction, id: string): Promise<ClaudeUiState> {
   if (!UUID_RE.test(id) || !claudeUiStateActions.includes(action))
     return Promise.reject(new Error("无效的界面状态参数"));
+  id = id.toLowerCase();
   return serialized(async () => {
     const state = await getClaudeUiState();
     const set = (list: string[], name: "pinned" | "archived") => {
@@ -88,6 +95,7 @@ export function updateClaudeUiState(action: ClaudeUiStateAction, id: string): Pr
 /** Remove metadata when the corresponding Claude session is deleted. */
 export function removeClaudeUiState(id: string): Promise<ClaudeUiState> {
   if (!UUID_RE.test(id)) return Promise.resolve(emptyState());
+  id = id.toLowerCase();
   return serialized(async () => {
     const state = await getClaudeUiState();
     const pinned = state.pinned.filter((item) => item !== id);

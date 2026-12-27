@@ -1,4 +1,4 @@
-import { toSlashPath } from "./paths";
+import { isWindowsAbsolutePath, toSlashPath } from "./paths";
 
 // In-memory project roots explicitly approved by the local user. Stored on
 // globalThis so Next.js hot reload keeps them until the server restarts.
@@ -13,7 +13,7 @@ declare global {
  * not depend on it — isPathWithinRoots() re-normalizes whatever it is given.
  */
 export function normalizeSlashes(filePath: string): string {
-  return toSlashPath(filePath);
+  return process.platform === "win32" || isWindowsAbsolutePath(filePath) ? toSlashPath(filePath) : filePath;
 }
 
 export function getAdditionalAllowedRoots(): Set<string> {

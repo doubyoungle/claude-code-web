@@ -1,0 +1,23 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createJiti } from "jiti";
+const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() } });
+const drafts = await jiti.import("../../lib/file-drafts.ts");
+const { movedFilePath } = await jiti.import("../../components/file-tab-state.ts");
+test("folder moves and deletes apply to drafts and their active save revisions only", () => {
+  const begin = (file) => drafts.startFileDraft(file, { text: "a", base: "1", returnMode: "source" });
+  begin("/x/site/page");
+  begin("/x/site2/page");
+  drafts.setFileDraftText("/x/site/page", "new");
+  const revision = drafts.getFileDraft("/x/site/page").revision;
+  drafts.moveFileDrafts((file) => movedFilePath(file, "/x/site", "/x/moved"));
+  assert.equal(drafts.findFileDraft(revision).filePath, "/x/moved/page");
+  assert.equal(drafts.getFileDraft("/x/moved/page").text, "new");
+  assert.equal(drafts.getFileDraft("/x/site/page"), undefined);
+  const matches = (file) => movedFilePath(file, "/x/moved", "/x/moved") !== null;
+  assert.equal(drafts.hasDirtyFileDraftMatching(matches), true);
+  drafts.dropFileDrafts(matches);
+  assert.equal(drafts.findFileDraft(revision), undefined);
+  assert.ok(drafts.getFileDraft("/x/site2/page"));
+  drafts.endFileDraft("/x/site2/page");
+});

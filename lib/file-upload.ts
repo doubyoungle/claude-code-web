@@ -1,3 +1,4 @@
+import { unsafeWindowsName } from "./path-security";
 import fs from "fs";
 import path from "path";
 
@@ -27,7 +28,13 @@ export function isGitName(name: string): boolean {
 }
 
 function invalidNameError(name: string): string | null {
-  if (!name || name === "." || name === ".." || name.includes("\0")) {
+  if (
+    !name ||
+    (process.platform === "win32" && unsafeWindowsName(name)) ||
+    name === "." ||
+    name === ".." ||
+    name.includes("\0")
+  ) {
     return `Invalid file name: ${name || "(empty)"}`;
   }
   return null;
@@ -171,25 +178,75 @@ function stagingDirectoryPrefix(destination: string): string {
   return path.join(path.dirname(destination), ".claude-upload-");
 }
 
-/** Keep the old entry intact until its complete replacement can be renamed over it. */
-export async function replaceFileContents(destination: string, bytes: Buffer): Promise<void> {
-  const mode = replaceableMode(destination, await fs.promises.lstat(destination));
-  const stagingDirectory = await fs.promises.mkdtemp(stagingDirectoryPrefix(destination));
-  const stagingFile = path.join(stagingDirectory, "upload");
+// Upload roots are canonical when authorized. Pin identity over all async
+// boundaries, including reading form data and writing a large file.
+export function pinDirectory(directory: string) {
+  const original = fs.lstatSync(directory, { bigint: true });
+  return () => {
+    const current = fs.lstatSync(directory, { bigint: true });
+    if (
+      !current.isDirectory() ||
+      original.dev !== current.dev ||
+      original.ino !== current.ino ||
+      fs.realpathSync(directory) !== directory
+    )
+      throw Error("Upload directory changed");
+  };
+}
+
+// Only the write to a pinned descriptor can yield. Never reopen a path for
+// chmod or cleanup after a different folder has taken its place.
+export async function writeUpload(destination: string, bytes: Buffer, overwrite: boolean) {
+  const parent = pinDirectory(path.dirname(destination));
+  parent();
+  const mode = overwrite ? replaceableMode(destination, fs.lstatSync(destination)) : undefined;
+  const stage = overwrite ? fs.mkdtempSync(stagingDirectoryPrefix(destination)) : null;
+  const checkStage = stage ? pinDirectory(stage) : undefined;
+  const target = stage ? path.join(stage, "upload") : destination;
+  let owned: fs.BigIntStats | undefined;
+  const verify = () => {
+    parent();
+    checkStage?.();
+    if (owned) {
+      const stat = fs.lstatSync(target, { bigint: true });
+      if (stat.dev !== owned.dev || stat.ino !== owned.ino || !stat.isFile())
+        throw Error("Upload file changed");
+    }
+  };
+  let committed = false;
   try {
-    await fs.promises.writeFile(stagingFile, bytes, { flag: "wx", mode });
-    await fs.promises.chmod(stagingFile, mode);
-    // The destination may have changed since the multipart upload was inspected.
-    // Check and rename synchronously so nothing runs between the two.
-    replaceableMode(destination, fs.lstatSync(destination));
-    fs.renameSync(stagingFile, destination);
+    verify();
+    const fd = fs.openSync(target, "wx", mode);
+    try {
+      owned = fs.fstatSync(fd, { bigint: true });
+      await new Promise<void>((resolve, reject) =>
+        fs.writeFile(fd, bytes, (error) => (error ? reject(error) : resolve())),
+      );
+      if (mode !== undefined) fs.fchmodSync(fd, mode);
+    } finally {
+      fs.closeSync(fd);
+    }
+    verify();
+    if (stage) {
+      replaceableMode(destination, fs.lstatSync(destination));
+      fs.renameSync(target, destination);
+    }
+    committed = true;
   } finally {
-    await fs.promises.rm(stagingDirectory, { recursive: true, force: true });
+    if (!committed && owned) {
+      verify();
+      fs.unlinkSync(target);
+    }
+    if (stage) {
+      parent();
+      checkStage?.();
+      fs.rmdirSync(stage);
+    }
   }
 }
 
 /**
- * `replaceFileContents()` with nothing awaited, for the file viewer's save
+ * `writeUpload()` with nothing awaited, for the file viewer's save
  * (`lib/text-edit-write.ts`): its caller authorizes the path just before, so
  * the staging folder, the staging file and the rename all go to the folder
  * that check saw. `beforeRename` may throw to leave the file as it is.

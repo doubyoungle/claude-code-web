@@ -1,6 +1,6 @@
 {
   "name": "claude-code-web",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "private": true,
   "description": "Local web workspace for Claude Code with native sessions, approvals, checkpoints, tasks and subagents",
   "license": "MIT",

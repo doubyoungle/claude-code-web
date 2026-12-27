@@ -113,7 +113,7 @@ function Actions({
       branchId = branch.id;
       branched = true;
       if (!valid()) return;
-      let next = branch.id as string | null;
+      const next = branch.id as string | null;
       if (replay) {
         const prompt = replayText(target, action === "edit" ? (edit ?? "") : undefined);
         const attachments = target.attachments ?? [];
@@ -124,9 +124,11 @@ function Actions({
           attachments: attachments.length ? attachments : undefined,
           ...turnFields(trusted, model, effort, permission, tools, null),
         });
-        next = task.id;
         if (!valid()) return;
         onTask(task);
+        // Adoption changes the URL synchronously. Load this task’s base before waiting for live updates.
+        await onOpen(task.id);
+        return;
       }
       if (next && valid()) await onOpen(next);
     } catch (e) {
@@ -154,6 +156,7 @@ function Actions({
             rows={4}
             onChange={(e) => setEdit(e.target.value)}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === "Escape") {
                 e.stopPropagation();
                 setEdit(null);

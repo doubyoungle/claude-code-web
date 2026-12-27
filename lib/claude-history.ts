@@ -8,6 +8,7 @@ import { commandText, commandParts } from "./claude-command.mjs";
 
 type Command = { text: string; name: string };
 type NativeRows = {
+  typed: Set<string>;
   local: Set<string>;
   caveats: Set<string>;
   outputs: Map<string, SessionMessage[]>;
@@ -35,7 +36,8 @@ async function nativeRows(
   commands: Map<string, Command>,
 ): Promise<NativeRows | undefined> {
   if (!isAbsolute(cwd) || !/^[0-9a-f-]{36}$/i.test(id)) return;
-  const local = new Set<string>(),
+  const typed = new Set<string>(),
+    local = new Set<string>(),
     caveats = new Set<string>();
   const outputs = new Map<string, SessionMessage[]>();
   const roots = new Map<string, string>();
@@ -52,8 +54,10 @@ async function nativeRows(
         crlfDelay: Infinity,
       });
       for await (const line of lines) {
+        if (/"type"\s*:\s*"api-request-(?:blob|shape)"/.test(line.slice(0, 512))) continue;
         if (
           !line.includes('"local_command"') &&
+          !line.includes("<task-notification>") &&
           !line.includes("<command-") &&
           !line.includes("<local-command-")
         )
@@ -73,6 +77,11 @@ async function nativeRows(
           continue;
         const { uuid, parentUuid } = record;
         if (record.type === "user" && selected.has(uuid)) {
+          if (
+            !record.isMeta &&
+            (record.rowSource === "user" || record.promptId || record.rowSource === "human")
+          )
+            typed.add(uuid);
           if (record.rowSource === "local") local.add(uuid);
           if (record.isMeta === true && record.rowSource === "harness") caveats.add(uuid);
           continue;
@@ -88,7 +97,7 @@ async function nativeRows(
         if (!root) continue;
         roots.set(uuid, root);
         local.add(root);
-        if (selected.has(uuid)) continue;
+
         const group = outputs.get(root) ?? [];
         group.push({
           type: "system",
@@ -103,7 +112,7 @@ async function nativeRows(
     } finally {
       await file.close();
     }
-    return { local, caveats, outputs };
+    return { typed, local, caveats, outputs };
   } catch {
     return;
   }
@@ -130,14 +139,27 @@ export async function commandHistory(id: string, cwd: string, json = false) {
   const candidates = new Map<string, string>();
   for (const row of rows) {
     const raw = userText(row);
-    if (!raw || !/^\s*<(?:command-|local-command-)/.test(raw)) continue;
+    if (!raw || (!raw.includes("<task-notification>") && !/^\s*<(?:command-|local-command-)/.test(raw)))
+      continue;
     candidates.set(row.uuid, raw);
     const text = commandText(raw);
     if (text !== raw) commands.set(row.uuid, { text, name: text.slice(1).split(/\s/, 1)[0] });
   }
   if (!candidates.size) return rows;
   const native = await nativeRows(id, cwd, new Set(rows.map((row) => row.uuid)), commands);
-  if (json) return rows.flatMap((row) => [row, ...(native?.outputs.get(row.uuid) ?? [])]);
+  if (json) {
+    const originals = new Map([...(native?.outputs.values() ?? [])].flat().map((row) => [row.uuid, row]));
+    const seen = new Set<string>();
+    const merged: SessionMessage[] = [];
+    for (const row of rows) {
+      for (const item of [row, ...(native?.outputs.get(row.uuid) ?? [])]) {
+        if (seen.has(item.uuid)) continue;
+        seen.add(item.uuid);
+        merged.push(originals.get(item.uuid) ?? item);
+      }
+    }
+    return merged;
+  }
   const result: SessionMessage[] = [];
   let previous: Command | undefined;
   for (const row of rows) {
@@ -152,20 +174,25 @@ export async function commandHistory(id: string, cwd: string, json = false) {
       /^\s*<local-command-caveat>[\s\S]*<\/local-command-caveat>\s*$/.test(raw)
     )
       continue;
+    if (native?.typed.has(row.uuid) && raw?.includes("<task-notification>")) {
+      result.push({ ...row, message: { ...(row.message as object), literalInput: true } });
+      previous = undefined;
+      continue;
+    }
     const command = commands.get(row.uuid);
     if (local && command) {
       result.push({ ...row, message: { role: "user", content: command.text } });
       previous = command;
       for (const output of native?.outputs.get(row.uuid) ?? []) {
         const text = (output.message as { content: string }).content;
-        result.push(...outputRows(output, text, command.name));
+        result.push(...outputRows(output, text, command.name).filter((item) => item.message.content.trim()));
       }
       continue;
     }
     if (local && raw) {
       const outputs = outputRows(row, raw, previous?.name);
       if (outputs.length) {
-        result.push(...outputs);
+        result.push(...outputs.filter((item) => item.message.content.trim()));
         continue;
       }
     }

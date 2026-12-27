@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import styles from "./Settings.module.css";
 
 const tabs = {
@@ -61,19 +61,37 @@ export function Resources({
     setContent(v);
     onDirty(true);
   };
+  const request = useRef<AbortController | null>(null);
   const confirmLoss = () => !dirty || window.confirm("放弃尚未保存的内容？");
   async function run(action: string, key = "", text = "", rev = revision, target = scope, source = "user") {
+    if (request.current) return;
+    const ctrl = new AbortController();
+    request.current = ctrl;
     setPending(true);
     onBusy(true);
     setMessage("");
     try {
-      const res = await fetch("/api/claude/resources", {
-        method: "POST",
-        headers: { "x-claude-web": "1", "Content-Type": "application/json" },
-        body: JSON.stringify({ action, id: key, text, revision: rev, cwd, trusted, scope: target, source }),
-      });
-      const result = await res.json();
-      if (!res.ok) throw Error(result.error);
+      const call = async (args: object) => {
+        const res = await fetch("/api/claude/resources", {
+          signal: ctrl.signal,
+          method: "POST",
+          headers: { "x-claude-web": "1", "Content-Type": "application/json" },
+          body: JSON.stringify({ cwd, trusted, scope: target, ...args }),
+        });
+        const result = await res.json();
+        ctrl.signal.throwIfAborted();
+        if (!res.ok) throw Error(result.error);
+        return result;
+      };
+      let result = await call({ action, id: key, text, revision: rev, source });
+      if (["grant", "revoke", "remove"].includes(action)) {
+        setData(result);
+        return;
+      }
+      if (action === "archive") {
+        result = await call({ action: "skills" });
+        setMessage("已归档到技能目录中的 .bak 文件");
+      }
       if (["install", "uninstall", "enable", "disable", "restore"].includes(action)) {
         onDirty(false);
         back();
@@ -102,21 +120,24 @@ export function Resources({
         setVersion("");
         setContent("");
         if (action === "backup") setMessage("已创建备份");
-        if (action === "archive") {
-          setMessage("已归档到技能目录中的 .bak 文件");
-          await run("skills");
-        }
       }
       onDirty(false);
     } catch (e) {
-      setMessage((e as Error).message);
+      if (!ctrl.signal.aborted) setMessage((e as Error).message);
     } finally {
-      setPending(false);
-      onBusy(false);
+      if (request.current === ctrl) {
+        request.current = null;
+        setPending(false);
+        onBusy(false);
+      }
     }
   }
   useEffect(() => {
     void run("mcp");
+    return () => {
+      request.current?.abort();
+      request.current = null;
+    };
     // The panel opens on the MCP tab. Later reloads are explicit.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -295,7 +316,13 @@ export function Resources({
               ))}
               <label className={styles.field}>
                 新服务名称
-                <input value={id} onChange={(e) => setId(e.target.value)} />
+                <input
+                  value={id}
+                  onChange={(e) => {
+                    setId(e.target.value);
+                    onDirty(true);
+                  }}
+                />
               </label>
               <label className={styles.field}>
                 服务配置 JSON

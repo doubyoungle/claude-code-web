@@ -33,7 +33,13 @@ resources="$app/Contents/Resources"
 runtime="$resources/runtime"
 mkdir -p "$app/Contents/MacOS" "$resources" "$runtime"
 swiftc -O -target "$target-apple-macosx14.0" packaging/macos/main.swift -o "$app/Contents/MacOS/ClaudeCodeWeb"
-icons="$(mktemp -d "$out/icon.XXXXXXXX")/Claude.iconset"
+iconRoot="$(mktemp -d "$out/icon.XXXXXXXX")"
+# The .app is an advertised output. Only remove this run's transient iconset.
+cleanup_iconset() {
+  node -e 'require("node:fs").rmSync(process.argv[1],{recursive:true,force:true})' "$iconRoot"
+}
+trap cleanup_iconset EXIT
+icons="$iconRoot/Claude.iconset"
 mkdir "$icons"
 swift packaging/macos/icon.swift "$icons"
 iconutil -c icns "$icons" -o "$resources/Claude.icns"
@@ -84,7 +90,7 @@ codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 pkg="$out/Claude-Code-Web-$version-$arch.pkg"
 pkgbuild --analyze --root "$stage" "$out/components.plist"
-/usr/libexec/PlistBuddy -c 'Set :0:BundleIsRelocatable false' "$out/components.plist"
+plutil -replace 0.BundleIsRelocatable -bool false "$out/components.plist"
 pkgbuild --root "$stage" --component-plist "$out/components.plist" --identifier "$id.pkg" \
   --version "$version" --install-location /Applications --ownership recommended "$pkg"
 echo "App: $app"
