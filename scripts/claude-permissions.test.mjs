@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createPermissions, registry } from "../app/api/claude/permissions.ts";
 import { Transcript } from "../app/api/claude/messages.ts";
 
-function setup() {
+function setup(mode) {
   const events = [],
     ctrl = new AbortController();
   const gate = createPermissions(
@@ -11,6 +11,7 @@ function setup() {
     ctrl.signal,
     (e) => events.push(e.approval),
     () => {},
+    mode,
   );
   const opts = (id) => ({ toolUseID: id, signal: ctrl.signal });
   const command = { command: "printf ok" };
@@ -85,4 +86,15 @@ test("out-of-order results stay attached to their calls", () => {
     ["done", "error", "error"],
   );
   assert.equal(messages[0].tool.output, "ok");
+});
+
+test("native modes defer Bash to CLI, dontAsk rejects unresolved requests", async () => {
+  for (const mode of ["default", "acceptEdits", "auto", "dontAsk", "bypassPermissions"]) {
+    const { gate, events, preflight, opts, command } = setup(mode);
+    assert.deepEqual(await preflight("p"), {});
+    assert.equal(events.length, 0);
+    if (mode === "dontAsk")
+      assert.equal((await gate.canUseTool("Bash", command, opts("d"))).behavior, "deny");
+    gate.close();
+  }
 });

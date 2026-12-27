@@ -1,3 +1,4 @@
+import { validMode } from "@/app/claude/permission-mode";
 import { homedir } from "node:os";
 import { approvedServers } from "@/lib/claude-resources";
 import { randomUUID } from "node:crypto";
@@ -91,7 +92,18 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   if (!allowed(req)) return failure("仅限本机工作区", 403);
   try {
-    const { id, cwd: rawPath, prompt, trusted, model, effort, plan, attachments } = await req.json();
+    const {
+      id,
+      cwd: rawPath,
+      prompt,
+      trusted,
+      model,
+      effort,
+      plan: requestedPlan,
+      permissionMode: mode = "strict",
+      confirmBypass,
+      attachments,
+    } = await req.json();
     let files;
     try {
       files = validateAttachments(attachments);
@@ -100,7 +112,12 @@ export async function POST(req: Request) {
     }
     if (model !== undefined && !isModel(model)) return failure("模型名称无效");
     if (effort !== undefined && !isEffort(effort)) return failure("不支持的 Effort 等级");
-    if (plan !== undefined && typeof plan !== "boolean") return failure("无效的计划模式");
+    if (requestedPlan !== undefined && typeof requestedPlan !== "boolean") return failure("无效的计划模式");
+    if (!validMode(mode) || (trusted !== true && mode !== "strict"))
+      return failure("权限模式无效或项目尚未信任");
+    const plan = requestedPlan === true || mode === "plan";
+    if (mode === "bypassPermissions" && !plan && confirmBypass !== true)
+      return failure("跳过权限检查需要明确确认");
     if (plan && trusted !== true) return failure("请先确认项目信任再使用计划模式");
     if (typeof rawPath !== "string" || !isAbsolute(rawPath)) return failure("请输入绝对路径");
     const cwd = await realpath(rawPath);
@@ -127,7 +144,7 @@ export async function POST(req: Request) {
     }
     const execute = async (send: (event: TaskEvent) => void) => {
       const transcript = new Transcript((tool) => send({ tool }));
-      const permissions = createPermissions(cwd, abortController.signal, send, transcript.update);
+      const permissions = createPermissions(cwd, abortController.signal, send, transcript.update, mode);
       let usage: ReturnType<typeof messageUsage>;
       let current = sessionId,
         partial = false,
@@ -172,7 +189,14 @@ export async function POST(req: Request) {
               : {}),
             strictMcpConfig: true,
             mcpServers: trusted === true && !plan ? await approvedServers(cwd) : {},
-            permissionMode: plan ? "plan" : trusted === true ? "default" : "dontAsk",
+            permissionMode: plan
+              ? "plan"
+              : trusted === true
+                ? mode === "strict"
+                  ? "default"
+                  : mode
+                : "dontAsk",
+            ...(!plan && mode === "bypassPermissions" ? { allowDangerouslySkipPermissions: true } : {}),
             includePartialMessages: true,
             enableFileCheckpointing: true,
             persistSession: true,

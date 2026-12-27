@@ -76,6 +76,16 @@ try {
   await page.getByLabel("Effort", { exact: true }).selectOption("medium");
   await button("启用工具").click();
   await button("信任并启用工具").click();
+  const modes = page.getByLabel("会话权限模式");
+  assert.equal(await modes.inputValue(), "strict");
+  await modes.selectOption("acceptEdits");
+  page.once("dialog", (d) => d.dismiss());
+  await modes.selectOption("bypassPermissions");
+  assert.equal(await modes.inputValue(), "acceptEdits");
+  await button("Plan Mode").click();
+  assert.equal(await modes.inputValue(), "plan");
+  await button("Plan Mode").click();
+  assert.equal(await modes.inputValue(), "acceptEdits");
   await button("Plan Mode").click();
   assert.equal(await button("Plan Mode").getAttribute("aria-pressed"), "true");
   console.log("Model, effort, plan, watch connected");
@@ -118,7 +128,14 @@ try {
   await term.focus();
   await page.keyboard.type("exit");
   await page.keyboard.press("Enter");
-  console.log("PTY command, cwd and tab restore");
+  assert.equal(await page.getByText("请先结束同一会话的 CLI 任务").count(), 0);
+  await modes.selectOption("acceptEdits");
+  await input.fill("test");
+  await button("发送").click();
+  await page.waitForFunction(() => document.querySelector('[aria-label="发送"]'));
+  assert.equal(sent.at(-1).permissionMode, "acceptEdits");
+  assert.equal(sent.at(-1).plan, undefined);
+  console.log("PTY command, cwd, permissions and tab restore");
   assert.deepEqual(errors, []);
 } catch (e) {
   console.log("Panel text", (await panel.innerText({ timeout: 1000 }).catch(() => "")).slice(0, 350));

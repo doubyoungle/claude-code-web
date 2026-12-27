@@ -143,9 +143,15 @@
   color: var(--accent);
   background: var(--bg-selected);
 }
-.warning {
-  flex: 1;
-  text-align: right;
+.permission {
+  max-width: 42%;
+  background: var(--bg-panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px;
+  font: inherit;
+  cursor: pointer;
 }
 .path,
 .status {
@@ -203,9 +209,7 @@
   .handle {
     display: none;
   }
-  .warning {
-    font-size: 0;
-  }
+
   .action {
     min-height: 36px;
   }
@@ -275,9 +279,6 @@
   }
   .main > header :global(.sidebar-search-toggle) {
     padding-inline: 8px;
-  }
-  .warning {
-    font-size: 0;
   }
 }
 @media (min-width: 721px) and (max-width: 1100px) {

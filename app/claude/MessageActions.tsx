@@ -1,5 +1,6 @@
 "use client";
 
+import { modeFields, type Mode } from "./permission-mode";
 import { useRef, useState, useLayoutEffect } from "react";
 import { ForkIcon, PencilIcon, RefreshIcon } from "@/components/SidebarIcons";
 import { Checkpoint } from "./Checkpoint";
@@ -17,6 +18,7 @@ type Props = {
   model: string;
   effort: string;
   plan: boolean;
+  permission: Mode;
   onOpen: (id: string) => Promise<void>;
   onTask: (task: TaskInfo) => void;
   onRestored: () => void;
@@ -57,6 +59,7 @@ function Actions({
   model,
   effort,
   plan,
+  permission,
   onOpen,
   onTask,
   onRestored,
@@ -122,6 +125,7 @@ function Actions({
           trusted,
           model: model || undefined,
           effort: effort || undefined,
+          ...(trusted && !plan ? modeFields(permission) : {}),
           plan: (trusted && plan) || undefined,
         });
         next = task.id;

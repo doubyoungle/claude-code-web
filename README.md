@@ -28,7 +28,7 @@ npm run dev
 - **全文搜索**：搜索用户消息、助手回复、工具调用参数与结果、会话标题及项目路径；结果会脱敏敏感片段，并可打开对应会话自动滚动定位和高亮消息或工具卡片。
 - **设置中心**：可视化编辑 `~/.claude/settings.json` 的模型、Effort、权限规则、环境变量及完整高级 JSON。已识别的敏感字段在浏览器中只显示掩码，支持保留、替换或删除密钥，并用修订号防止覆盖外部修改。
 - **消息操作**：编辑消息、重新生成、从指定用户或助手消息创建分支。重放始终创建新分支，不原地改写历史。
-- **工具与审批**：Read、Glob、Grep、Agent、任务工具在信任项目中可用。Bash、Edit、Write 需要单次审批；AskUserQuestion 支持选项与自定义回答。
+- **工具与审批**：Read、Glob、Grep、Agent、任务工具在信任项目中可用。可在启用工具后选择会话权限模式，逐次确认模式下 Bash、Edit、Write 需要单次审批；AskUserQuestion 支持选项与自定义回答。
 - **文件检查点**：使用 Claude Code `enableFileCheckpointing` 和 `rewindFiles`，先 dry-run 预览并核对文件指纹，再确认回滚。
 - **子代理与任务**：展示 Agent 运行、暂停、完成、失败和停止状态，递归展示嵌套工具卡片。任务进度面板汇总 TodoWrite、TaskCreate、TaskUpdate、TaskList、TaskGet。
 - **工作区面板**：文件浏览器、文本编辑、上传、拖拽、图片/PDF/Markdown/HTML/Office 预览、Git Diff、内置终端。

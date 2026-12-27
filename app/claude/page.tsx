@@ -1,4 +1,5 @@
 "use client";
+import { permissionModes, modeFields, validMode, type Mode } from "./permission-mode";
 
 import {
   useLayoutEffect,
@@ -42,6 +43,7 @@ import type { AgentMessage } from "@/lib/types";
 import { TaskProgress } from "./TaskProgress";
 import { MessageActions } from "./MessageActions";
 import { ToolCard } from "./ToolCard";
+import { renderToolGroups } from "./ToolGroups";
 import { Approval } from "./Approval";
 import type { ClaudeTool, ClaudeApproval, Message } from "./types";
 import {
@@ -97,6 +99,7 @@ type Catalog = {
   models?: string[];
   defaultModel?: string;
   defaultEffort?: string;
+  defaultPermission?: Mode;
 };
 const headers = { "x-claude-web": "1" };
 const maxSidebar = () => window.innerWidth - 450;
@@ -166,7 +169,7 @@ function TrustProject({ cwd, close }: { cwd: string; close: (accept: boolean) =>
             <code className="project-trust-path">{revealHiddenCharacters(cwd)}</code>
             <p className="project-trust-text">
               Claude Code 将加载项目配置，Hooks 可能执行本机命令。项目内读取遵循 CLI
-              权限规则，可自动进行。Claude 可委派子代理，可能产生额外用量。Bash、Edit 和 Write 需要逐次确认。
+              权限规则，可自动进行。Claude 可委派子代理，可能产生额外用量。启用后可在输入框下方选择权限模式。
             </p>
             <p className="project-trust-text">仅在当前页面信任这个目录，刷新后需要重新确认。</p>
           </div>
@@ -244,7 +247,25 @@ function Workspace() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("");
-  const [plan, setPlan] = useState(false);
+  const [permission, setPermission] = useState<Mode>("strict");
+  const plan = permission === "plan";
+  const beforePlan = useRef<Mode>("strict");
+  function setPlan(enabled: boolean) {
+    if (enabled && !plan) beforePlan.current = permission === "bypassPermissions" ? "strict" : permission;
+    setPermission(enabled ? "plan" : plan ? beforePlan.current : "strict");
+  }
+  function choosePermission(value: string) {
+    if (!validMode(value)) return;
+    if (
+      value === "bypassPermissions" &&
+      !window.confirm(
+        "跳过当前会话的 Claude Code 权限检查？命令可直接执行，文件可能被修改或删除。仅在隔离且可信的环境中使用。",
+      )
+    )
+      return;
+    if (value === "plan") setPlan(true);
+    else setPermission(value);
+  }
   const [savedUsage, setUsage] = useState<Usage>();
   const [draft, setDraft] = useState("");
   const [search, setSearch] = useState("");
@@ -656,6 +677,10 @@ function Workspace() {
         else drafts.current.set(draftKey, draft);
         setDraft(drafts.current.get(nextId || "new:" + path) || "");
       } else if (!nextId) setDraft("");
+      if (nextId !== id || !nextId) {
+        beforePlan.current = "strict";
+        setPermission(catalog?.defaultPermission ?? "strict");
+      }
       if (path !== cwd) {
         setTrustedPath(undefined);
         setPlan(false);
@@ -722,6 +747,7 @@ function Workspace() {
           trusted,
           model: model || undefined,
           effort: effort || undefined,
+          ...(trusted && !plan ? modeFields(permission) : {}),
           plan: (trusted && plan) || undefined,
         }),
       });
@@ -873,6 +899,7 @@ function Workspace() {
             trusted={trusted}
             model={model}
             effort={effort}
+            permission={permission}
             plan={plan}
             {...actions}
           />
@@ -887,7 +914,7 @@ function Workspace() {
     const anchors = getTurnAnchors(indices);
     let count = 0;
     const refs = indices.map((row, i) => (hasTurnRef(row, anchors[i]) ? count++ : -1));
-    return baseMessages.map(makeRowRenderer(baseMessages, refs, undefined));
+    return renderToolGroups(baseMessages, makeRowRenderer(baseMessages, refs, undefined), located, id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     persistedRows,
@@ -899,6 +926,7 @@ function Workspace() {
     model,
     effort,
     plan,
+    permission,
     located,
     running,
     actions,
@@ -944,7 +972,8 @@ function Workspace() {
           close={(accepted) => {
             if (accepted) {
               setTrustedPath(cwd);
-              if (planRequested) setPlan(true);
+              beforePlan.current = "strict";
+              setPermission(planRequested ? "plan" : (catalog?.defaultPermission ?? "strict"));
             }
             setPlanRequested(false);
             setShowTrust(false);
@@ -1276,7 +1305,7 @@ function Workspace() {
               disabled={busy}
               className="sidebar-search-toggle"
               onClick={copyResume}
-              title="复制 Claude Code 续聊命令"
+              title="复制 Claude Code 续聊命令。请避免 CLI 与网页同时写入同一会话。"
               aria-label={copied ? "已复制" : "复制续聊命令"}
             >
               <CopyIcon />
@@ -1364,7 +1393,7 @@ function Workspace() {
             )}
             <div className={"chat-transcript " + styles.column}>
               {historyElements}
-              {snapshot?.turn.map((message, i) => renderRow(message, baseMessages.length + i))}
+              {snapshot && renderToolGroups(snapshot.turn, renderRow, located, id, baseMessages.length)}
               {selected?.error && <div role="alert">{selected.error}</div>}
               {busy && (
                 <div className={styles.status}>
@@ -1554,8 +1583,25 @@ function Workspace() {
                 >
                   <TerminalIcon size={14} /> {trusted ? "已启用工具" : "启用工具"}
                 </button>
-                <span>{trusted ? "项目配置" : "纯对话"}</span>
-                <span className={styles.warning}>{id && "请先结束同一会话的 CLI 任务"}</span>
+                {trusted ? (
+                  <select
+                    className={styles.permission}
+                    aria-label="会话权限模式"
+                    disabled={busy}
+                    value={permission}
+                    onChange={(e) => choosePermission(e.target.value)}
+                    title={permissionModes[permission][1] + "。MCP 工具始终单独确认。"}
+                  >
+                    {Object.entries(permissionModes).map(([value, [label, detail]]) => (
+                      <option key={value} value={value} title={detail}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span>纯对话</span>
+                )}
+                <span style={{ flex: 1 }} />
                 {!!prompts.length && (
                   <button
                     className={styles.action}

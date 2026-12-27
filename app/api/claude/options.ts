@@ -1,3 +1,4 @@
+import { validMode } from "@/app/claude/permission-mode";
 import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -31,6 +32,10 @@ export function modelSettings() {
   ];
   return {
     models: [...new Set(models.filter(isModel))],
+    defaultPermission:
+      validMode(settings.permissions?.defaultMode) && settings.permissions.defaultMode !== "bypassPermissions"
+        ? settings.permissions.defaultMode
+        : "strict",
     defaultModel: isModel(model) ? model : "",
     defaultEffort: isEffort(effort) ? effort : "",
   };

@@ -15,6 +15,12 @@ const messages = new Map([
     [
       { uuid: "u-alpha", role: "user", text: "Alpha 第一问" },
       { uuid: "a-alpha", role: "assistant", text: "Alpha 回答" },
+      ...Array.from({ length: 9 }, (_, i) => ({
+        uuid: "tool-" + i,
+        role: "assistant",
+        text: "",
+        tool: { id: "lookup-" + i, name: "Glob", input: { pattern: "*" }, status: i ? "done" : "error" },
+      })),
       {
         uuid: "t-alpha",
         role: "assistant",
@@ -28,6 +34,11 @@ const messages = new Map([
         },
       },
       { uuid: "a-final", role: "assistant", text: "Alpha 完成" },
+      {
+        role: "assistant",
+        text: "",
+        tool: { id: "waiting", name: "Bash", input: { command: "pwd" }, status: "pending" },
+      },
     ],
   ],
   [
@@ -199,6 +210,19 @@ try {
   assert.deepEqual(await visibleTitles(), ["Alpha 会话", "Beta 会话"]);
   console.log("Pin ordering, archive view, restore and active view passed");
 
+  await row("Alpha 会话").locator(".session-tree-main").click();
+  const group = page.locator('[data-tool-group="10"]');
+  const toggle = group.getByRole("button", { name: /10 次工具调用/ });
+  await toggle.waitFor();
+  assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+  assert.match(await toggle.innerText(), /1 失败/);
+  assert.equal(await group.locator("[data-claude-status]").count(), 0);
+  await page.locator('[data-claude-status="pending"]').waitFor();
+  await toggle.click();
+  assert.equal(await group.locator("[data-claude-status]").count(), 10);
+  await toggle.click();
+  assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+
   const search = page.getByLabel("搜索会话", { exact: true });
   await search.fill("needle");
   const results = page.locator('section[aria-label="全文搜索结果"]');
@@ -213,6 +237,8 @@ try {
   await page.waitForURL((url) => url.hash.includes(activeA));
   const toolTarget = page.locator('[data-claude-locator="tool:call_read"]');
   await toolTarget.waitFor();
+  assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+  console.log("Tool groups collapse, disclosure, approval visibility and search expansion passed");
   await page.waitForFunction(() => {
     const el = document.querySelector('[data-claude-locator="tool:call_read"]');
     return !!el && getComputedStyle(el).animationName !== "none";

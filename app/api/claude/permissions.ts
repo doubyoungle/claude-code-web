@@ -1,3 +1,4 @@
+import type { Mode } from "../../claude/permission-mode";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { CanUseTool, HookCallback, PermissionResult } from "@anthropic-ai/claude-agent-sdk";
@@ -19,6 +20,7 @@ export function createPermissions(
   signal: AbortSignal,
   send: (event: { approval: ClaudeApproval | null }) => void,
   update: (tool: ClaudeTool) => void,
+  mode: Mode = "strict",
 ) {
   const grants = new Map<string, ClaudeTool>();
   const queue = new Map<string, () => void>();
@@ -77,7 +79,8 @@ export function createPermissions(
   const preflight: HookCallback = async (event, _id, options) => {
     if (
       event.hook_event_name !== "PreToolUse" ||
-      (!event.tool_name.startsWith("mcp__") && !["Bash", "Write", "Edit"].includes(event.tool_name))
+      (!event.tool_name.startsWith("mcp__") &&
+        (mode !== "strict" || !["Bash", "Write", "Edit"].includes(event.tool_name)))
     )
       return {};
     const tool: ClaudeTool = {
@@ -104,6 +107,8 @@ export function createPermissions(
     const prior = grants.get(id);
     grants.delete(id);
     if (prior?.name === name && isDeepStrictEqual(prior.input, input)) return { behavior: "allow" };
+    if (mode === "dontAsk" && name !== "AskUserQuestion")
+      return { behavior: "deny", message: "Permission not pre-approved" };
     const decision = await ask({ id, name, input, status: "running" }, options.signal);
     if (!decision.allow) return { behavior: "deny", message: "Web approval denied or expired" };
     if (name === "AskUserQuestion")
@@ -118,7 +123,7 @@ export function createPermissions(
     hooks: {
       PreToolUse: [
         {
-          matcher: "^(Bash|Write|Edit|mcp__.*)$",
+          matcher: mode !== "strict" ? "^mcp__.*$" : "^(Bash|Write|Edit|mcp__.*)$",
           hooks: [preflight],
           timeout: 310,
           onFailure: "block" as const,
