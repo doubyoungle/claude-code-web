@@ -15,19 +15,17 @@ test("command aliases, arguments, stderr and literal examples stay distinct", ()
   assert.equal(attachmentPrompt("/auto-compact 100k", []), "/autocompact 100k");
   assert.equal(attachmentPrompt("/auto-compact-other", []), "/auto-compact-other");
   const log = new Transcript();
-  log.accept("user", { content: "<local-command-caveat>hidden</local-command-caveat>" });
-  log.accept("user", {
-    content: [{ type: "text", text: invocation.replace("<command-args>", "<command-args>100k") }],
-  });
-  log.accept("user", { content: "<local-command-stderr>\x1b[31mfailed\x1b[0m</local-command-stderr>" });
-  log.accept("user", { content: "Example: " + invocation });
-  log.accept("assistant", { content: invocation });
-  assert.deepEqual(log.finish(), [
-    { role: "user", text: "/autocompact 100k" },
-    { role: "assistant", text: "failed" },
-    { role: "user", text: "Example: " + invocation },
-    { role: "assistant", text: invocation },
-  ]);
+  const examples = [
+    invocation,
+    "<local-command-stdout>example</local-command-stdout>",
+    "<local-command-caveat>hidden</local-command-caveat>",
+    "示例：\n```xml\n<task-notification>example</task-notification>\n```",
+  ];
+  for (const content of examples) log.accept("user", { content });
+  assert.deepEqual(
+    log.finish(),
+    examples.map((text) => ({ role: "user", text })),
+  );
 });
 
 test("native CLI command results survive SDK history, search and export", async (t) => {
@@ -79,12 +77,18 @@ test("native CLI command results survive SDK history, search and export", async 
   for (const row of rows) log.accept(row.type, row.message, row.uuid);
   const expected = [
     { role: "user", text: "/autocompact", uuid: command.uuid },
-    { role: "assistant", text: "Window 400k", uuid: output.uuid },
+    {
+      role: "assistant",
+      text: "Window 400k",
+      commandOutput: true,
+      commandName: "autocompact",
+      uuid: output.uuid,
+    },
   ];
   assert.deepEqual(log.finish(), expected);
   assert.deepEqual(
     extractClaudeSearchUnits(rows),
-    expected.map(({ role, ...rest }) => ({ kind: role, ...rest })),
+    expected.map(({ role, text, uuid }) => ({ kind: role, text, uuid })),
   );
   const { POST } = await jiti.import("./session/route.ts");
   for (const format of ["markdown", "json"]) {
@@ -101,4 +105,38 @@ test("native CLI command results survive SDK history, search and export", async 
     if (format === "markdown") assert.doesNotMatch(text, /<command-|<local-command-/);
     else assert.match(text, /<local-command-stdout>/);
   }
+});
+
+test("compact preserves literal hook output and only marks CLI records", () => {
+  const text =
+    'Compacted PostCompact [if [ -x "$HOME/hook" ]; then echo **ok** 2>&1; fi] completed successfully: {}';
+  const log = new Transcript();
+  log.accept("assistant", { content: text, commandOutput: true });
+  log.accept("assistant", { content: text });
+  assert.deepEqual(log.finish(), [
+    { role: "assistant", text, commandOutput: true },
+    { role: "assistant", text },
+  ]);
+});
+
+test("mixed terminal streams preserve alignment, ANSI is removed and stderr remains distinct", async () => {
+  const { commandEvents } = await import("../../../lib/claude-command.mjs");
+  const { appendDelta, commandMarkdown } = await import("../../claude/command-format.mjs");
+  const raw =
+    "<local-command-stdout>  \x1b[32mA\x1b[0m  \n</local-command-stdout>\n<local-command-stderr>  B  </local-command-stderr>";
+  const turn = [];
+  for (const e of commandEvents(raw, "/cost")) appendDelta(turn, e);
+  assert.deepEqual(
+    turn.map((m) => [m.text, m.commandName, !!m.commandError]),
+    [
+      ["  A  \n", "cost", false],
+      ["  B  ", "cost", true],
+    ],
+  );
+  assert.equal(commandMarkdown("context", false), true);
+  assert.equal(commandMarkdown("context", true), false);
+  assert.equal(commandMarkdown("usage", false), false);
+  const files = [{ name: "a.txt", mimeType: "text/plain", data: "YQ==" }];
+  for await (const item of attachmentPrompt("/auto-compact 100k", files))
+    assert.equal(item.message.content.at(-1).text, "/autocompact 100k");
 });

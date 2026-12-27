@@ -1,4 +1,5 @@
 "use client";
+import { appendDelta } from "./command-format.mjs";
 import { permissionModes, turnFields, type Tools, validMode, type Mode } from "./permission-mode";
 
 import {
@@ -27,6 +28,7 @@ const labels = {
   stopped: "已停止",
 };
 import { useClaudeSync } from "./useClaudeSync";
+import { CommandOutput } from "./CommandOutput";
 import { MessageView } from "@/components/MessageView";
 import { ChatMinimap, useMessageRefs } from "@/components/ChatMinimap";
 import { MobileMinimap } from "@/components/MobileMinimap";
@@ -48,7 +50,7 @@ import { MessageActions } from "./MessageActions";
 import { ToolCard } from "./ToolCard";
 import { renderToolGroups } from "./ToolGroups";
 import { Approval } from "./Approval";
-import type { ClaudeTool, ClaudeApproval, Message } from "./types";
+import type { ClaudeApproval, Message } from "./types";
 import {
   ChangesIcon,
   ChevronIcon,
@@ -85,14 +87,7 @@ type SearchResult = {
 };
 type Usage = { used: number; total?: number; model?: string };
 type PanelTab = "files" | "git" | "terminal";
-type StreamEvent = {
-  usage?: Usage;
-  id?: string;
-  cwd?: string;
-  delta?: string;
-  approval?: ClaudeApproval | null;
-  tool?: ClaudeTool;
-};
+type StreamEvent = import("./task-types").TaskEvent;
 type Catalog = {
   sessions: Session[];
   tasks?: TaskInfo[];
@@ -829,11 +824,7 @@ function Workspace() {
           const index = turn.findIndex((row) => row.tool?.id === tool.id);
           turn[index === -1 ? turn.length : index] = { role: "assistant", text: "", tool };
         }
-        if (event.delta) {
-          const last = turn.at(-1);
-          if (last && !last.tool) turn[turn.length - 1] = { ...last, text: last.text + event.delta };
-          else turn.push({ role: "assistant", text: event.delta });
-        }
+        appendDelta(turn, event);
         if (event.tool || event.delta) setMessages([...history, ...turn]);
       });
     } catch (e) {
@@ -934,6 +925,11 @@ function Workspace() {
         ) : (
           <MessageView
             message={asPiMessage(message)}
+            assistantBody={
+              message.commandOutput ? (
+                <CommandOutput message={message} located={located === "message:" + message.uuid} />
+              ) : undefined
+            }
             modelNames={modelNames}
             isStreaming={
               running &&
@@ -943,7 +939,7 @@ function Workspace() {
             }
           />
         )}
-        {id && message.uuid && (
+        {id && message.uuid && !message.commandOutput && (
           <MessageActions
             key={message.uuid}
             id={id}

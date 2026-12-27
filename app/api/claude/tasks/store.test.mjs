@@ -34,3 +34,16 @@ test("approval snapshots, reconnects and cancellation stay bound to a single run
   dismiss("b");
   assert.deepEqual(taskList(), []);
 });
+
+test("command output stays separate from adjacent Markdown deltas", () => {
+  const job = startJob("compact", "/tmp", [], "/compact", new AbortController());
+  publish(job, { delta: "**before**" });
+  publish(job, { delta: "[test](x)", commandOutput: true });
+  publish(job, { delta: "**after**" });
+  assert.deepEqual(job.live.turn, [
+    { role: "assistant", text: "**before**" },
+    { role: "assistant", text: "[test](x)", commandOutput: true },
+    { role: "assistant", text: "**after**" },
+  ]);
+  completeJob(job);
+});

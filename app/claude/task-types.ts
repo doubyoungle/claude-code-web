@@ -29,6 +29,9 @@ export type TaskEvent = {
   model?: string;
   tool?: ClaudeTool;
   delta?: string;
+  commandOutput?: true;
+  commandName?: string;
+  commandError?: true;
   approval?: ClaudeApproval | null;
   usage?: Usage;
   done?: boolean;

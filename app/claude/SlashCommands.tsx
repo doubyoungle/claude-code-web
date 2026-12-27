@@ -6,6 +6,7 @@ import { useTokenMenu } from "@/hooks/useTokenMenu";
 import type { SlashCommandInfo } from "@/lib/composer-slash-commands";
 import { filterSlashCommands, buildSlashCommandLayout } from "@/lib/composer-slash-commands";
 import styles from "./SlashCommands.module.css";
+import { normalizeCommandAlias } from "./command-alias.mjs";
 
 const local: SlashCommandInfo[] = Object.entries({
   new: "新建会话",
@@ -20,7 +21,13 @@ const local: SlashCommandInfo[] = Object.entries({
   help: "查看命令说明",
 }).map(([name, description]) => ({ name, description, source: "extension" }));
 const localNames = new Set(local.map((item) => item.name));
-const labels = { extension: "Web", prompt: "Claude Code", skill: "技能与自定义命令", builtin: "内置" };
+const labels = {
+  extension: "Web 本地",
+  prompt: "Claude Code CLI",
+  skill: "Skills · 技能",
+  custom: "自定义命令",
+  builtin: "内置",
+};
 
 interface Props {
   cwd: string;
@@ -49,6 +56,7 @@ export function useSlashCommands({ cwd, trusted, draft, setDraft, input, disable
   const entries = [...local, ...(data?.commands ?? [])];
   const { groups, commands } = buildSlashCommandLayout(
     query === null ? [] : filterSlashCommands(entries, query),
+    query ?? "",
   );
   const { open, index, select, close } = useTokenMenu(
     query === null ? null : cwd + "\n" + query,
@@ -129,7 +137,7 @@ export function useSlashCommands({ cwd, trusted, draft, setDraft, input, disable
       if (
         key === "Enter" &&
         ((sendMode === "ctrlEnter" && !e.ctrlKey && !e.metaKey) ||
-          draft.replace(/^\/auto-compact$/, "/autocompact") === "/" + commands[index].name)
+          normalizeCommandAlias(draft) === "/" + commands[index].name)
       )
         return false;
       e.preventDefault();

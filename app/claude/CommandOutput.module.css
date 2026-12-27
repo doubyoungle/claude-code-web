@@ -1,0 +1,26 @@
+.output {
+  margin: 0;
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  font-size: calc(13px + var(--chat-font-size-offset, 0px));
+  line-height: 1.6;
+}
+.output[data-command-error] {
+  border-inline-start: 2px solid var(--danger);
+  padding-inline-start: 10px;
+  color: var(--danger);
+}
+.details > summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.details > summary:hover {
+  color: var(--text);
+}
+.details[open] > summary {
+  margin-bottom: 8px;
+}

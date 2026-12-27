@@ -1,5 +1,6 @@
+import { commandMarkdown } from "@/app/claude/command-format.mjs";
 import { commandHistory } from "@/lib/claude-history";
-import { commandDisplay, commandText } from "@/lib/claude-command.mjs";
+import { stripTaskNotifications, commandText } from "@/lib/claude-command.mjs";
 import { searchIndex } from "@/lib/claude-index";
 import { isAbsolute } from "node:path";
 import {
@@ -38,12 +39,14 @@ function markdown(info: SDKSessionInfo, messages: SessionMessage[]) {
   for (const { type, message } of messages) {
     const content = (message as { content?: unknown })?.content;
     const parts: string[] = [];
-    let speaker: string = type;
+    const speaker = type;
+    const meta = message as { commandOutput?: boolean; commandName?: string; commandError?: boolean };
     const addText = (text: string) => {
-      const display = type === "user" ? commandDisplay(text) : { role: type, text };
-      if (!display.text) return;
-      speaker = display.role;
-      parts.push(display.text);
+      const value = type === "user" ? stripTaskNotifications(text) : text;
+      if (value)
+        parts.push(
+          meta.commandOutput && !commandMarkdown(meta.commandName, meta.commandError) ? fenced(value) : value,
+        );
     };
     if (typeof content === "string") addText(content);
     if (Array.isArray(content))

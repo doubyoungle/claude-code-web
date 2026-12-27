@@ -1,5 +1,5 @@
 import { commandHistory } from "./claude-history";
-import { commandDisplay, commandText } from "./claude-command.mjs";
+import { stripTaskNotifications, commandText } from "./claude-command.mjs";
 import { makeFilter, mayMatch, searchIndex } from "./claude-index";
 import { listSessions } from "@anthropic-ai/claude-agent-sdk";
 import { getClaudeUiState } from "./claude-ui-state";
@@ -51,11 +51,10 @@ function cache(): Map<string, CacheEntry> {
 }
 
 function cleanText(value: string): string {
+  if (!value.includes("```")) value = value.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, " ");
   return value
     .replace(/\0/g, "")
-    .replace(/<task-notification(?:\s[^>]*)?>[\s\S]*?<\/task-notification>/gi, " ")
-    .replace(/<system-reminder(?:\s[^>]*)?>[\s\S]*?<\/system-reminder>/gi, " ")
-    .replace(/<local-command-(caveat|stdout|stderr)(?:\s[^>]*)?>[\s\S]*?<\/local-command-\1>/gi, " ")
+
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -89,9 +88,7 @@ export function extractClaudeSearchUnits(messages: readonly unknown[]): SearchUn
   const add = (kind: SearchUnit["kind"], raw: string, uuid?: string, toolUseId?: string) => {
     if (units.length >= MAX_UNITS_PER_SESSION || totalChars >= MAX_TOTAL_CHARS_PER_SESSION) return;
     if (kind === "user") {
-      const display = commandDisplay(raw);
-      if (display.role === "assistant") kind = "assistant";
-      raw = display.text;
+      raw = stripTaskNotifications(raw);
     }
     let text = cleanText(raw).slice(0, MAX_CHARS_PER_UNIT);
     const remaining = MAX_TOTAL_CHARS_PER_SESSION - totalChars;
@@ -221,7 +218,7 @@ async function sessionUnits(
   terms: string[],
 ) {
   const key = JSON.stringify([
-    "local-command-v1",
+    "local-command-v2",
     sessionId,
     cwd,
     lastModified,

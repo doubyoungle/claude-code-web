@@ -1,5 +1,5 @@
 import { commandHistory } from "@/lib/claude-history";
-import { commandText, localOutput } from "@/lib/claude-command.mjs";
+import { commandText, commandEvents } from "@/lib/claude-command.mjs";
 import { validMode, resolveTools } from "@/app/claude/permission-mode";
 import { homedir } from "node:os";
 import { approvedServers } from "@/lib/claude-resources";
@@ -244,10 +244,9 @@ export async function POST(req: Request) {
             send({ delta: m.event.delta.text });
           }
           if (m.type === "system" && m.subtype === "local_command_output") {
-            const output = localOutput(m.content) ?? m.content;
-            if (output) {
+            for (const event of commandEvents(m.content, prompt.trim().match(/^\/([^\s]+)/)?.[1])) {
               partial = true;
-              send({ delta: output });
+              send(event);
             }
           }
           if (m.type === "assistant" || m.type === "user") {
@@ -270,8 +269,21 @@ export async function POST(req: Request) {
           }
           if (m.type === "result") {
             transcript.finish();
-            if (m.subtype !== "success" || m.is_error) throw Error();
-            if (!partial) send({ delta: localOutput(m.result) ?? commandText(m.result) });
+            if (m.subtype !== "success") throw Error();
+            if (!partial && m.local_command) {
+              for (const event of commandEvents(m.result, m.local_command, m.is_error)) send(event);
+            } else if (!partial && !m.is_error) {
+              const unavailable = /^\/([^\s]+) isn't available in this environment/.exec(m.result);
+              if (unavailable)
+                send({
+                  delta: m.result,
+                  commandOutput: true,
+                  commandName: unavailable[1],
+                  commandError: true,
+                });
+              else send({ delta: m.result });
+            }
+            if (m.is_error && !m.local_command) throw Error();
             // Some CLI builds fill in usage only as the turn is persisted.
             // SDK limit counts from the start, not the tail of the transcript.
             if (!usage) {

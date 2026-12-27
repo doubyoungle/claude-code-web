@@ -1,6 +1,7 @@
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { ClaudeAttachment } from "@/app/claude/types";
 import { attachmentLimit, attachmentType, maxFiles, maxTotal } from "../../claude/attachment-content.mjs";
+import { normalizeCommandAlias } from "../../claude/command-alias.mjs";
 
 export function validateAttachments(value: unknown): ClaudeAttachment[] {
   if (value === undefined) return [];
@@ -36,7 +37,8 @@ export function attachmentPrompt(
   files: ClaudeAttachment[],
   sessionId?: string,
 ): string | AsyncIterable<SDKUserMessage> {
-  if (!files.length) return prompt.replace(/^\/auto-compact(?=\s|$)/, "/autocompact");
+  const normalized = normalizeCommandAlias(prompt);
+  if (!files.length) return normalized;
   async function* input(): AsyncGenerator<SDKUserMessage> {
     const content: Exclude<SDKUserMessage["message"]["content"], string> = [];
     for (const { name, mimeType, data } of files) {
@@ -59,7 +61,8 @@ export function attachmentPrompt(
         content.push({ type: "image", source: { type: "base64", media_type: mimeType, data } });
       }
     }
-    content.push({ type: "text", text: prompt.trim() || "请查看所附文件。" });
+    // The CLI checks the final text block for a command, including after file blocks.
+    content.push({ type: "text", text: normalized.trim() || "请查看所附文件。" });
     yield {
       type: "user",
       session_id: sessionId,

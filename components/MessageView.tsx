@@ -157,10 +157,12 @@ export type ConversationMessage =
 
 export const MessageView = memo(function MessageView({
   message,
+  assistantBody,
   isStreaming,
   modelNames,
 }: {
   message: AgentMessage;
+  assistantBody?: React.ReactNode;
   isStreaming?: boolean;
   modelNames?: Record<string, string>;
 }) {
@@ -223,7 +225,7 @@ export const MessageView = memo(function MessageView({
       >
         {modelName}
       </div>
-      <SafeMarkdown text={text} isStreaming={isStreaming} />
+      {assistantBody ?? <SafeMarkdown text={text} isStreaming={isStreaming} />}
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4 }}>
         {!isStreaming && <MessageCopyButton text={raw} visible={hovered} />}
       </div>

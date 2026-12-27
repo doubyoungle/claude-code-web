@@ -37,6 +37,9 @@ export type Message = {
   uuid?: string;
   role: string;
   text: string;
+  commandOutput?: true;
+  commandName?: string;
+  commandError?: true;
   tool?: ClaudeTool;
   attachments?: ClaudeAttachment[];
   attachmentsUnavailable?: boolean;

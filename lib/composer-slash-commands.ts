@@ -1,7 +1,7 @@
 export type SlashCommandInfo = {
   name: string;
   description?: string;
-  source: "extension" | "prompt" | "skill" | "builtin";
+  source: "extension" | "prompt" | "skill" | "custom" | "builtin";
 };
 
 export type SlashCommandPaletteItem = SlashCommandInfo;
@@ -29,8 +29,11 @@ export function filterSlashCommands(commands: SlashCommandInfo[], query: string)
     .map(({ command }) => command);
 }
 
-export function buildSlashCommandLayout(commands: SlashCommandInfo[]) {
-  const sources: SlashCommandInfo["source"][] = ["extension", "prompt", "skill", "builtin"];
+export function buildSlashCommandLayout(commands: SlashCommandInfo[], query = "") {
+  const sources: SlashCommandInfo["source"][] = ["extension", "prompt", "skill", "custom", "builtin"];
+  // Keep Enter on an exact match even if a higher group has a prefix match.
+  const exact = query && commands.find((command) => command.name.toLowerCase() === query);
+  if (exact) sources.unshift(...sources.splice(sources.indexOf(exact.source), 1));
   let index = 0;
   const groups = sources
     .map((source) => ({

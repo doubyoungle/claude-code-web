@@ -12,6 +12,12 @@ try {
   let sessions = [{ sessionId: id, summary: "模拟对话", cwd, lastModified: Date.now() }];
   const fork = id.slice(0, -1) + "1";
   const errors = [];
+  const compact =
+    'Compacted PostCompact [if [ -x "$HOME/hook" ]; then echo **ok** 2>&1; fi] completed successfully: {}';
+  const literal = "PostCompact failed: [log](https://example.invalid) **error**";
+  const usage = "  Estimated cost:        $0.0000\n  Model:                 **opus**\n";
+  const long = "  Literal [link](https://example.invalid)\n".repeat(40);
+  const failure = "SessionStart [example] failed: " + "x".repeat(1300);
   page.on("pageerror", (e) => errors.push(e.name));
   await page.route("**/api/claude**", async (route) => {
     const req = route.request();
@@ -28,7 +34,13 @@ try {
         return route.fulfill({ json: { id: body.action === "fork" ? fork : body.id } });
       }
       requests.push(req.postDataJSON());
-      const events = [{ id, cwd }, { delta: "回复" }, { delta: "成功" }, { done: true, id }];
+      const events = [
+        { id, cwd },
+        { delta: literal, commandOutput: true, commandError: true },
+        { delta: "回复" },
+        { delta: "成功" },
+        { done: true, id },
+      ];
       return route.fulfill({
         contentType: "application/x-ndjson",
         body: events.map((e) => JSON.stringify(e)).join("\n") + "\n",
@@ -39,6 +51,21 @@ try {
         json: {
           messages: [
             { role: "user", text: "上次提问" },
+            { role: "assistant", text: compact, commandOutput: true },
+            {
+              role: "assistant",
+              text: "SessionStart [example] completed successfully: {}\n",
+              commandOutput: true,
+            },
+            { role: "assistant", text: failure, commandOutput: true },
+            { role: "assistant", text: usage, commandOutput: true, commandName: "usage" },
+            {
+              role: "assistant",
+              text: "## Context Usage\n\n**Model:** opus",
+              commandOutput: true,
+              commandName: "context",
+            },
+            { role: "assistant", text: long, commandOutput: true, commandName: "demo" },
             {
               role: "assistant",
               text: "",
@@ -71,11 +98,51 @@ try {
   assert.equal(page.url(), origin + "/");
   await page.locator(".session-tree-main").click();
   await page.getByText("上次提问").waitFor();
+  const summary = page.getByText("上下文已压缩 · PostCompact 执行成功", { exact: true });
+  await summary.waitFor();
+  const output = page.getByText(compact, { exact: true }).first();
+  assert.equal(await output.isVisible(), false);
+  await summary.click();
+  await output.waitFor();
+  assert.equal(await output.locator("strong,a").count(), 0);
+  await page.getByText("SessionStart 执行成功", { exact: true }).waitFor();
+  await page.getByText(failure, { exact: true }).waitFor();
+  const columns = page.locator("pre").filter({ hasText: "Estimated cost:" });
+  assert.equal(await columns.textContent(), usage);
+  assert.equal(await columns.locator("strong").count(), 0);
+  await page.getByRole("heading", { name: "Context Usage" }).first().waitFor();
+  await page.locator("strong").filter({ hasText: "Model:" }).first().waitFor();
+  const longSummary = page.locator("summary").filter({ hasText: "/demo 输出" });
+  const longText = page.locator("pre").filter({ hasText: "Literal [link]" });
+  assert.equal(await longText.isVisible(), false);
+  // Exercise the existing copy action without changing the user's clipboard.
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (text) => {
+          window.lastCopied = text;
+        },
+      },
+    });
+  });
+  await longSummary.hover();
+  await longSummary.locator('xpath=ancestor::*[@data-message-role="assistant"]').getByRole("button").click();
+  assert.equal(await page.evaluate(() => window.lastCopied), long);
+  await longSummary.click();
+  await longText.waitFor();
+  assert.equal(await longText.textContent(), long);
+  assert.equal(await longText.locator("a").count(), 0);
+  await longSummary.click();
+  console.log("Hook folding, literal columns, context Markdown, long output and full copy passed");
   await page.locator("[data-claude-status=done] button[aria-expanded]").click();
   await page.getByText("Updated", { exact: true }).waitFor();
   await page.locator("textarea").fill("继续");
   await page.locator("textarea").press("Enter");
   await page.getByText("回复成功").waitFor();
+  const errorText = page.getByText(literal, { exact: true }).first();
+  await errorText.waitFor();
+  assert.equal(await errorText.getAttribute("data-command-error"), "true");
+  assert.equal(await errorText.locator("a,strong").count(), 0);
   assert.deepEqual(requests, [{ id, cwd, trusted: false, prompt: "继续" }]);
   const row = page.locator(".session-tree-main");
   const option = async (label, locator = row) => {

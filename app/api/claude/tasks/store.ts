@@ -1,3 +1,4 @@
+import { appendDelta } from "../../../../app/claude/command-format.mjs";
 import { randomUUID } from "node:crypto";
 import type { Message } from "@/app/claude/types";
 import type { TaskInfo, TaskSnapshot, TaskEvent, TaskUpdate } from "@/app/claude/task-types";
@@ -63,11 +64,7 @@ export function publish(job: Job, event: TaskEvent) {
     const i = live.turn.findIndex((m) => m.tool?.id === tool.id);
     live.turn[i < 0 ? live.turn.length : i] = { role: "assistant", text: "", tool };
   }
-  if (event.delta) {
-    const last = live.turn.at(-1);
-    if (last && !last.tool) live.turn[live.turn.length - 1] = { ...last, text: last.text + event.delta };
-    else live.turn.push({ role: "assistant", text: event.delta });
-  }
+  appendDelta(live.turn, event);
   notify(info.id, !!event.mode || old !== info.status);
 }
 export function stopJob(id: string, runId: string) {

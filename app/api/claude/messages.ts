@@ -1,4 +1,4 @@
-import { commandDisplay } from "../../../lib/claude-command.mjs";
+import { stripTaskNotifications } from "../../../lib/claude-command.mjs";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { ClaudeAttachment, ClaudeTool, Message } from "@/app/claude/types";
 import { images, maxFiles, maxTotal, maxText } from "../../claude/attachment-content.mjs";
@@ -210,15 +210,10 @@ export class Transcript {
   }
 
   private consumeNotifications(raw: string) {
-    const notifications: Array<{ id?: string; toolId?: string } & Notification> = [];
-    let cleaned = raw.replace(/<task-notification>([\s\S]*?)<\/task-notification>/g, (_, body: string) => {
-      notifications.push(parseNotification(body));
-      return "";
+    return stripTaskNotifications(raw, (body: string) => {
+      const item = parseNotification(body);
+      if (item.id) this.notifyAgent(item, item.id);
     });
-    if (!notifications.length) return raw;
-    for (const item of notifications) if (item.id) this.notifyAgent(item, item.id);
-    cleaned = cleaned.replace(/<system-reminder>\s*<\/system-reminder>/g, "").trim();
-    return cleaned;
   }
 
   private cleanContent(content: unknown): unknown {
@@ -482,12 +477,19 @@ export class Transcript {
     const original = (message as { content?: unknown })?.content;
     const raw = !parent && role === "user" ? this.cleanContent(original) : original;
     const pushText = (value: string) => {
-      const display = role === "user" ? commandDisplay(value) : { role, text: value };
-      if (display.text)
+      const meta = message as Message;
+      if (value)
         this.messages.push({
-          role: display.role === "user" ? "user" : "assistant",
-          text: display.text,
+          role,
+          text: value,
           ...identity,
+          ...(role === "assistant" && meta.commandOutput
+            ? {
+                commandOutput: true as const,
+                ...(meta.commandName && { commandName: meta.commandName }),
+                ...(meta.commandError && { commandError: true as const }),
+              }
+            : {}),
         });
     };
     if (!parent && typeof raw === "string" && raw) pushText(raw);
