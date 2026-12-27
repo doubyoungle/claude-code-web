@@ -1,3 +1,4 @@
+import { taskEncoder } from "@/app/claude/task-wire";
 import { subscribeTasks } from "../tasks/store";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -23,7 +24,9 @@ export function GET(request: Request) {
       const unsubscribe = subscribe((changed) =>
         send(changed ? { list: true, history: !!id && changed.has(id) } : { ready: true }),
       );
-      const detachTasks = subscribeTasks(id, send);
+      const encode = taskEncoder();
+      const delta = new URL(request.url).searchParams.get("delta") === "1";
+      const detachTasks = subscribeTasks(id, (update) => send(delta ? encode(update) : update));
       const heartbeat = setInterval(() => send({ ping: true }), 12000);
       close = () => {
         if (closed) return;

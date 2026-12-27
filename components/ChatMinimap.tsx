@@ -687,8 +687,6 @@ export const ChatMinimap = memo(function ChatMinimap({
 // Hook to create a stable array of refs for messages
 export function useMessageRefs(count: number): RefObject<(HTMLDivElement | null)[]> {
   const refs = useRef<(HTMLDivElement | null)[]>([]);
-  refs.current = Array(count)
-    .fill(null)
-    .map((_, i) => refs.current[i] ?? null);
+  if (refs.current.length !== count) refs.current.length = count;
   return refs;
 }

@@ -17,12 +17,13 @@
   "scripts": {
     "dev": "next dev -H 127.0.0.1 -p 30142",
     "dev:claude": "next dev -H 127.0.0.1 -p 30142",
+    "package:mac": "CLAUDE_DESKTOP_BUILD=1 npm run build && bash packaging/macos/build.sh",
     "build": "next build --webpack",
     "start": "next start -H 127.0.0.1 -p 30142",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test \"app/**/*.test.mjs\" \"scripts/**/*.test.mjs\"",
-    "test:browser": "node scripts/claude-ui-check.mjs && node scripts/claude-message-actions-check.mjs && node scripts/claude-search-settings-check.mjs && node scripts/claude-workspace-check.mjs && node scripts/claude-navigation-check.mjs"
+    "test:browser": "node scripts/claude-ui-check.mjs && node scripts/claude-message-actions-check.mjs && node scripts/claude-search-settings-check.mjs && node scripts/claude-workspace-check.mjs && node scripts/claude-navigation-check.mjs && node scripts/claude-long-check.mjs"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.358",

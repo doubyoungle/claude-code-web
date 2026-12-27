@@ -1,5 +1,16 @@
 import { createHash, randomUUID } from "node:crypto";
-import { chmod, mkdir, open, readFile, realpath, rename, stat, unlink } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  readdir,
+  lstat,
+  open,
+  readFile,
+  realpath,
+  rename,
+  stat,
+  unlink,
+} from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -88,7 +99,9 @@ function embeddedCredential(value: unknown): boolean {
   return (
     /\b(?:bearer|basic)\s+\S+|\bsk-[a-z0-9_-]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY-----/i.test(value) ||
     /\b[a-z][a-z0-9+.-]{0,20}:\/\/[^\s/?#]*@/i.test(value) ||
-    /(?:token|secret|password|passwd|authorization|cookie|api[_-]?key|access[_-]?key|signature|[?&]key)["']?\s*[:=]\s*\S/i.test(value)
+    /(?:token|secret|password|passwd|authorization|cookie|api[_-]?key|access[_-]?key|signature|[?&]key)["']?\s*[:=]\s*\S/i.test(
+      value,
+    )
   );
 }
 
@@ -230,17 +243,15 @@ function mergeRedacted(
   path: string,
 ): unknown {
   if (incoming === SECRET_MASK) {
-    if (!inheritedSensitive && !embeddedCredential(previous)) throw new ClaudeSettingsError(400, "掩码占位符只能用于密钥字段");
+    if (!inheritedSensitive && !embeddedCredential(previous))
+      throw new ClaudeSettingsError(400, "掩码占位符只能用于密钥字段");
     if (previous === undefined)
       throw new ClaudeSettingsError(400, "密钥字段 " + path + " 没有可保留的原值，请移除或输入新值");
     return cloneJson(previous);
   }
   if (Array.isArray(incoming)) {
     const old = Array.isArray(previous) ? previous : [];
-    if (
-      incoming.some((item) => JSON.stringify(item).includes(SECRET_MASK)) &&
-      old.length !== incoming.length
-    )
+    if (incoming.some((item) => JSON.stringify(item).includes(SECRET_MASK)) && old.length !== incoming.length)
       throw new ClaudeSettingsError(400, "包含掩码的密钥数组不能改变长度，请重新输入新值或保留原数组");
     return incoming.map((item, index) =>
       mergeRedacted(old[index], item, inheritedSensitive, childPath(path, index)),
@@ -305,7 +316,7 @@ function viewFromState(path: string, state: FileState): ClaudeSettingsView {
   };
 }
 
-async function withSettingsQueue<T>(operation: () => Promise<T>): Promise<T> {
+export async function withSettingsQueue<T>(operation: () => Promise<T>): Promise<T> {
   const previous = globalThis.__claudeWebSettingsQueue ?? Promise.resolve();
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
@@ -327,7 +338,7 @@ export async function getClaudeSettings(): Promise<ClaudeSettingsView> {
   return withSettingsQueue(async () => viewFromState(path, await readSettingsState(path)));
 }
 
-async function atomicWrite(path: string, text: string, mode: number): Promise<void> {
+export async function atomicWrite(path: string, text: string, mode: number): Promise<void> {
   let target = path;
   try {
     const info = await stat(path);
@@ -378,7 +389,10 @@ export async function saveClaudeSettings(
       revision: sha256(text),
       mode: state.mode,
     };
-    if (!state.exists || state.text !== text) await atomicWrite(path, text, state.mode);
+    if (!state.exists || state.text !== text) {
+      await backupCurrent(state);
+      await atomicWrite(path, text, state.mode);
+    }
     return viewFromState(path, next);
   });
 }
@@ -403,4 +417,50 @@ export async function readSettingsRequestBody(request: Request): Promise<{
   }
   if (!isRecord(body)) throw new ClaudeSettingsError(400, "请求必须是 JSON 对象");
   return { settings: body.settings, expectedRevision: body.expectedRevision as string };
+}
+
+const backupPattern = /^\d{13}-[a-f0-9-]{36}\.json$/;
+async function backupDir() {
+  let folder = homeDirectory();
+  for (const part of [".claude-web", "settings-backups"]) {
+    folder = join(folder, part);
+    await mkdir(folder, { mode: 0o700 }).catch((e) => {
+      if (e.code !== "EEXIST") throw e;
+    });
+    if (!(await lstat(folder)).isDirectory()) throw new ClaudeSettingsError(400, "备份目录不可为符号链接");
+  }
+  return folder;
+}
+async function backupCurrent(state: FileState) {
+  if (!state.exists) return;
+  const folder = await backupDir();
+  const id = Date.now() + "-" + randomUUID() + ".json";
+  await atomicWrite(join(folder, id), state.text, 0o600);
+}
+export async function settingsBackup(action: string, revision?: string, id?: string) {
+  return withSettingsQueue(async () => {
+    const folder = await backupDir();
+    const path = claudeSettingsPath();
+    if (action !== "backups") {
+      const current = await readSettingsState(path);
+      if (current.revision !== revision) throw new ClaudeSettingsError(409, "设置已更改，请重新读取");
+      if (action === "backup") {
+        if (!current.exists) throw new ClaudeSettingsError(404, "还未创建设置文件");
+        await backupCurrent(current);
+      } else if (action === "restore" && id && backupPattern.test(id)) {
+        const source = join(folder, id);
+        if (!(await lstat(source)).isFile()) throw new ClaudeSettingsError(400, "备份文件不可用");
+        const previous = await readSettingsState(source);
+        if (!previous.exists) throw new ClaudeSettingsError(404, "备份不存在");
+        await backupCurrent(current);
+        await atomicWrite(path, previous.text, current.mode);
+      } else throw new ClaudeSettingsError(400, "无效备份");
+    }
+    return {
+      backups: (await readdir(folder))
+        .filter((n) => backupPattern.test(n))
+        .sort()
+        .reverse(),
+    };
+  });
 }

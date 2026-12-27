@@ -75,7 +75,10 @@ export function createPermissions(
     });
   }
   const preflight: HookCallback = async (event, _id, options) => {
-    if (event.hook_event_name !== "PreToolUse" || !["Bash", "Write", "Edit"].includes(event.tool_name))
+    if (
+      event.hook_event_name !== "PreToolUse" ||
+      (!event.tool_name.startsWith("mcp__") && !["Bash", "Write", "Edit"].includes(event.tool_name))
+    )
       return {};
     const tool: ClaudeTool = {
       id: event.tool_use_id,
@@ -115,7 +118,7 @@ export function createPermissions(
     hooks: {
       PreToolUse: [
         {
-          matcher: "^(Bash|Write|Edit)$",
+          matcher: "^(Bash|Write|Edit|mcp__.*)$",
           hooks: [preflight],
           timeout: 310,
           onFailure: "block" as const,

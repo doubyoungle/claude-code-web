@@ -48,11 +48,11 @@ npm run dev
 
 ## Claude Code 设置
 
-- 点击顶部「设置」打开设置中心，读取和写入用户级 `~/.claude/settings.json`。不会编辑 `~/.claude.json`、OAuth 登录凭据、系统托管策略或项目级配置。
+- 点击顶部「设置」打开设置中心，读取和写入用户级 `~/.claude/settings.json`。资源管理中的 MCP 操作会通过 CLI 更新用户级 `~/.claude.json`。
 - 常用表单提供模型、Effort、语言、输出风格、权限默认模式、allow/deny/ask/additionalDirectories 和 `env` 编辑；「完整 JSON」可编辑 Hooks、statusLine、modelSettings、插件、工作流等全部合法字段。
-- 所有 token、secret、password、API key、credential、Authorization、Cookie 等密钥型字段在 GET/POST 响应和页面中都只显示 `••••••••`。保持掩码保存会保留原密钥；输入新值可替换，删除字段或环境变量行可清除密钥。不要把密钥直接嵌入普通命令或 URL 参数，这类字符串无法仅凭字段名识别。
+- 已识别的 token、secret、password、API key、credential、Authorization、Cookie 等密钥型字段在 GET/POST 响应和页面中都只显示 `••••••••`。保持掩码保存会保留原密钥；输入新值可替换，删除字段或环境变量行可清除密钥。不要把密钥直接嵌入普通命令或 URL 参数，这类字符串无法仅凭字段名识别。
 - 保存使用文件修订号校验，外部修改导致修订变化时会返回冲突而不会覆盖。写入采用原子替换并保持原有文件权限，新文件默认 `0600`。
-- 这些字段由 Claude Code CLI 读取并解释，修改只影响之后启动的 CLI 进程，不会热加载到运行中的任务。保存前请确认模型、Hooks、状态栏命令及权限规则的副作用；Web 打开设置不会向浏览器返回真实密钥。
+- 这些字段由 Claude Code CLI 读取并解释，修改只影响之后启动的 CLI 进程，不会热加载到运行中的任务。保存前请确认模型、Hooks、状态栏命令及权限规则的副作用。
 
 ## 附件和 Slash 命令
 
@@ -84,3 +84,21 @@ node scripts/claude-navigation-check.mjs
 ```
 
 部分脚本会调用真实 Claude Code 并产生费用，在临时目录或本机历史留下测试会话。仅在确认配置与费用时按需执行：`claude-check`、`claude-web-check`、`claude-tools-check allow deny abort`、`claude-browser-tools`、`claude-question-check`、`claude-plan-check`、`claude-parallel-check`、`claude-sync-check`。
+
+## 资源管理与恢复
+
+选择「设置」中的「资源管理」。用户级 MCP 服务可通过 JSON 添加，移除将影响本机 CLI。信任项目后仍需单独授权服务，服务进程退出或配置改变后需重新确认。只授权你信任的服务，启动本地服务本身就可能执行命令。Plan 模式不加载这些服务。
+
+Plugins 使用 CLI 的现有市场，使用 插件名@市场名 安装。Skills 管理用户目录中的 SKILL.md，归档会把文件改为 .bak 结尾。CLAUDE.md 编辑用户级记忆。Hooks 可添加命令或编辑 JSON，再应用到设置草稿并保存。权限规则位于常用设置。更改只影响后续任务。
+
+设置保存前会备份已有 settings.json，也可手动备份并恢复。备份在 ~/.claude-web/settings-backups 内，包含原始凭证，仅限本人访问，请勿分享。备份不包含 MCP 注册、技能、记忆、插件文件或会话。
+
+## 子代理与检查点
+
+展开 Agent 卡片查看独立对话。只有可识别的运行中子任务提供独立停止或转后台操作，历史内容以 SDK 能读取的记录为准。检查点可按时间切换，确认回滚前核对当前文件和目标版本。差异预览最多检查前 12 个文件，每侧 96 KiB，跳过项目外路径、敏感文件与链接。无法显示差异的文件仍可能被 SDK 恢复，以预检清单为准。
+
+## 搜索缓存和桌面应用
+
+按需在 ~/.claude-web/search-v1 保存每个会话的字符组合筛选索引，按文件大小和修改时间更新。索引不保存完整正文，但可能反映词语特征，请按私有数据管理。清理索引后会在下次搜索时重建。单会话最多提取 2,000 个单元、共 200 万字符，单个单元最多 5 万字符；最多显示 100 个匹配，每会话最多 12 个正文匹配。
+
+[macOS 安装包及菜单栏应用说明](../packaging/macos/README.md)。桌面和开发服务共用 30142，不能同时启动。

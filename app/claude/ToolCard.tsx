@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useState, useRef } from "react";
 import { CheckIcon, ChevronIcon, CopyIcon, SpinnerIcon } from "@/components/SidebarIcons";
 import { FileText } from "@/components/HighlightedText";
 import { useIsMobile } from "@/hooks/useIsMobile";
@@ -11,7 +11,7 @@ import { copyText } from "@/lib/clipboard";
 import { editPreviewFile } from "@/lib/edit-preview";
 import { isToolCallExpanded, setToolCallExpanded } from "@/lib/tool-call-expansion";
 import { toolFieldsOfInput, toolInputPreview } from "@/lib/tool-fields";
-import type { ClaudeTool } from "./types";
+import type { ClaudeTool, Message } from "./types";
 import styles from "./ToolCard.module.css";
 
 // Load the shared diff renderer only for an expanded Edit.
@@ -140,7 +140,159 @@ function Details({ tool }: { tool: ClaudeTool }) {
   );
 }
 
-export const ToolCard = memo(function ToolCard({ tool }: { tool: ClaudeTool }) {
+type CardProps = { tool: ClaudeTool; session?: string; cwd?: string; runId?: string };
+
+function AgentConversation({ tool, session, cwd, runId }: CardProps) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [open, setOpen] = useState(false);
+  const [history, setHistory] = useState<Message[]>([]);
+  const [notice, setNotice] = useState("");
+  const [waiting, setWaiting] = useState(false);
+  const [refresh, setRefresh] = useState(0);
+  const agentId = tool.agent?.id;
+  const running = !!runId && tool.agent?.status === "running" && !!agentId && agentId !== tool.id;
+  const headers = { "x-claude-web": "1", "Content-Type": "application/json" };
+  useEffect(() => {
+    if (!open || !agentId || agentId === tool.id) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function load() {
+      try {
+        const res = await fetch("/api/claude/subagent", {
+          method: "POST",
+          signal: controller.signal,
+          headers: { "x-claude-web": "1", "Content-Type": "application/json" },
+          body: JSON.stringify({ id: session, cwd, agentId, action: "history" }),
+        });
+        if (!res.ok) throw Error();
+        const data = await res.json();
+        if (!controller.signal.aborted) setHistory(data.messages);
+      } catch {
+        // Native sidechain files can appear after the first task event.
+      } finally {
+        if (!controller.signal.aborted && running) timer = setTimeout(load, 2500);
+      }
+    }
+    void load();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [session, cwd, agentId, open, running, refresh, tool.id]);
+  async function control(action: "stop" | "background") {
+    if (waiting || !running) return;
+    if (action === "stop" && !window.confirm("仅停止这个子代理？已执行的操作不会撤销。")) return;
+    setWaiting(true);
+    try {
+      const res = await fetch("/api/claude/subagent", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ id: session, cwd, agentId, runId, toolId: tool.id, action }),
+      });
+      const result = await res.json();
+      if (!res.ok) throw Error(result.error);
+      setNotice(action === "stop" ? "已请求停止子代理" : "已转入后台，任务仍由当前会话管理");
+    } catch (e) {
+      setNotice((e as Error).message);
+    } finally {
+      setWaiting(false);
+    }
+  }
+  const prompt = typeof tool.input.prompt === "string" ? tool.input.prompt : "";
+  const live = new Map(tool.children?.map((t) => [t.id, t]));
+  const rows: Message[] = history.length ? history : prompt ? [{ role: "user", text: prompt }] : [];
+  const seen = new Set(rows.map((row) => row.tool?.id));
+  return (
+    <>
+      <button
+        className={styles.agentButton}
+        type="button"
+        onClick={() => {
+          dialog.current?.showModal();
+          setOpen(true);
+        }}
+      >
+        查看子代理对话
+      </button>
+      <dialog
+        ref={dialog}
+        className={styles.conversation}
+        aria-label="子代理对话"
+        onClose={() => {
+          setOpen(false);
+          setHistory([]);
+          setNotice("");
+        }}
+      >
+        {open && (
+          <>
+            <header>
+              <strong>
+                子代理对话 · {tool.agent ? agentStates[tool.agent.status] : states[tool.status]}
+              </strong>
+              <button type="button" onClick={() => setRefresh((v) => v + 1)}>
+                刷新
+              </button>
+              <button type="button" onClick={() => dialog.current?.close()}>
+                关闭
+              </button>
+            </header>
+            <section>
+              {tool.agent?.progress && <p>{tool.agent.progress}</p>}
+              {!history.length && <p role="status">尚无独立记录，显示委托内容和已有工具结果。</p>}
+              {rows.map((row, index) =>
+                row.tool ? (
+                  <ToolCard
+                    key={row.tool.id}
+                    tool={live.get(row.tool.id) ?? row.tool}
+                    session={session}
+                    cwd={cwd}
+                    runId={runId}
+                  />
+                ) : (
+                  <article key={index}>
+                    <b>{row.role === "user" ? "委托" : "子代理"}</b>
+                    <pre>{row.text}</pre>
+                  </article>
+                ),
+              )}
+              {tool.children
+                ?.filter((child) => !seen.has(child.id))
+                .map((child) => (
+                  <ToolCard key={child.id} tool={child} session={session} cwd={cwd} runId={runId} />
+                ))}
+              {tool.output && (
+                <details open={!history.length}>
+                  <summary>返回主会话的结果</summary>
+                  <pre>{tool.output}</pre>
+                </details>
+              )}
+            </section>
+            {(running || notice) && (
+              <footer>
+                <span role="status">{notice}</span>
+                {running && (
+                  <>
+                    {!tool.agent?.background && (
+                      <button type="button" disabled={waiting} onClick={() => void control("background")}>
+                        转入后台
+                      </button>
+                    )}
+                    <button type="button" disabled={waiting} onClick={() => void control("stop")}>
+                      停止子代理
+                    </button>
+                  </>
+                )}
+              </footer>
+            )}
+          </>
+        )}
+      </dialog>
+    </>
+  );
+}
+
+export const ToolCard = memo(function ToolCard({ tool, session, cwd, runId }: CardProps) {
   const key = "claude:" + tool.id;
   const [expanded, setExpanded] = useState(() => isToolCallExpanded(key));
   const { ref, holdPlace } = useFoldInPlace<HTMLDivElement>(expanded);
@@ -200,11 +352,20 @@ export const ToolCard = memo(function ToolCard({ tool }: { tool: ClaudeTool }) {
       </div>
       {expanded && agent && (
         <div className={styles.nested}>
+          {session && cwd && (
+            <AgentConversation
+              key={session + tool.agent?.id}
+              tool={tool}
+              session={session}
+              cwd={cwd}
+              runId={runId}
+            />
+          )}
           {tool.agent?.progress && <div className={styles.path}>{tool.agent.progress}</div>}
           {agentMeta.length > 0 && <div className={styles.path}>{agentMeta.join(" · ")}</div>}
           {tool.agent?.error && <div className={styles.path}>{tool.agent.error}</div>}
           {tool.children?.map((child) => (
-            <ToolCard key={child.id} tool={child} />
+            <ToolCard key={child.id} tool={child} session={session} cwd={cwd} runId={runId} />
           ))}
         </div>
       )}

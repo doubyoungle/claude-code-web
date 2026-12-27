@@ -1,3 +1,5 @@
+import { homedir } from "node:os";
+import { approvedServers } from "@/lib/claude-resources";
 import { randomUUID } from "node:crypto";
 import { startJob, completeJob, currentJob, publish, taskList } from "./tasks/store";
 import { attachmentPrompt, validateAttachments } from "./attachments";
@@ -78,7 +80,7 @@ export async function GET(req: Request) {
       tasks: taskList(),
       uiState: await getClaudeUiState(),
       version,
-      defaultCwd: process.cwd(),
+      defaultCwd: process.env.CLAUDE_WEB_DESKTOP === "1" ? homedir() : process.cwd(),
       ...modelSettings(),
     });
   } catch {
@@ -169,6 +171,7 @@ export async function POST(req: Request) {
                 }
               : {}),
             strictMcpConfig: true,
+            mcpServers: trusted === true && !plan ? await approvedServers(cwd) : {},
             permissionMode: plan ? "plan" : trusted === true ? "default" : "dontAsk",
             includePartialMessages: true,
             enableFileCheckpointing: true,
@@ -176,6 +179,13 @@ export async function POST(req: Request) {
             abortController,
           },
         });
+        const liveJob = managed ? currentJob(sessionId) : undefined;
+        if (liveJob && liveJob.controller === abortController) {
+          liveJob.controls = {
+            stopTask: (task) => run.stopTask(task),
+            backgroundTasks: (tool) => run.backgroundTasks(tool),
+          };
+        }
         for await (const m of run) {
           if (transcript.handleSubagent(m)) continue;
           if (m.type === "system" && m.subtype === "init") {

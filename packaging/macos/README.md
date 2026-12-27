@@ -1,0 +1,11 @@
+# macOS 本机菜单栏应用
+
+支持 macOS 14 及以上。安装包包含 Node.js、生产版 Next.js、Claude Agent SDK、终端的本机模块。使用者仍需自行安装 Claude Code CLI，并配置本机 `~/.claude/settings.json`。应用会在 ~/.local/bin、/opt/homebrew/bin、/usr/local/bin 以及系统 PATH 中查找 claude。
+
+1. 停止开发服务。准备 Node、npm、Xcode Command Line Tools 并执行 `npm ci --ignore-scripts`。
+2. 运行 `npm run package:mac`。首次构建下载与当前 Node 架构相同的官方 Node 24.24.0，核对固定 SHA-256 值。已缓存对应压缩包且依赖齐全时可离线打包。
+3. 在 `build/macos/` 找到本机架构的 pkg。也可使用日志里打印的 app 路径，不安装就直接运行。执行 `node packaging/macos/smoke.mjs "/完整路径/Claude Code Web.app"` 可以在临时端口检查捆绑的网页服务。
+4. 安装后打开「应用程序」中的 Claude Code Web。菜单栏提供打开工作区、复制地址、查看日志、登录启动、启停和退出。登录启动由 macOS 管理，可能需要在系统设置中批准。
+5. 默认访问 http://127.0.0.1:30142/ 。端口占用时会保留已运行的服务。日志位于 `~/Library/Logs/ClaudeCodeWeb/server.log`。退出前请结束正在运行的 Claude 任务和终端进程。
+
+本地构建使用临时签名，pkg 未使用 Developer ID 签名，未做公证。请仅用于本机测试。不会将你的 Claude 配置、认证信息和会话打入安装包。

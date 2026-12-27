@@ -1,3 +1,4 @@
+import { makeFilter, mayMatch, searchIndex } from "./claude-index";
 import { getSessionMessages, listSessions } from "@anthropic-ai/claude-agent-sdk";
 import { getClaudeUiState } from "./claude-ui-state";
 
@@ -24,11 +25,11 @@ export type ClaudeSearchResponse = {
 };
 
 type SearchUnit = { kind: "user" | "assistant" | "tool"; text: string; uuid?: string; toolUseId?: string };
-type CacheEntry = { expiresAt: number; units: SearchUnit[] };
+type CacheEntry = { chars: number; expiresAt: number; units: SearchUnit[] };
 
 const MAX_QUERY_CHARS = 200;
 const MAX_QUERY_TERMS = 8;
-const MAX_SESSIONS = 1000;
+
 const MAX_UNITS_PER_SESSION = 2000;
 const MAX_CHARS_PER_UNIT = 50_000;
 const MAX_TOTAL_CHARS_PER_SESSION = 2_000_000;
@@ -36,7 +37,7 @@ const MAX_MATCHES = 100;
 const MAX_MATCHES_PER_SESSION = 12;
 const SNIPPET_CORE_CHARS = 150;
 const CACHE_TTL_MS = 60_000;
-const CACHE_ENTRIES = 256;
+const CACHE_CHARS = 8_000_000;
 const SCAN_CONCURRENCY = 6;
 
 declare global {
@@ -204,27 +205,52 @@ function snippet(text: string, terms: string[]): string {
   return (start > 0 ? "…" : "") + clean.slice(start, end) + (end < clean.length ? "…" : "");
 }
 
+const indexing = new Map<string, Promise<SearchUnit[]>>();
 async function sessionUnits(
   sessionId: string,
   cwd: string,
   lastModified: number,
-  fileSize?: number,
-): Promise<SearchUnit[]> {
-  const key = sessionId + "|" + lastModified + "|" + (fileSize ?? "") + "|" + cwd;
-  const now = Date.now();
-  const entries = cache();
-  const cached = entries.get(key);
-  if (cached && cached.expiresAt > now) return cached.units;
-  const rows = await getSessionMessages(sessionId, { dir: cwd });
-  const units = extractClaudeSearchUnits(rows);
-  if (entries.size >= CACHE_ENTRIES) {
-    for (const [entryKey, entry] of entries) {
-      if (entry.expiresAt <= now || entries.size >= CACHE_ENTRIES) entries.delete(entryKey);
-      if (entries.size < CACHE_ENTRIES) break;
+  fileSize: number | undefined,
+  terms: string[],
+) {
+  const key = JSON.stringify([
+    sessionId,
+    cwd,
+    lastModified,
+    fileSize,
+    Intl.DateTimeFormat().resolvedOptions().locale,
+  ]);
+  const entries = cache(),
+    now = Date.now();
+  const hit = entries.get(key);
+  if (hit && hit.expiresAt > now) return hit.units;
+  const index = searchIndex();
+  const bits = await index.read(sessionId, key);
+  if (bits && !mayMatch(bits, terms)) return [];
+  const pending = indexing.get(key);
+  if (pending) return pending;
+  const work = (async () => {
+    const units = extractClaudeSearchUnits(await getSessionMessages(sessionId, { dir: cwd }));
+    if (!bits) await index.put(sessionId, key, makeFilter(units));
+    const chars = units.reduce((n, u) => n + u.text.length, 0);
+    let used = chars;
+    for (const [k, v] of entries)
+      if (v.expiresAt <= now || k === key) entries.delete(k);
+      else used += v.chars;
+    for (const [k, v] of entries) {
+      if (used <= CACHE_CHARS && entries.size < 256) break;
+      entries.delete(k);
+      used -= v.chars;
     }
+    entries.set(key, { chars, units, expiresAt: now + CACHE_TTL_MS });
+    return units;
+  })();
+  indexing.set(key, work);
+  try {
+    return await work;
+  } finally {
+    indexing.delete(key);
   }
-  entries.set(key, { expiresAt: now + CACHE_TTL_MS, units });
-  return units;
 }
 
 async function mapLimited<T, R>(
@@ -248,17 +274,17 @@ async function mapLimited<T, R>(
 export async function searchClaudeSessions(
   query: string,
   archived: boolean,
+  signal?: AbortSignal,
 ): Promise<ClaudeSearchResponse | null> {
   const parsed = normalizedTerms(query);
   if (!parsed) return null;
   const { raw, terms } = parsed;
   const state = await getClaudeUiState();
   const archivedIds = new Set(state.archived);
-  const all = await listSessions({ limit: MAX_SESSIONS + 1 });
-  const truncatedSessions = all.length > MAX_SESSIONS;
-  const sessions = all
-    .slice(0, MAX_SESSIONS)
-    .filter((session) => !!session.cwd && createdForArchiveFilter(session.sessionId, archivedIds, archived));
+  const all = await listSessions();
+  const sessions = all.filter(
+    (session) => !!session.cwd && createdForArchiveFilter(session.sessionId, archivedIds, archived),
+  );
 
   const results: ClaudeSearchResult[] = [];
   let truncatedMatches = false;
@@ -305,18 +331,27 @@ export async function searchClaudeSessions(
     }
   }
 
-  const scanned = await mapLimited(sessions, SCAN_CONCURRENCY, async (session) => {
+  await mapLimited(sessions, SCAN_CONCURRENCY, async (session) => {
+    signal?.throwIfAborted();
+    let units: SearchUnit[];
     try {
-      return {
-        session,
-        units: await sessionUnits(session.sessionId, session.cwd!, session.lastModified, session.fileSize),
-      };
+      units = await sessionUnits(
+        session.sessionId,
+        session.cwd!,
+        session.lastModified,
+        session.fileSize,
+        terms,
+      );
     } catch {
-      return { session, units: [] as SearchUnit[] };
+      truncatedMatches = true;
+      return;
     }
-  });
-
-  for (const { session, units } of scanned) {
+    if (
+      units.length >= MAX_UNITS_PER_SESSION ||
+      units.some((u) => u.text.length === MAX_CHARS_PER_UNIT) ||
+      units.reduce((a, b) => a + b.text.length, 0) >= MAX_TOTAL_CHARS_PER_SESSION
+    )
+      truncatedMatches = true;
     const cwd = session.cwd!;
     const displaySummary =
       redactSecrets(cleanText(session.summary || session.customTitle || session.firstPrompt || cwd)).slice(
@@ -345,17 +380,21 @@ export async function searchClaudeSessions(
         lastModified: session.lastModified,
       });
     }
-  }
+  });
 
   results.sort(
-    (a, b) => b.score - a.score || b.lastModified - a.lastModified || a.kind.localeCompare(b.kind),
+    (a, b) =>
+      b.score - a.score ||
+      b.lastModified - a.lastModified ||
+      a.kind.localeCompare(b.kind) ||
+      a.sessionId.localeCompare(b.sessionId),
   );
   if (results.length > MAX_MATCHES) truncatedMatches = true;
   return {
     query: raw,
     archived,
     matches: results.slice(0, MAX_MATCHES),
-    truncated: truncatedSessions || truncatedMatches,
+    truncated: truncatedMatches,
   };
 }
 

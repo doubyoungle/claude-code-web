@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
@@ -143,6 +143,12 @@ test("full-text search covers messages, tools, titles and project paths without 
   assert.equal((await search("HIDDEN_REMINDER")).body.matches.length, 0);
   assert.equal((await search("HIDDEN_NOTIFICATION")).body.matches.length, 0);
 
+  // A cold query reuses the filter, then a CLI append must invalidate it.
+  globalThis.__claudeWebSearchCache = undefined;
+  assert.equal((await search("newmarkerxyz")).body.matches.length, 0);
+  const appended = { ...user, parentUuid: notification.uuid, uuid: uuid(), message: {role:"user",content:"newmarkerxyz"} };
+  await appendFile(join(sessionDir, id + ".jsonl"), JSON.stringify(appended) + "\n");
+  assert((await search("newmarkerxyz")).body.matches.some(m=>m.uuid===appended.uuid));
   await updateClaudeUiState("archive", id);
   assert.equal(
     (await search("zebra")).body.matches.some((m) => m.sessionId === id),

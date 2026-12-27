@@ -7,7 +7,7 @@
   font-size: 14px;
 }
 .sidebar {
-  width: var(--claude-sidebar, 288px);
+  width: var(--claude-sidebar, 260px);
   flex: none;
   background: var(--bg-panel);
   border-right: 1px solid var(--border);
@@ -466,4 +466,19 @@
 .sidebar :global(.session-tree-session) :global(.session-tree-more-action) {
   position: static;
   clip-path: none;
+}
+.welcome {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  max-width: min(820px, var(--chat-content-max-width));
+}
+.welcome :global(.project-onboarding-hint) {
+  overflow-wrap: anywhere;
+}
+@media (max-height: 520px) {
+  .welcome {
+    display: none;
+  }
 }

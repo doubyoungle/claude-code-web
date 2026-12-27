@@ -1,7 +1,16 @@
 import { randomUUID } from "node:crypto";
 import type { Message } from "@/app/claude/types";
 import type { TaskInfo, TaskSnapshot, TaskEvent, TaskUpdate } from "@/app/claude/task-types";
-type Job = { info: TaskInfo; controller: AbortController; base: Message[]; live: TaskSnapshot };
+type Job = {
+  controls?: {
+    stopTask: (taskId: string) => Promise<void>;
+    backgroundTasks: (toolId: string) => Promise<boolean>;
+  };
+  info: TaskInfo;
+  controller: AbortController;
+  base: Message[];
+  live: TaskSnapshot;
+};
 type Listener = (id: string, summaryChanged: boolean) => void;
 type Store = { jobs: Map<string, Job>; recent: Map<string, TaskInfo>; listeners: Set<Listener> };
 const host = globalThis as typeof globalThis & { claudeJobs?: Store };
@@ -54,7 +63,7 @@ export function publish(job: Job, event: TaskEvent) {
   }
   if (event.delta) {
     const last = live.turn.at(-1);
-    if (last && !last.tool) last.text += event.delta;
+    if (last && !last.tool) live.turn[live.turn.length - 1] = { ...last, text: last.text + event.delta };
     else live.turn.push({ role: "assistant", text: event.delta });
   }
   notify(info.id, old !== info.status);

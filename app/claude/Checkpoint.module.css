@@ -1,0 +1,65 @@
+.dialog {
+  margin: auto;
+  width: min(800px, 94vw);
+  max-height: 88dvh;
+  overflow: auto;
+  color: var(--text);
+  background: var(--bg);
+  font-size: 14px;
+  white-space: normal;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  padding: 0;
+}
+.dialog::backdrop {
+  background: #0006;
+}
+.body {
+  display: grid;
+  gap: 12px;
+  padding: 18px;
+  line-height: 1.5;
+  grid-template-columns: minmax(0, 1fr);
+}
+.body nav {
+  display: grid;
+  gap: 4px;
+  max-height: 20vh;
+  overflow: auto;
+}
+.body nav button {
+  display: grid;
+  text-align: left;
+  cursor: pointer;
+  padding: 6px 12px;
+  border-left: 3px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.body nav small {
+  color: var(--text-muted);
+}
+.body nav button[aria-current="true"] {
+  background: var(--bg-subtle);
+  border-color: var(--text);
+}
+.files {
+  max-height: 38vh;
+  overflow: auto;
+}
+.files summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  padding: 6px 8px;
+  background: var(--bg-subtle);
+}
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+}
+.actions button {
+  border-radius: 6px;
+  cursor: pointer;
+  border: 1px solid var(--border);
+  padding: 6px 12px;
+}

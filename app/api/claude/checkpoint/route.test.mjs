@@ -98,6 +98,11 @@ test("isolated native checkpoint rewind", async (t) => {
   assert.equal(previewResponse.status, 200);
   const preview = await previewResponse.json();
   assert.deepEqual(preview.filesChanged, [join(cwd, "demo.txt")], JSON.stringify(preview));
+  assert.deepEqual(preview.diffs, [
+    { path: join(cwd, "demo.txt"), oldText: "new", newText: "", remove: true },
+  ]);
+  const listing = await (await request("timeline")).json();
+  assert.deepEqual(listing.timeline, [{ uuid: user.uuid, title: "Hello", tracked: 1, timestamp: time }]);
   const file = join(cwd, "demo.txt");
   assert.equal(await readFile(file, "utf8"), "new");
   await writeFile(file, "changed");

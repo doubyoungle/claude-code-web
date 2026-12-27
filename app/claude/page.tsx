@@ -1,6 +1,14 @@
 "use client";
 
-import { useEffectEvent, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import {
+  useLayoutEffect,
+  useEffectEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { Panels } from "./Panels";
 import { ComposerTools, useMentions } from "./ComposerTools";
 import { SessionActions, type SessionUiAction } from "./SessionActions";
@@ -214,11 +222,11 @@ function Workspace() {
   const mobile = useIsMobile();
   const appearance = useChatAppearance();
   const sendMode = useEnterSendMode();
-  const sidebarWidth = useRef(288);
+  const sidebarWidth = useRef(260);
   const panel = useResizablePanel({
     ariaLabel: "会话栏宽度",
     cssVariable: "--claude-sidebar",
-    defaultWidth: 288,
+    defaultWidth: 260,
     getMaxWidth: maxSidebar,
     growthDirection: "right",
     minWidth: 230,
@@ -284,7 +292,11 @@ function Workspace() {
     () => (snapshot ? [...baseMessages, ...snapshot.turn] : baseMessages),
     [baseMessages, snapshot],
   );
-  const rows = useMemo(() => messages.map(asPiMessage), [messages]);
+  const persistedRows = useMemo(() => baseMessages.map(asPiMessage), [baseMessages]);
+  const rows = useMemo(
+    () => (snapshot ? persistedRows.concat(snapshot.turn.map(asPiMessage)) : persistedRows),
+    [persistedRows, snapshot],
+  );
   const anchors = useMemo(() => getTurnAnchors(rows), [rows]);
   // useTurnNavigation consumes a dense list of visible anchors and assistant rows.
   const navigation = useMemo(() => {
@@ -306,8 +318,8 @@ function Workspace() {
     turnAnchors: anchors,
   };
   const prompts = useMemo(
-    () => [...new Set(messages.filter((m) => m.role === "user" && !m.tool).map((m) => m.text))].reverse(),
-    [messages],
+    () => [...new Set(baseMessages.filter((m) => m.role === "user" && !m.tool).map((m) => m.text))].reverse(),
+    [baseMessages],
   );
   useScrollbarVisibility(transcript);
 
@@ -791,6 +803,108 @@ function Workspace() {
     setApproval((prev) => (prev?.requestId === requestId ? null : prev));
   }
 
+  // Keep actions current without invalidating every committed row during token streaming or typing.
+  const handlers = { open, refresh, adoptTask };
+  const latestActions = useRef(handlers);
+  useLayoutEffect(() => {
+    latestActions.current = handlers;
+  });
+  const actions = useMemo(
+    () => ({
+      onTask: (task: TaskInfo) => {
+        latestActions.current.adoptTask(task);
+        setMessages([]);
+      },
+      onRestored: () => setRefreshKey((value) => value + 1),
+      onOpen: async (nextId: string) => {
+        await latestActions.current.open(nextId, cwd);
+        await latestActions.current.refresh();
+      },
+    }),
+    [cwd],
+  );
+  const runId = activeTask?.runId;
+  const indices = navigation.indices;
+  const renderRow = makeRowRenderer(messages, indices, runId);
+  function makeRowRenderer(messages: Message[], indices: number[], runId?: string) {
+    const renderRow = (message: Message, index: number) => (
+      <div
+        key={message.tool?.id ?? index}
+        data-claude-locator={
+          message.tool ? "tool:" + message.tool.id : message.uuid ? "message:" + message.uuid : undefined
+        }
+        className={
+          (message.tool
+            ? "tool:" + message.tool.id
+            : message.uuid
+              ? "message:" + message.uuid
+              : undefined) === located
+            ? styles.located
+            : undefined
+        }
+        ref={(el) => {
+          const refIndex = indices[index];
+          if (refIndex >= 0) messageRefs.current[refIndex] = el;
+        }}
+      >
+        <MessageAttachments files={message.attachments} />
+        {message.tool ? (
+          <ToolCard tool={message.tool} session={id} cwd={cwd} runId={runId} />
+        ) : (
+          <MessageView
+            message={asPiMessage(message)}
+            modelNames={modelNames}
+            isStreaming={
+              running &&
+              (!!runId || !activeTask) &&
+              index === messages.length - 1 &&
+              message.role === "assistant"
+            }
+          />
+        )}
+        {id && message.uuid && (
+          <MessageActions
+            key={message.uuid}
+            id={id}
+            cwd={cwd}
+            busy={busy}
+            messages={messages}
+            index={index}
+            trusted={trusted}
+            model={model}
+            effort={effort}
+            plan={plan}
+            {...actions}
+          />
+        )}
+      </div>
+    );
+    return renderRow;
+  }
+  // A managed turn is rendered separately. While it streams, the persisted prefix stays fixed.
+  const historyElements = useMemo(() => {
+    const indices = persistedRows;
+    const anchors = getTurnAnchors(indices);
+    let count = 0;
+    const refs = indices.map((row, i) => (hasTurnRef(row, anchors[i]) ? count++ : -1));
+    return baseMessages.map(makeRowRenderer(baseMessages, refs, undefined));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    persistedRows,
+    baseMessages,
+    id,
+    cwd,
+    busy,
+    trusted,
+    model,
+    effort,
+    plan,
+    located,
+    running,
+    actions,
+    messageRefs,
+  ]);
+
   function copyResume() {
     void copyText("cd -- " + quoteShellWord(cwd) + " && claude --resume " + quoteShellWord(id))
       .then(() => {
@@ -850,7 +964,9 @@ function Workspace() {
           }}
         />
       )}
-      {settingsOpen && <Settings onClose={() => setSettingsOpen(false)} busy={busy} />}
+      {settingsOpen && (
+        <Settings cwd={cwd} trusted={trusted} onClose={() => setSettingsOpen(false)} busy={busy} />
+      )}
       <aside className={"session-sidebar " + styles.sidebar}>
         <div className="sidebar-header">
           <strong className={styles.brand}>
@@ -1206,66 +1322,49 @@ function Workspace() {
               setAway(!follow.current);
             }}
           >
-            <div className={"chat-transcript " + styles.column}>
-              {messages.map((message, index) => (
-                <div
-                  key={message.tool?.id ?? index}
-                  data-claude-locator={
-                    message.tool
-                      ? "tool:" + message.tool.id
-                      : message.uuid
-                        ? "message:" + message.uuid
-                        : undefined
-                  }
-                  className={
-                    (message.tool
-                      ? "tool:" + message.tool.id
-                      : message.uuid
-                        ? "message:" + message.uuid
-                        : undefined) === located
-                      ? styles.located
-                      : undefined
-                  }
-                  ref={(el) => {
-                    const refIndex = navigation.indices[index];
-                    if (refIndex >= 0) messageRefs.current[refIndex] = el;
-                  }}
-                >
-                  <MessageAttachments files={message.attachments} />
-                  {message.tool ? (
-                    <ToolCard tool={message.tool} />
-                  ) : (
-                    <MessageView
-                      message={rows[index]}
-                      modelNames={modelNames}
-                      isStreaming={running && index === messages.length - 1 && message.role === "assistant"}
-                    />
-                  )}
-                  {id && message.uuid && (
-                    <MessageActions
-                      key={message.uuid}
-                      id={id}
-                      cwd={cwd}
-                      busy={busy}
-                      messages={messages}
-                      index={index}
-                      trusted={trusted}
-                      model={model}
-                      effort={effort}
-                      plan={plan}
-                      onTask={(task) => {
-                        adoptTask(task);
-                        setMessages([]);
-                      }}
-                      onRestored={() => setRefreshKey((value) => value + 1)}
-                      onOpen={async (nextId) => {
-                        await open(nextId, cwd);
-                        await refresh();
-                      }}
-                    />
-                  )}
+            {!id && !busy && !messages.length && (
+              <section className={"get-started " + styles.welcome}>
+                <h1 className="get-started-title">开始使用 Claude Code</h1>
+                <div className="project-onboarding-grid">
+                  {[
+                    {
+                      icon: TerminalIcon,
+                      name: "当前项目",
+                      description: cwd.split("/").filter(Boolean).pop() || cwd,
+                      action: () => input.current?.focus(),
+                    },
+                    {
+                      icon: ClockIcon,
+                      name: "继续会话",
+                      description: "搜索历史消息和项目",
+                      action: () => {
+                        setSidebar(true);
+                        requestAnimationFrame(() => searchField.current?.focus());
+                      },
+                    },
+                    {
+                      icon: FolderOpenIcon,
+                      name: "打开文件夹…",
+                      description: "选择其他项目目录",
+                      action: () => setPicker(true),
+                    },
+                  ].map(({ icon: Icon, name, description, action }) => (
+                    <button key={name} className="project-onboarding-option" onClick={action}>
+                      <span className="project-onboarding-icon">
+                        <Icon size={17} />
+                      </span>
+                      <span className="project-onboarding-text">
+                        <span className="project-onboarding-name">{name}</span>
+                        <span className="project-onboarding-hint">{description}</span>
+                      </span>
+                    </button>
+                  ))}
                 </div>
-              ))}
+              </section>
+            )}
+            <div className={"chat-transcript " + styles.column}>
+              {historyElements}
+              {snapshot?.turn.map((message, i) => renderRow(message, baseMessages.length + i))}
               {selected?.error && <div role="alert">{selected.error}</div>}
               {busy && (
                 <div className={styles.status}>
@@ -1309,15 +1408,7 @@ function Workspace() {
             )}
             <div className={styles.column}>
               <TaskProgress key={id} messages={messages} />
-              {!id && !messages.length && (
-                <div className="new-session-brand">
-                  <TerminalIcon size={38} />
-                  <div className="new-session-brand-text">
-                    <span className="new-session-brand-name">Claude Code</span>
-                    <span className="new-session-meta">{catalog?.version || "本地工作区"}</span>
-                  </div>
-                </div>
-              )}
+
               <div className={styles.path}>
                 {id ? (
                   <FolderIcon />

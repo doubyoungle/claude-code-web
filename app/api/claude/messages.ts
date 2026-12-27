@@ -390,6 +390,8 @@ export class Transcript {
         const parentTool = parent ? this.tools.get(parent)?.tool : undefined;
         if (!parent || !parentTool || !isAgent(parentTool)) continue;
         pending.delete(id);
+        if (parentTool.agent && parentTool.agent.id !== id)
+          this.update({ ...parentTool, agent: { ...parentTool.agent, id } });
         for (const row of rows) this.accept(row.type, row.message, row.uuid, parent, undefined);
       }
       if (pending.size === before) break;

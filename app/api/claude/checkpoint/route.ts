@@ -7,6 +7,7 @@ import { claudeEnvironment } from "@/lib/claude-env.mjs";
 import { allowed } from "../access";
 import { registry } from "../permissions";
 import { sessionIdPattern } from "../watch/observer";
+import { snapshots, previewFiles } from "./history";
 import { currentJob } from "../tasks/store";
 
 export const runtime = "nodejs";
@@ -54,10 +55,12 @@ async function inspect(run: ReturnType<typeof query>, id: string, cwd: string, u
     deletions: preview.deletions ?? 0,
     skippedForFailedBackup: preview.skippedForFailedBackup ?? 0,
   };
+  const { backups } = await snapshots(id, cwd, uuid);
+  const diffs = await previewFiles(id, cwd, files, backups);
   const fingerprint = createHash("sha256")
-    .update(JSON.stringify({ id, cwd, uuid, preview: normalized, stats }))
+    .update(JSON.stringify({ id, cwd, uuid, preview: normalized, stats, diffs }))
     .digest("hex");
-  return { preview: { ...preview, ...normalized, fingerprint }, files, fingerprint } as const;
+  return { preview: { ...preview, ...normalized, diffs, fingerprint }, files, fingerprint } as const;
 }
 
 export async function POST(request: Request) {
@@ -70,7 +73,7 @@ export async function POST(request: Request) {
     !sessionIdPattern.test(uuid) ||
     typeof cwd !== "string" ||
     !isAbsolute(cwd) ||
-    !(action === "preview" || action === "restore") ||
+    !(action === "timeline" || action === "preview" || action === "restore") ||
     (action === "restore" && (typeof confirm !== "string" || !/^[a-f0-9]{64}$/.test(confirm)))
   )
     return fail("检查点参数无效");
@@ -87,6 +90,26 @@ export async function POST(request: Request) {
     const message = history.find((row) => row.uuid === uuid && row.type === "user");
     if (!info || info.sessionId !== id || info.cwd !== cwd || !message || !isUserPrompt(message.message))
       return fail("找不到该项目中的真实用户消息", 404);
+    if (action === "timeline") {
+      const { points } = await snapshots(id, cwd, uuid);
+      const timeline = history
+        .filter((row) => row.type === "user" && isUserPrompt(row.message) && points.has(row.uuid))
+        .map((row) => {
+          const content = (row.message as { content: unknown }).content;
+          const prompt =
+            typeof content === "string"
+              ? content
+              : Array.isArray(content)
+                ? content.filter((b) => b?.type === "text").at(-1)?.text
+                : "";
+          return {
+            uuid: row.uuid,
+            title: typeof prompt === "string" ? prompt.slice(0, 110) : "附件",
+            ...points.get(row.uuid),
+          };
+        });
+      return Response.json({ timeline }, { headers: { "Cache-Control": "no-store" } });
+    }
     abortController = new AbortController();
     const closed = new Promise<void>((resolve) => {
       finish = resolve;

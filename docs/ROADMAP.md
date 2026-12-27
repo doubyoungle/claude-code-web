@@ -15,11 +15,10 @@
 - Complete settings UI backed by `~/.claude/settings.json`: common form and full JSON modes, recursive secret masks, placeholder-preserving saves, rotation/deletion, revision conflict checks and atomic writes.
 - Browser regression coverage added for search locate/highlight, pin/archive views, redacted form/JSON settings and masked saves.
 
-## Next possible product phases
+## Local workspace and desktop
 
-1. Optional real-model acceptance in a local terminal (streaming, approvals, tasks, subagents, checkpoints).
-2. MCP server management backed only by Claude Code SDK configuration, with clear permission boundaries.
-3. Skills/plugin discovery and diagnostics using Claude Code native configuration.
-4. Dedicated subagent transcript panel, including historical child text and per-task stop affordances when supported by SDK capabilities.
-5. Checkpoint history indicators with clearly bounded rewind scope.
-6. Packaging as a standalone desktop or local service distribution.
+- Cached history rendering and per-connection stream patches. Cold reconnects recover a full snapshot.
+- Per-session text membership filters with exact verification, bounded memory, and lazy refresh on transcript changes.
+- User resources, MCP project grants, plugin and skill management, hook and permission controls, revisioned settings backups.
+- Child transcript and task controls, checkpoint timeline with bounded diff previews.
+- Local macOS menu bar app and installer. See [packaging](../packaging/macos/README.md).

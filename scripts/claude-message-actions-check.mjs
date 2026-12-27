@@ -110,6 +110,29 @@ try {
     const url = new URL(req.url());
     if (req.method() === "POST") {
       const body = req.postDataJSON();
+      if (url.pathname.endsWith("/subagent")) {
+        assert.equal(body.agentId, "agent-1");
+        assert.equal(body.action, "history");
+        return route.fulfill({ json: { messages: [{ role: "assistant", text: "SIDECHAIN_HISTORY" }] } });
+      }
+      if (url.pathname.endsWith("/checkpoint")) {
+        if (body.action === "timeline")
+          return route.fulfill({
+            json: {
+              timeline: [
+                { uuid: "u1", title: "第一问", tracked: 1 },
+                { uuid: "u2", title: "第二问", tracked: 2 },
+              ],
+            },
+          });
+        assert.equal(body.action, "preview");
+        return route.fulfill({
+          json: {
+            filesChanged: ["test.txt"],
+            diffs: [{ path: "test.txt", oldText: "now", newText: "before_" + body.uuid }],
+          },
+        });
+      }
       if (url.pathname.endsWith("/session")) {
         actions.push({ path: "session", body });
         return route.fulfill({ json: fork(body) });
@@ -186,6 +209,21 @@ try {
   await agentCard.getByText(/Explore · 深度 1 · 321 tokens · 1\.2 秒/).waitFor();
   await agentCard.getByText("Read", { exact: true }).waitFor();
   console.log("Task progress and nested live subagent cards passed");
+  await agentCard.getByText("查看子代理对话").click();
+  const conversation = page.getByRole("dialog", { name: "子代理对话" });
+  await conversation.getByText("SIDECHAIN_HISTORY").waitFor();
+  await conversation.getByText("关闭").click();
+  await page.locator('[data-message-actions="u1"]').getByText("代码回滚").click();
+  const timeline = page.getByLabel("文件检查点时间线");
+  await timeline.getByText("第二问").click();
+  await page.locator("dialog[open] summary").filter({ hasText: "test.txt" }).click();
+  await page
+    .locator("dialog[open]")
+    .getByText(/before_u2/)
+    .first()
+    .waitFor();
+  await page.locator("dialog[open]").getByText("取消").click();
+  console.log("Child transcript and checkpoint timeline diff passed");
 
   await page.locator('[data-message-actions="a1"] [data-action="fork"]').click();
   await page.waitForURL((url) => url.hash.includes("22222222-2222-4222-8222-000000000001"));

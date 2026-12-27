@@ -1,4 +1,5 @@
 "use client";
+import { taskDecoder } from "./task-wire";
 import type { TaskUpdate } from "./task-types";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -69,12 +70,16 @@ export function useClaudeSync(options: SyncOptions): boolean {
       };
       arm();
       try {
-        const response = await fetch("/api/claude/watch" + (id ? "?id=" + encodeURIComponent(id) : ""), {
-          cache: "no-store",
-          headers: { "x-claude-web": "1" },
-          signal: controller.signal,
-        });
+        const response = await fetch(
+          "/api/claude/watch" + (id ? "?delta=1&id=" + encodeURIComponent(id) : ""),
+          {
+            cache: "no-store",
+            headers: { "x-claude-web": "1" },
+            signal: controller.signal,
+          },
+        );
         if (!response.ok || !response.body) throw Error("Watch unavailable");
+        const decode = taskDecoder();
         const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
         let buffer = "";
         while (!disposed) {
@@ -88,7 +93,7 @@ export function useClaudeSync(options: SyncOptions): boolean {
             const event = JSON.parse(line);
             if (event.tasks && latest.current.id === id) {
               const task = (event as TaskUpdate).tasks.find((t) => t.id === id);
-              latest.current.onTasks(event);
+              latest.current.onTasks(decode(event));
               if ((run && run !== task?.runId) || (task?.ended && (!ended || run !== task.runId))) {
                 dirty = changed = true;
                 deliver();

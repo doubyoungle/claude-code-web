@@ -8,6 +8,8 @@ const { version } = JSON.parse(readFileSync(join(configDir, "package.json"), "ut
 const gfmAutolinkEmailLoader = join(configDir, "lib/gfm-autolink-email-loader.cjs");
 
 const nextConfig: NextConfig = {
+  ...(process.env.CLAUDE_DESKTOP_BUILD === "1" ? { output: "standalone" as const } : {}),
+  devIndicators: false,
   outputFileTracingRoot: configDir,
   // Proxy buffers API bodies. Allow 100 MiB multipart uploads plus framing.
   experimental: { proxyClientMaxBodySize: "128mb" },

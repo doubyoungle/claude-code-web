@@ -9,6 +9,7 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
+import { Resources } from "./Resources";
 import styles from "./Settings.module.css";
 
 const MASK = "••••••••";
@@ -23,7 +24,7 @@ type SettingsView = {
   displayPath: string;
 };
 
-type Props = { onClose: () => void; busy?: boolean };
+type Props = { onClose: () => void; busy?: boolean; cwd?: string; trusted?: boolean };
 
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const PERMISSION_MODES = ["default", "acceptEdits", "plan", "dontAsk", "bypassPermissions", "auto"];
@@ -107,7 +108,9 @@ function fieldError(data: unknown, fallback: string): string {
   return isRecord(data) && typeof data.error === "string" ? data.error : fallback;
 }
 
-export function Settings({ onClose, busy = false }: Props) {
+export function Settings({ onClose, busy = false, cwd = "", trusted = false }: Props) {
+  const [resources, setResources] = useState(false);
+  const [resourceDirty, setResourceDirty] = useState(false);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [view, setView] = useState<SettingsView | null>(null);
   const [draft, setDraft] = useState<JsonObject>({});
@@ -308,14 +311,14 @@ export function Settings({ onClose, busy = false }: Props) {
 
   function requestClose() {
     if (saving) return;
-    if (dirty && !window.confirm("有尚未保存的设置更改，确定关闭吗？")) return;
+    if ((dirty || resourceDirty) && !window.confirm("有尚未保存的设置更改，确定关闭吗？")) return;
     onClose();
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLDialogElement>) {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
       event.preventDefault();
-      if (dirty && !saving && !loading) void save();
+      if (!resources && dirty && !saving && !loading) void save();
     }
   }
 
@@ -356,11 +359,10 @@ export function Settings({ onClose, busy = false }: Props) {
         <div className={styles.boundary} role="note">
           <strong>Claude Code CLI 管理这些配置</strong>
           <p>
-            模型、推理强度、环境变量、权限、Hooks、状态栏与工作流等字段由 Claude Code CLI 读取并执行，Web
-            只读写用户级 <code>settings.json</code>。OAuth 登录状态、
-            <code>~/.claude.json</code>
-            、项目级配置和系统托管策略不在此修改。保存不会热加载到正在运行的任务，对后续启动的 Claude Code
-            进程生效。
+            模型、推理强度、环境变量、权限、Hooks、状态栏与工作流等字段由 Claude Code CLI
+            读取并执行，资源管理可编辑用户级文件并调用 Claude CLI。OAuth
+            登录状态、项目级配置和系统托管策略不在此修改。保存不会热加载到正在运行的任务，对后续启动的 Claude
+            Code 进程生效。
           </p>
         </div>
 
@@ -375,6 +377,31 @@ export function Settings({ onClose, busy = false }: Props) {
               重试
             </button>
           </div>
+        ) : resources ? (
+          <Resources
+            cwd={cwd}
+            trusted={trusted}
+            revision={view.revision}
+            hooks={draft.hooks}
+            dirty={resourceDirty}
+            onDirty={setResourceDirty}
+            onBusy={setSaving}
+            back={() => {
+              setResources(false);
+              setResourceDirty(false);
+              void load();
+            }}
+            applyHooks={(hooks) => {
+              edit((next) => {
+                if (Object.keys(hooks).length) next.hooks = hooks;
+                else delete next.hooks;
+              });
+              setMode("form");
+              setResourceDirty(false);
+              setResources(false);
+              setNotice("Hooks 已应用到草稿，请保存设置。");
+            }}
+          />
         ) : (
           <>
             <div className={styles.tabs} role="tablist" aria-label="设置编辑模式">
@@ -395,6 +422,15 @@ export function Settings({ onClose, busy = false }: Props) {
                 onClick={() => switchMode("json")}
               >
                 完整 JSON
+              </button>
+              <button
+                type="button"
+                className={styles.tab}
+                disabled={saving || dirty}
+                title={dirty ? "请先保存设置" : "MCP、Skills、Plugins、CLAUDE.md、Hooks 与备份"}
+                onClick={() => setResources(true)}
+              >
+                资源管理
               </button>
               <span className={styles.tabHint}>
                 {mode === "form"

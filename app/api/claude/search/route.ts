@@ -14,7 +14,7 @@ export async function GET(request: Request) {
   if (!query.trim() || query.length > 200)
     return Response.json({ error: "请输入 1 至 200 个字符的搜索内容" }, { status: 400 });
   try {
-    const result = await searchClaudeSessions(query, archivedValue === "1");
+    const result = await searchClaudeSessions(query, archivedValue === "1",request.signal);
     if (!result) return Response.json({ error: "搜索内容过长或关键词过多" }, { status: 400 });
     return Response.json(result, { headers: { "Cache-Control": "no-store" } });
   } catch {

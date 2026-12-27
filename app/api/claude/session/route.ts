@@ -1,3 +1,4 @@
+import { searchIndex } from "@/lib/claude-index";
 import { isAbsolute } from "node:path";
 import {
   deleteSession,
@@ -128,6 +129,7 @@ export async function POST(request: Request) {
     if (action === "rename") await renameSession(id, title.trim(), options);
     else {
       await deleteSession(id, options);
+      await searchIndex().remove(id);
       dismiss(id);
       await removeClaudeUiState(id);
     }
