@@ -8,7 +8,10 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
+import { effortLevels as EFFORTS, permissionModes } from "./permission-mode";
+import { WebPreferencesPanel } from "./WebPreferencesPanel";
 import { Resources } from "./Resources";
 import styles from "./Settings.module.css";
 
@@ -24,10 +27,17 @@ type SettingsView = {
   displayPath: string;
 };
 
-type Props = { onClose: () => void; busy?: boolean; cwd?: string; trusted?: boolean };
+type Props = {
+  runtime?: ReactNode;
+  startRuntime?: boolean;
+  onSaved?: () => void;
+  onClose: () => void;
+  busy?: boolean;
+  cwd?: string;
+  trusted?: boolean;
+};
 
-const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
-const PERMISSION_MODES = ["default", "acceptEdits", "plan", "dontAsk", "bypassPermissions", "auto"];
+const PERMISSION_MODES = Object.keys(permissionModes).filter((k) => k !== "strict" && k !== "inherit");
 const HANDLED_FIELDS = new Set(["env", "model", "effortLevel", "language", "outputStyle", "permissions"]);
 
 function isRecord(value: unknown): value is JsonObject {
@@ -108,7 +118,16 @@ function fieldError(data: unknown, fallback: string): string {
   return isRecord(data) && typeof data.error === "string" ? data.error : fallback;
 }
 
-export function Settings({ onClose, busy = false, cwd = "", trusted = false }: Props) {
+export function Settings({
+  startRuntime,
+  runtime,
+  onSaved,
+  onClose,
+  busy = false,
+  cwd = "",
+  trusted = false,
+}: Props) {
+  const [tab, setTab] = useState<"cli" | "web" | "runtime">(startRuntime ? "runtime" : "cli");
   const [resources, setResources] = useState(false);
   const [resourceDirty, setResourceDirty] = useState(false);
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -301,7 +320,8 @@ export function Settings({ onClose, busy = false, cwd = "", trusted = false }: P
       if (!isRecord(data) || !isRecord(data.settings) || typeof data.revision !== "string")
         throw Error("设置接口返回了无效数据");
       acceptView(data as unknown as SettingsView);
-      setNotice("已保存到 ~/.claude/settings.json。仅对之后启动的 Claude Code 进程生效。");
+      onSaved?.();
+      setNotice("已保存到 " + view.displayPath + "。仅对之后启动的 Claude Code 进程生效。");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "保存设置失败");
     } finally {
@@ -318,7 +338,7 @@ export function Settings({ onClose, busy = false, cwd = "", trusted = false }: P
   function onKeyDown(event: KeyboardEvent<HTMLDialogElement>) {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
       event.preventDefault();
-      if (!resources && dirty && !saving && !loading) void save();
+      if (tab === "cli" && !resources && dirty && !saving && !loading) void save();
     }
   }
 
@@ -341,8 +361,18 @@ export function Settings({ onClose, busy = false, cwd = "", trusted = false }: P
           <div>
             <h2 id="claude-settings-title">Claude Code 设置</h2>
             <p className={styles.subtitle}>
-              编辑 <code>~/.claude/settings.json</code>
-              {view ? <span className={styles.fileBadge}>{view.exists ? "已存在" : "尚未创建"}</span> : null}
+              {tab === "web" ? (
+                "仅保存在当前浏览器，修改立即生效。"
+              ) : tab === "runtime" ? (
+                "查看 Claude Code 运行环境"
+              ) : (
+                <>
+                  编辑 <code>{view?.displayPath || "用户 settings.json"}</code>
+                  {view ? (
+                    <span className={styles.fileBadge}>{view.exists ? "已存在" : "尚未创建"}</span>
+                  ) : null}
+                </>
+              )}
             </p>
           </div>
           <button
@@ -356,17 +386,83 @@ export function Settings({ onClose, busy = false, cwd = "", trusted = false }: P
           </button>
         </header>
 
-        <div className={styles.boundary} role="note">
-          <strong>Claude Code CLI 管理这些配置</strong>
-          <p>
-            模型、推理强度、环境变量、权限、Hooks、状态栏与工作流等字段由 Claude Code CLI
-            读取并执行，资源管理可编辑用户级文件并调用 Claude CLI。OAuth
-            登录状态、项目级配置和系统托管策略不在此修改。保存不会热加载到正在运行的任务，对后续启动的 Claude
-            Code 进程生效。
-          </p>
-        </div>
+        {tab === "cli" && (
+          <div className={styles.boundary} role="note">
+            <strong>Claude Code CLI 管理这些配置</strong>
+            <p>
+              模型、推理强度、环境变量、权限、Hooks、状态栏与工作流等字段由 Claude Code CLI
+              读取并执行，资源管理可编辑用户级文件并调用 Claude CLI。OAuth
+              登录状态和系统托管策略不在此修改。保存不会热加载到正在运行的任务，对后续启动的 Claude Code
+              进程生效。
+            </p>
+          </div>
+        )}
+        {!resources && (
+          <div className={styles.tabs} role="tablist" aria-label="设置编辑模式">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "cli" && mode === "form"}
+              className={tab === "cli" && mode === "form" ? styles.tabActive : styles.tab}
+              onClick={() => {
+                setTab("cli");
+                if (view) switchMode("form");
+              }}
+            >
+              常用设置
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "cli" && mode === "json"}
+              className={tab === "cli" && mode === "json" ? styles.tabActive : styles.tab}
+              onClick={() => {
+                setTab("cli");
+                if (view) switchMode("json");
+              }}
+            >
+              完整 JSON
+            </button>
+            <button
+              type="button"
+              className={styles.tab}
+              disabled={!view || loading || saving || dirty}
+              title={dirty ? "请先保存设置" : "MCP、Skills、Plugins、CLAUDE.md、Hooks 与备份"}
+              onClick={() => {
+                setTab("cli");
+                setResources(true);
+              }}
+            >
+              资源管理
+            </button>
 
-        {loading ? (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "web"}
+              className={tab === "web" ? styles.tabActive : styles.tab}
+              onClick={() => setTab("web")}
+            >
+              Web 偏好
+            </button>
+            {runtime && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === "runtime"}
+                className={tab === "runtime" ? styles.tabActive : styles.tab}
+                onClick={() => setTab("runtime")}
+              >
+                运行诊断
+              </button>
+            )}
+          </div>
+        )}
+        {tab === "web" ? (
+          <WebPreferencesPanel />
+        ) : tab === "runtime" ? (
+          <div className={styles.body}>{runtime}</div>
+        ) : loading ? (
           <div className={styles.center} role="status">
             正在读取本机 Claude Code 设置…
           </div>
@@ -389,6 +485,7 @@ export function Settings({ onClose, busy = false, cwd = "", trusted = false }: P
             back={() => {
               setResources(false);
               setResourceDirty(false);
+              onSaved?.();
               void load();
             }}
             applyHooks={(hooks) => {
@@ -404,41 +501,6 @@ export function Settings({ onClose, busy = false, cwd = "", trusted = false }: P
           />
         ) : (
           <>
-            <div className={styles.tabs} role="tablist" aria-label="设置编辑模式">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mode === "form"}
-                className={mode === "form" ? styles.tabActive : styles.tab}
-                onClick={() => switchMode("form")}
-              >
-                常用设置
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mode === "json"}
-                className={mode === "json" ? styles.tabActive : styles.tab}
-                onClick={() => switchMode("json")}
-              >
-                完整 JSON
-              </button>
-              <button
-                type="button"
-                className={styles.tab}
-                disabled={saving || dirty}
-                title={dirty ? "请先保存设置" : "MCP、Skills、Plugins、CLAUDE.md、Hooks 与备份"}
-                onClick={() => setResources(true)}
-              >
-                资源管理
-              </button>
-              <span className={styles.tabHint}>
-                {mode === "form"
-                  ? "覆盖常用字段，其余字段可用完整 JSON 编辑"
-                  : "直接查看全部字段；密钥位置仅显示掩码"}
-              </span>
-            </div>
-
             <div className={styles.body}>
               {secretFields.length > 0 && (
                 <div className={styles.maskedNote}>

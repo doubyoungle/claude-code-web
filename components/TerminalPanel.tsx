@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useWebPreferences } from "@/app/claude/web-preferences";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import { terminalFontSize, useChatAppearance } from "@/hooks/useChatAppearance";
@@ -55,7 +56,11 @@ export function TerminalPanel({ tab, active, onNew, onRestart, onClosed, onClose
   const theme = useTerminalTheme();
   const themeRef = useRef(theme);
   themeRef.current = theme;
-  const fontSize = terminalFontSize(useChatAppearance().fontSize);
+  const prefs = useWebPreferences();
+  const chat = useChatAppearance();
+  const fontSize = prefs.terminalFontSize || terminalFontSize(chat.fontSize);
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
   const fontSizeRef = useRef(fontSize);
   fontSizeRef.current = fontSize;
   const refitRef = useRef<() => void>(() => {});
@@ -111,11 +116,11 @@ export function TerminalPanel({ tab, active, onNew, onRestart, onClosed, onClose
       };
     };
     const terminal = new Terminal({
-      cursorBlink: true,
+      cursorBlink: prefsRef.current.terminalCursorBlink,
       ...readTerminalFont(),
       fontSize: fontSizeRef.current,
       lineHeight: 1.25,
-      scrollback: 8000,
+      scrollback: prefsRef.current.terminalScrollback,
       // Off on purpose: xterm's screen-reader mode drops text an IME commits as
       // `insertText` (xtermjs/xterm.js#3679), and that is how a Chinese IME types its
       // punctuation; characters that go through a composition arrive either way.
@@ -274,6 +279,13 @@ export function TerminalPanel({ tab, active, onNew, onRestart, onClosed, onClose
     terminal.options.fontSize = fontSize;
     refitRef.current();
   }, [fontSize]);
+
+  useEffect(() => {
+    const term = terminalRef.current;
+    if (!term) return;
+    term.options.cursorBlink = prefs.terminalCursorBlink;
+    term.options.scrollback = prefs.terminalScrollback;
+  }, [prefs.terminalCursorBlink, prefs.terminalScrollback]);
 
   useEffect(() => {
     if (active && shouldAutofocusTerminal()) terminalRef.current?.focus();

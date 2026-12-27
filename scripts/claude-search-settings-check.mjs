@@ -223,6 +223,38 @@ try {
   await toggle.click();
   assert.equal(await toggle.getAttribute("aria-expanded"), "false");
 
+
+  // Web preferences apply to the current transcript without saving Claude configuration.
+  const settingsButton = page.getByRole("button", { name: "设置", exact: true });
+  await settingsButton.click();
+  const webDialog = page.locator("dialog[open]");
+  await webDialog.getByRole("tab", { name: "Web 偏好" }).click();
+  const groupThreshold = webDialog.getByLabel("连续调用自动折叠");
+  await webDialog.getByLabel("失败或被拒绝的调用始终单独显示").check();
+  await page.locator('[data-tool-group="9"]').waitFor();
+  await page.locator('[data-claude-status="error"]').waitFor();
+  await groupThreshold.selectOption("0");
+  assert.equal(await page.locator("[data-tool-group]").count(), 0);
+  assert.equal(await page.locator("[data-claude-status]").count(), 11);
+  await webDialog.getByLabel("显示对话导航与快速跳转").uncheck();
+  await page.locator('[data-rail="false"]').waitFor();
+  await webDialog.getByLabel("发送快捷键").selectOption("ctrlEnter");
+  await webDialog.getByLabel("终端字号").selectOption("18");
+  await webDialog.getByRole("button", { name: "关闭设置" }).click();
+  assert.equal(settingsPost, null);
+  assert.equal(await page.evaluate(() => localStorage.getItem("claude-enter-send-mode")), "ctrlEnter");
+  await settingsButton.click();
+  await webDialog.getByRole("tab", { name: "Web 偏好" }).click();
+  assert.equal(await groupThreshold.inputValue(), "0");
+  assert.equal(await webDialog.getByLabel("终端字号").inputValue(), "18");
+  page.once("dialog", (dialog) => dialog.accept());
+  await webDialog.getByRole("button", { name: "恢复 Web 默认偏好" }).click();
+  await toggle.waitFor();
+  await page.locator('[data-rail="true"]').waitFor();
+  await webDialog.getByRole("button", { name: "关闭设置" }).click();
+  assert.equal(settingsPost, null);
+  console.log("Browser preferences, grouping, navigation, shortcut and reset passed");
+
   const search = page.getByLabel("搜索会话", { exact: true });
   await search.fill("needle");
   const results = page.locator('section[aria-label="全文搜索结果"]');
@@ -277,6 +309,11 @@ try {
   assert.equal(await tokenInput.inputValue(), MASK);
   assert.equal(await tokenInput.getAttribute("type"), "password");
   await modelInput.fill("opus");
+  await dialog.getByRole("tab", { name: "Web 偏好" }).click();
+  await page.keyboard.press("Control+s");
+  assert.equal(settingsPost, null);
+  await dialog.getByRole("tab", { name: "常用设置" }).click();
+  assert.equal(await modelInput.inputValue(), "opus");
 
   await dialog.getByRole("tab", { name: "完整 JSON", exact: true }).click();
   const raw = dialog.getByLabel("设置 JSON", { exact: true });

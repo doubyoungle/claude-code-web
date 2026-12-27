@@ -1,10 +1,10 @@
 import { query } from "@anthropic-ai/claude-agent-sdk";
-import { execFileSync } from "node:child_process";
+import { claudeExecutable } from "../../../../lib/claude-env.mjs";
 
 // An empty input stream only performs the SDK handshake. No user prompt,
 // model turn, persisted session, hooks or MCP servers are needed for discovery.
 export async function commandCatalog(cwd: string, env: NodeJS.ProcessEnv) {
-  const executable = execFileSync("which", ["claude"], { encoding: "utf8", timeout: 3000 }).trim();
+  const executable = claudeExecutable();
   const abortController = new AbortController();
   const timer = setTimeout(() => abortController.abort(), 10000);
   let run: ReturnType<typeof query> | undefined;

@@ -72,3 +72,18 @@ npm run test:browser
 ## 许可证与来源
 
 本项目保留原 pi-web 的 MIT 许可证与署名。界面与通用工作区能力源自 pi-web；Claude Code 集成、会话操作、检查点、任务与子代理运行时为本项目独立实现。详见 [NOTICE.md](NOTICE.md)。
+
+### 会话与运行配置
+
+默认沿用用户 settings.json 中的网关和令牌。应用不会把认证配置复制到浏览器。只有需要切换运行环境时，才在启动进程中设置以下变量。
+
+| 变量 | 默认行为 | 其他选择 |
+| --- | --- | --- |
+| CLAUDE_WEB_AUTH | gateway，使用 ANTHROPIC_BASE_URL 和 ANTHROPIC_AUTH_TOKEN | native 交给 CLI 处理，apiKey 使用用户配置的 API Key。切换可能改变计费来源 |
+| CLAUDE_CONFIG_DIR | ~/.claude | 指定配置及会话目录的绝对路径 |
+| CLAUDE_WEB_CLI | 从 PATH 查找 claude | 指定 Claude Code 可执行文件的绝对路径 |
+
+- 运行环境页展示配置来源、冲突提示和最近任务实际使用的模型、权限和工具。当前页面按会话记住选项。切换会话、分支重放和撤销信任时不会传递跳过权限检查的确认。
+- 信任项目后可以选择编程、只读、CLI 原生或自定义工具。计划模式限制为只读工具。自定义和只读预设不加载 MCP。CLI Hooks 仍可能执行命令。
+- Web 偏好只保存在浏览器内。模型能力由 CLI 在项目受信任后提供，探测失败时使用本地候选列表。页面获得焦点、保存设置或前台轮询时刷新运行信息，已启动的任务保持原配置。
+- 输入 /auto-compact 会执行 /autocompact。历史回放对 SDK 过滤的本地命令输出按分支补读。无法验证会话日志路径时仅显示 SDK 返回的记录。JSON 导出保留原始记录，Markdown 导出使用整理后的文本。

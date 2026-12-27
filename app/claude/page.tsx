@@ -1,5 +1,5 @@
 "use client";
-import { permissionModes, modeFields, validMode, type Mode } from "./permission-mode";
+import { permissionModes, turnFields, type Tools, validMode, type Mode } from "./permission-mode";
 
 import {
   useLayoutEffect,
@@ -13,6 +13,7 @@ import {
 import { Panels } from "./Panels";
 import { ComposerTools, useMentions } from "./ComposerTools";
 import { SessionActions, type SessionUiAction } from "./SessionActions";
+import { Runtime, useRuntime, availableLevels } from "./Runtime";
 import { Settings } from "./Settings";
 import { useAttachments, MessageAttachments } from "./Attachments";
 import { useSlashCommands } from "./SlashCommands";
@@ -30,6 +31,8 @@ import { MessageView } from "@/components/MessageView";
 import { ChatMinimap, useMessageRefs } from "@/components/ChatMinimap";
 import { MobileMinimap } from "@/components/MobileMinimap";
 import { DirectoryPicker } from "@/components/DirectoryPicker";
+import { useFontPreferences } from "@/hooks/useFontPreferences";
+import { useWebPreferences } from "./web-preferences";
 import { useChatAppearance } from "@/hooks/useChatAppearance";
 import { useEnterSendMode } from "@/hooks/useEnterSendMode";
 import { useIsMobile } from "@/hooks/useIsMobile";
@@ -223,6 +226,8 @@ export default function ClaudePage() {
 function Workspace() {
   useViewportHeight();
   const mobile = useIsMobile();
+  useFontPreferences();
+  const prefs = useWebPreferences();
   const appearance = useChatAppearance();
   const sendMode = useEnterSendMode();
   const sidebarWidth = useRef(260);
@@ -247,7 +252,53 @@ function Workspace() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("");
-  const [permission, setPermission] = useState<Mode>("strict");
+  const [trustedPath, setTrustedPath] = useState<string>();
+  const trusted = !!cwd && trustedPath === cwd;
+  const runtime = useRuntime(cwd, trusted, refreshKey);
+  const [explicit, setPermission] = useState<Mode | null>(null);
+  const permission =
+    explicit ??
+    (runtime?.sources.mode && runtime.mode && runtime.mode !== "bypassPermissions"
+      ? "inherit"
+      : (catalog?.defaultPermission ?? "strict"));
+  const [tools, setTools] = useState<Tools>("coding");
+  const choices = useRef(
+    new Map<string, { model: string; effort: string; mode: Mode | null; tools: Tools }>(),
+  );
+  function switchChoices(next: string) {
+    if (id)
+      choices.current.set(id, {
+        model,
+        effort,
+        mode: explicit === "bypassPermissions" ? null : explicit,
+        tools,
+      });
+    const saved = choices.current.get(next);
+    setModel(saved?.model ?? "");
+    setEffort(saved?.effort ?? "");
+    setTools(saved?.tools ?? "coding");
+    setPermission(saved?.mode ?? null);
+    beforePlan.current = "strict";
+  }
+  const levels = availableLevels(runtime, model);
+  const modelCatalog = {
+    ...catalog,
+    models: [
+      ...new Set([
+        ...(runtime?.models.map((m) => m.value) ?? []),
+        ...(catalog?.models ?? []),
+        runtime?.model ?? "",
+      ]),
+    ].filter(Boolean),
+    defaultModel: runtime?.model ?? catalog?.defaultModel,
+    defaultEffort: runtime?.effort ?? catalog?.defaultEffort,
+    levels,
+  };
+  function chooseModel(value: string) {
+    setModel(value);
+    if (effort && !availableLevels(runtime, value).some((l) => l === effort)) setEffort("");
+  }
+
   const plan = permission === "plan";
   const beforePlan = useRef<Mode>("strict");
   function setPlan(enabled: boolean) {
@@ -277,6 +328,7 @@ function Workspace() {
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState("");
   const [located, setLocated] = useState("");
+  const [startRuntime, setStartRuntime] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [sidebar, setSidebar] = useState<boolean>();
   const [error, setError] = useState("");
@@ -285,11 +337,9 @@ function Workspace() {
   const [copied, setCopied] = useState(false);
   const [legacyApproval, setApproval] = useState<ClaudeApproval | null>(null);
   const [showTrust, setShowTrust] = useState(false);
-  const [trustedPath, setTrustedPath] = useState<string>();
   const [picker, setPicker] = useState(false);
   const [away, setAway] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const trusted = !!cwd && trustedPath === cwd;
   const drafts = useRef(new Map<string, string>());
   const draftKey = id || "new:" + cwd;
   const abort = useRef<AbortController | null>(null);
@@ -300,6 +350,9 @@ function Workspace() {
   const searchField = useRef<HTMLInputElement>(null);
   const [tasks, setTasks] = useState<TaskInfo[]>([]);
   const [live, setLive] = useState<TaskSnapshot>();
+  const visibleTasks = tasks
+    .filter((t) => !t.ended)
+    .concat(tasks.filter((t) => t.ended).slice(0, prefs.recentTasks));
   const [tasksOpen, setTasksOpen] = useState(false);
   const [deferred, setDeferred] = useState("");
   const [planRequested, setPlanRequested] = useState(false);
@@ -327,7 +380,7 @@ function Workspace() {
   }, [rows, anchors]);
   const messageRefs = useMessageRefs(navigation.count);
   const hasTurns = anchors.includes(true);
-  const minimap = !mobile && hasTurns;
+  const minimap = prefs.navigation && !mobile && hasTurns;
   const [directoryOpen, setDirectoryOpen] = useState(false);
   const navigationProps = {
     messages: rows,
@@ -454,8 +507,9 @@ function Workspace() {
         .then((response) => response.json())
         .then((data: { matches?: SearchResult[]; truncated?: boolean }) => {
           if (controller.signal.aborted) return;
-          setSearchResults(Array.isArray(data.matches) ? data.matches : []);
-          setSearchTruncated(data.truncated === true);
+          const matches = Array.isArray(data.matches) ? data.matches : [];
+          setSearchResults(matches.slice(0, prefs.searchLimit));
+          setSearchTruncated(data.truncated === true || matches.length > prefs.searchLimit);
         })
         .catch((reason: Error) => {
           if (controller.signal.aborted) return;
@@ -466,12 +520,12 @@ function Workspace() {
         .finally(() => {
           if (!controller.signal.aborted) setSearching(false);
         });
-    }, 220);
+    }, prefs.searchDelay);
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [search, showArchived, archived, refreshKey]);
+  }, [search, showArchived, archived, refreshKey, prefs.searchDelay, prefs.searchLimit]);
 
   useEffect(() => {
     if (!located) return;
@@ -560,7 +614,7 @@ function Workspace() {
           }
           break;
         case "model":
-          if (args) setModel(args === "default" ? "" : args);
+          if (args) chooseModel(args === "default" ? "" : args);
           else document.querySelector<HTMLElement>('[aria-label="模型"]')?.click();
           break;
         case "effort": {
@@ -591,6 +645,7 @@ function Workspace() {
           (t, i) =>
             t.runId === update.tasks[i].runId &&
             t.status === update.tasks[i].status &&
+            JSON.stringify(t.actual) === JSON.stringify(update.tasks[i].actual) &&
             t.error === update.tasks[i].error,
         )
           ? prev
@@ -679,11 +734,10 @@ function Workspace() {
       } else if (!nextId) setDraft("");
       if (nextId !== id || !nextId) {
         beforePlan.current = "strict";
-        setPermission(catalog?.defaultPermission ?? "strict");
+        switchChoices(nextId);
       }
       if (path !== cwd) {
         setTrustedPath(undefined);
-        setPlan(false);
         setActivePanel(null);
       }
       setHistoryOpen(false);
@@ -721,6 +775,10 @@ function Workspace() {
     if (attachments.loading || busy || abort.current || !prompt || !cwd || !catalog || picker || showTrust)
       return;
     if (slash.handleSubmit(prompt)) return;
+    if (effort && !levels.some((l) => l === effort)) {
+      setError("当前模型不支持该 Effort，请重新选择");
+      return;
+    }
     const ctrl = new AbortController();
     abort.current = ctrl;
     setRunning(true);
@@ -744,11 +802,7 @@ function Workspace() {
           id: id || undefined,
           cwd,
           prompt,
-          trusted,
-          model: model || undefined,
-          effort: effort || undefined,
-          ...(trusted && !plan ? modeFields(permission) : {}),
-          plan: (trusted && plan) || undefined,
+          ...turnFields(trusted, model, effort, permission, tools, { id, cwd }),
         }),
       });
       if (res.status === 202) {
@@ -839,6 +893,7 @@ function Workspace() {
     () => ({
       onTask: (task: TaskInfo) => {
         latestActions.current.adoptTask(task);
+        setPermission((p) => (p === "bypassPermissions" ? null : p));
         setMessages([]);
       },
       onRestored: () => setRefreshKey((value) => value + 1),
@@ -900,7 +955,7 @@ function Workspace() {
             model={model}
             effort={effort}
             permission={permission}
-            plan={plan}
+            tools={tools}
             {...actions}
           />
         )}
@@ -914,9 +969,17 @@ function Workspace() {
     const anchors = getTurnAnchors(indices);
     let count = 0;
     const refs = indices.map((row, i) => (hasTurnRef(row, anchors[i]) ? count++ : -1));
-    return renderToolGroups(baseMessages, makeRowRenderer(baseMessages, refs, undefined), located, id);
+    return renderToolGroups(
+      baseMessages,
+      makeRowRenderer(baseMessages, refs, undefined),
+      located,
+      id,
+      0,
+      prefs,
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
+    prefs,
     persistedRows,
     baseMessages,
     id,
@@ -925,7 +988,7 @@ function Workspace() {
     trusted,
     model,
     effort,
-    plan,
+    tools,
     permission,
     located,
     running,
@@ -973,7 +1036,7 @@ function Workspace() {
             if (accepted) {
               setTrustedPath(cwd);
               beforePlan.current = "strict";
-              setPermission(planRequested ? "plan" : (catalog?.defaultPermission ?? "strict"));
+              if (planRequested) setPermission("plan");
             }
             setPlanRequested(false);
             setShowTrust(false);
@@ -987,14 +1050,42 @@ function Workspace() {
           onSelect={(path) => {
             setCwd(path);
             setActivePanel(null);
-            setPlan(false);
+            switchChoices("");
             setTrustedPath(undefined);
             setPicker(false);
           }}
         />
       )}
       {settingsOpen && (
-        <Settings cwd={cwd} trusted={trusted} onClose={() => setSettingsOpen(false)} busy={busy} />
+        <Settings
+          startRuntime={startRuntime}
+          onSaved={() => {
+            setRefreshKey((v) => v + 1);
+            void refresh().catch((e) => setError(e.message));
+          }}
+          runtime={
+            <Runtime
+              data={runtime}
+              actual={selected?.actual}
+              busy={busy}
+              tools={tools}
+              onTools={setTools}
+              overrides={[
+                model,
+                effort,
+                trusted ? permission : "未启用工具",
+                trusted ? (Array.isArray(tools) ? "自定义" : tools) : "",
+              ]}
+            />
+          }
+          cwd={cwd}
+          trusted={trusted}
+          onClose={() => {
+            setSettingsOpen(false);
+            setStartRuntime(false);
+          }}
+          busy={busy}
+        />
       )}
       <aside className={"session-sidebar " + styles.sidebar}>
         <div className="sidebar-header">
@@ -1073,8 +1164,8 @@ function Workspace() {
           </button>
           {tasksOpen && (
             <section>
-              {!tasks.length && "暂无任务"}
-              {tasks.map((t) => (
+              {!visibleTasks.length && "暂无任务"}
+              {visibleTasks.map((t) => (
                 <div key={t.runId}>
                   <button
                     disabled={navigating}
@@ -1253,7 +1344,7 @@ function Workspace() {
           <span className={styles.brand} title={cwd}>
             {current?.summary || (id ? "Claude Code" : "新会话")}
           </span>
-          {mobile && (
+          {mobile && prefs.navigation && (
             <button
               className="sidebar-search-toggle"
               aria-label="打开对话目录"
@@ -1393,7 +1484,8 @@ function Workspace() {
             )}
             <div className={"chat-transcript " + styles.column}>
               {historyElements}
-              {snapshot && renderToolGroups(snapshot.turn, renderRow, located, id, baseMessages.length)}
+              {snapshot &&
+                renderToolGroups(snapshot.turn, renderRow, located, id, baseMessages.length, prefs)}
               {selected?.error && <div role="alert">{selected.error}</div>}
               {busy && (
                 <div className={styles.status}>
@@ -1414,7 +1506,7 @@ function Workspace() {
               <ChatMinimap key={id} {...navigationProps} />
             </div>
           )}
-          {mobile && (
+          {mobile && prefs.navigation && (
             <MobileMinimap
               {...navigationProps}
               open={directoryOpen}
@@ -1459,7 +1551,7 @@ function Workspace() {
                   readOnly={!!id || busy || !!activePanel}
                   onChange={(e) => {
                     setCwd(e.target.value);
-                    setPlan(false);
+                    switchChoices("");
                     setTrustedPath(undefined);
                   }}
                 />
@@ -1557,14 +1649,14 @@ function Workspace() {
                 )}
               </form>
               <ComposerTools
-                catalog={catalog}
+                catalog={modelCatalog}
                 usage={usage}
                 model={model}
                 effort={effort}
                 trusted={trusted}
                 busy={busy}
                 plan={trusted && plan}
-                onModel={setModel}
+                onModel={chooseModel}
                 onEffort={setEffort}
                 onPlan={setPlan}
               />
@@ -1575,7 +1667,7 @@ function Workspace() {
                   aria-pressed={trusted}
                   onClick={() => {
                     if (trusted) {
-                      setPlan(false);
+                      setPermission(null);
                       setTrustedPath(undefined);
                     } else setShowTrust(true);
                   }}
@@ -1583,6 +1675,25 @@ function Workspace() {
                 >
                   <TerminalIcon size={14} /> {trusted ? "已启用工具" : "启用工具"}
                 </button>
+                {trusted && (
+                  <select
+                    className={styles.permission}
+                    aria-label="工具预设"
+                    disabled={busy || plan}
+                    value={plan ? "readonly" : Array.isArray(tools) ? "custom" : tools}
+                    onChange={(e) => {
+                      if (e.target.value === "custom") {
+                        setStartRuntime(true);
+                        setSettingsOpen(true);
+                      } else setTools(e.target.value as Tools);
+                    }}
+                  >
+                    <option value="coding">编程工具</option>
+                    <option value="readonly">只读工具</option>
+                    <option value="native">CLI 原生工具</option>
+                    <option value="custom">自定义工具</option>
+                  </select>
+                )}
                 {trusted ? (
                   <select
                     className={styles.permission}

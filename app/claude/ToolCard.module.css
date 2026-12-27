@@ -212,3 +212,11 @@
   font-size: 12px;
   color: var(--text-muted);
 }
+
+.more {
+  color: var(--accent);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  font-size: inherit;
+}

@@ -1,5 +1,5 @@
 import { getSessionInfo, getSessionMessages, query } from "@anthropic-ai/claude-agent-sdk";
-import { execFileSync } from "node:child_process";
+import { claudeExecutable } from "../../../../lib/claude-env.mjs";
 import { createHash } from "node:crypto";
 import { isAbsolute, resolve } from "node:path";
 import { lstat } from "node:fs/promises";
@@ -130,10 +130,7 @@ export async function POST(request: Request) {
         settings: { disableAllHooks: true },
         settingsDelivery: "initialize",
         permissionMode: "dontAsk",
-        pathToClaudeCodeExecutable: execFileSync("which", ["claude"], {
-          encoding: "utf8",
-          timeout: 3000,
-        }).trim(),
+        pathToClaudeCodeExecutable: claudeExecutable(),
         abortController,
       },
     });

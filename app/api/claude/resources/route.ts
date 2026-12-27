@@ -1,3 +1,4 @@
+import { cwdAccessRefusal } from "@/lib/file-access";
 import { allowed } from "../access";
 import { resource } from "@/lib/claude-resources";
 import { ClaudeSettingsError } from "@/lib/claude-settings";
@@ -8,7 +9,12 @@ export async function POST(req: Request) {
     const raw = await req.text();
     if (Buffer.byteLength(raw) > 3 * 1024 * 1024)
       return Response.json({ error: "请求过大" }, { status: 413 });
-    return Response.json(await resource(JSON.parse(raw)), { headers: { "Cache-Control": "no-store" } });
+    const args = JSON.parse(raw);
+    if (args.trusted === true && args.cwd) {
+      const denied = await cwdAccessRefusal(args.cwd);
+      if (denied) return denied;
+    }
+    return Response.json(await resource(args), { headers: { "Cache-Control": "no-store" } });
   } catch (e) {
     return Response.json(
       { error: e instanceof ClaudeSettingsError ? e.message : "操作失败，请检查资源和文件格式" },

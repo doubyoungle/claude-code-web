@@ -1,3 +1,4 @@
+import { commandDisplay } from "../../../lib/claude-command.mjs";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { ClaudeAttachment, ClaudeTool, Message } from "@/app/claude/types";
 import { images, maxFiles, maxTotal, maxText } from "../../claude/attachment-content.mjs";
@@ -480,7 +481,16 @@ export class Transcript {
     if (parent && !isAgent(this.tools.get(parent)?.tool)) return;
     const original = (message as { content?: unknown })?.content;
     const raw = !parent && role === "user" ? this.cleanContent(original) : original;
-    if (!parent && typeof raw === "string" && raw) this.messages.push({ role, text: raw, ...identity });
+    const pushText = (value: string) => {
+      const display = role === "user" ? commandDisplay(value) : { role, text: value };
+      if (display.text)
+        this.messages.push({
+          role: display.role === "user" ? "user" : "assistant",
+          text: display.text,
+          ...identity,
+        });
+    };
+    if (!parent && typeof raw === "string" && raw) pushText(raw);
     if (!Array.isArray(raw) || !raw.length) return;
     let content = raw;
     if (role === "user" && content.length > 1) {
@@ -525,7 +535,7 @@ export class Transcript {
     }
     for (const block of content) {
       if (!parent && !fileBlocks && block?.type === "text" && typeof block.text === "string" && block.text) {
-        this.messages.push({ role, text: block.text, ...identity });
+        pushText(block.text);
       } else if (block?.type === "tool_use" && typeof block.id === "string" && !this.tools.has(block.id)) {
         if (parent) this.parents.set(block.id, parent);
         this.update(

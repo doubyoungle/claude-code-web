@@ -36,7 +36,7 @@ export function attachmentPrompt(
   files: ClaudeAttachment[],
   sessionId?: string,
 ): string | AsyncIterable<SDKUserMessage> {
-  if (!files.length) return prompt;
+  if (!files.length) return prompt.replace(/^\/auto-compact(?=\s|$)/, "/autocompact");
   async function* input(): AsyncGenerator<SDKUserMessage> {
     const content: Exclude<SDKUserMessage["message"]["content"], string> = [];
     for (const { name, mimeType, data } of files) {

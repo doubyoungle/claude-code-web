@@ -50,6 +50,8 @@ export function publish(job: Job, event: TaskEvent) {
   const { live, info } = job;
   if (job.controller.signal.aborted || currentJob(info.id) !== job) return;
   const old = info.status;
+  if (event.mode || event.model)
+    info.actual = { model: event.model, mode: event.mode, tools: event.tools, mcp: event.mcp };
   if (event.error) info.error = event.error;
   if (event.approval !== undefined) {
     live.approval = event.approval;
@@ -66,7 +68,7 @@ export function publish(job: Job, event: TaskEvent) {
     if (last && !last.tool) live.turn[live.turn.length - 1] = { ...last, text: last.text + event.delta };
     else live.turn.push({ role: "assistant", text: event.delta });
   }
-  notify(info.id, old !== info.status);
+  notify(info.id, !!event.mode || old !== info.status);
 }
 export function stopJob(id: string, runId: string) {
   const job = currentJob(id);

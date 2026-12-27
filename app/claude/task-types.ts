@@ -6,6 +6,7 @@ export type TaskInfo = {
   runId: string;
   cwd: string;
   summary: string;
+  actual?: { model?: string; mode?: string; tools?: string[]; mcp?: string[] };
   status: TaskStatus;
   started: number;
   ended?: number;
@@ -22,6 +23,8 @@ export type TaskUpdate = { tasks: TaskInfo[]; live?: TaskSnapshot };
 export type TaskEvent = {
   id?: string;
   cwd?: string;
+  tools?: string[];
+  mcp?: string[];
   mode?: string;
   model?: string;
   tool?: ClaudeTool;

@@ -80,7 +80,7 @@ export function createPermissions(
     if (
       event.hook_event_name !== "PreToolUse" ||
       (!event.tool_name.startsWith("mcp__") &&
-        (mode !== "strict" || !["Bash", "Write", "Edit"].includes(event.tool_name)))
+        (mode !== "strict" || !["Bash", "Write", "Edit", "NotebookEdit"].includes(event.tool_name)))
     )
       return {};
     const tool: ClaudeTool = {
@@ -123,7 +123,7 @@ export function createPermissions(
     hooks: {
       PreToolUse: [
         {
-          matcher: mode !== "strict" ? "^mcp__.*$" : "^(Bash|Write|Edit|mcp__.*)$",
+          matcher: mode !== "strict" ? "^mcp__.*$" : "^(Bash|Write|Edit|NotebookEdit|mcp__.*)$",
           hooks: [preflight],
           timeout: 310,
           onFailure: "block" as const,

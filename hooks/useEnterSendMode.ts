@@ -24,7 +24,9 @@ export function effectiveEnterSendMode(stored: EnterSendChoice, isMobile: boolea
   return isMobile ? "ctrlEnter" : "enter";
 }
 
-export function setEnterSendMode(next: EnterSendMode): void {
+export const useEnterSendChoice = choice.use;
+
+export function setEnterSendMode(next: EnterSendChoice): void {
   choice.set(next);
 }
 

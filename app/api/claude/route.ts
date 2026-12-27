@@ -1,4 +1,6 @@
-import { validMode } from "@/app/claude/permission-mode";
+import { commandHistory } from "@/lib/claude-history";
+import { commandText, localOutput } from "@/lib/claude-command.mjs";
+import { validMode, resolveTools } from "@/app/claude/permission-mode";
 import { homedir } from "node:os";
 import { approvedServers } from "@/lib/claude-resources";
 import { randomUUID } from "node:crypto";
@@ -9,9 +11,16 @@ import { isEffort, isModel, messageUsage, modelSettings } from "./options";
 import { allowed } from "./access";
 import { registry, createPermissions } from "./permissions";
 import { Transcript } from "./messages";
-import { claudeEnvironment } from "@/lib/claude-env.mjs";
+import { claudeEnvironment, claudeExecutable as cli } from "@/lib/claude-env.mjs";
 import { getClaudeUiState } from "@/lib/claude-ui-state";
-import { getSessionInfo, getSessionMessages, listSessions, query } from "@anthropic-ai/claude-agent-sdk";
+import {
+  resolveSettings,
+  filterEscalatingDefaultMode,
+  getSessionInfo,
+  getSessionMessages,
+  listSessions,
+  query,
+} from "@anthropic-ai/claude-agent-sdk";
 import { execFileSync } from "node:child_process";
 import { isAbsolute } from "node:path";
 import { stat, realpath } from "node:fs/promises";
@@ -29,12 +38,7 @@ const json = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 const failure = (error: string, status = 400) => json({ error }, status);
 let versionCache: { until: number; value: string } | undefined;
-function cli() {
-  return execFileSync("which", ["claude"], {
-    encoding: "utf8",
-    timeout: 3000,
-  }).trim();
-}
+
 async function valid(id: string, cwd: string) {
   return (
     /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id) &&
@@ -52,7 +56,7 @@ export async function GET(req: Request) {
       const job = currentJob(id);
       if (job && job.info.cwd === cwd) return json({ messages: job.base, usage: job.live.usage });
       if (!(await valid(id, cwd))) return failure("找不到此项目的会话", 404);
-      const history = await getSessionMessages(id, { dir: cwd });
+      const history = await commandHistory(id, cwd);
       const transcript = new Transcript();
       let usage;
       for (const m of history) {
@@ -68,7 +72,7 @@ export async function GET(req: Request) {
       .map(({ sessionId, cwd, summary, lastModified }) => ({
         sessionId,
         cwd,
-        summary,
+        summary: commandText(summary),
         lastModified,
       }));
     if (!versionCache || versionCache.until < Date.now()) {
@@ -100,8 +104,9 @@ export async function POST(req: Request) {
       model,
       effort,
       plan: requestedPlan,
-      permissionMode: mode = "strict",
+      permissionMode: requestedMode = "strict",
       confirmBypass,
+      toolPreset,
       attachments,
     } = await req.json();
     let files;
@@ -113,10 +118,15 @@ export async function POST(req: Request) {
     if (model !== undefined && !isModel(model)) return failure("模型名称无效");
     if (effort !== undefined && !isEffort(effort)) return failure("不支持的 Effort 等级");
     if (requestedPlan !== undefined && typeof requestedPlan !== "boolean") return failure("无效的计划模式");
+    let mode = requestedMode;
     if (!validMode(mode) || (trusted !== true && mode !== "strict"))
       return failure("权限模式无效或项目尚未信任");
-    const plan = requestedPlan === true || mode === "plan";
-    if (mode === "bypassPermissions" && !plan && confirmBypass !== true)
+    let plan = requestedPlan === true || mode === "plan";
+    if (
+      mode === "bypassPermissions" &&
+      !plan &&
+      (confirmBypass?.id !== (id ?? "") || confirmBypass?.cwd !== rawPath)
+    )
       return failure("跳过权限检查需要明确确认");
     if (plan && trusted !== true) return failure("请先确认项目信任再使用计划模式");
     if (typeof rawPath !== "string" || !isAbsolute(rawPath)) return failure("请输入绝对路径");
@@ -131,6 +141,18 @@ export async function POST(req: Request) {
     )
       return failure("请检查项目路径和消息");
     if (id !== undefined && (typeof id !== "string" || !id)) return failure("会话与项目不匹配", 404);
+    if (mode === "inherit" && !plan) {
+      const resolved = await resolveSettings({ cwd, settingSources: ["user", "project", "local"] });
+      const filtered = filterEscalatingDefaultMode(resolved).permissions?.defaultMode;
+      if (
+        resolved.effective.permissions?.defaultMode === "bypassPermissions" ||
+        filtered === "bypassPermissions"
+      )
+        mode = "default";
+      if (filtered === "plan") plan = true;
+    }
+    const toolSet = resolveTools(toolPreset, trusted === true, plan);
+    if (!toolSet) return failure("无效工具预设");
     const env = claudeEnvironment();
     const executable = cli();
     if (id && active.has(id)) return failure("会话正在运行", 409);
@@ -162,25 +184,7 @@ export async function POST(req: Request) {
             pathToClaudeCodeExecutable: executable,
             settingSources: trusted === true ? ["user", "project", "local"] : ["user"],
             systemPrompt: { type: "preset", preset: "claude_code" },
-            tools: plan
-              ? ["Read", "Glob", "Grep", "AskUserQuestion"]
-              : trusted === true
-                ? [
-                    "Read",
-                    "Write",
-                    "Edit",
-                    "Bash",
-                    "Glob",
-                    "Grep",
-                    "AskUserQuestion",
-                    "Agent",
-                    "TaskCreate",
-                    "TaskUpdate",
-                    "TaskList",
-                    "TaskGet",
-                    "TodoWrite",
-                  ]
-                : [],
+            tools: toolSet,
             ...(trusted === true
               ? {
                   canUseTool: permissions.canUseTool,
@@ -188,14 +192,21 @@ export async function POST(req: Request) {
                 }
               : {}),
             strictMcpConfig: true,
-            mcpServers: trusted === true && !plan ? await approvedServers(cwd) : {},
-            permissionMode: plan
-              ? "plan"
-              : trusted === true
-                ? mode === "strict"
-                  ? "default"
-                  : mode
-                : "dontAsk",
+            mcpServers:
+              trusted === true && !plan && toolPreset !== "readonly" && !Array.isArray(toolPreset)
+                ? await approvedServers(cwd)
+                : {},
+            ...(trusted === true && !plan && mode === "inherit"
+              ? {}
+              : {
+                  permissionMode: plan
+                    ? "plan"
+                    : trusted === true
+                      ? mode === "strict" || mode === "inherit"
+                        ? "default"
+                        : mode
+                      : "dontAsk",
+                }),
             ...(!plan && mode === "bypassPermissions" ? { allowDangerouslySkipPermissions: true } : {}),
             includePartialMessages: true,
             enableFileCheckpointing: true,
@@ -215,7 +226,14 @@ export async function POST(req: Request) {
           if (m.type === "system" && m.subtype === "init") {
             current = m.session_id;
             active.add(current);
-            send({ id: current, cwd, model: m.model, mode: m.permissionMode });
+            send({
+              id: current,
+              cwd,
+              model: m.model,
+              mode: m.permissionMode,
+              tools: m.tools,
+              mcp: m.mcp_servers?.map((s) => s.name),
+            });
           }
           if (
             m.type === "stream_event" &&
@@ -224,6 +242,13 @@ export async function POST(req: Request) {
           ) {
             partial = true;
             send({ delta: m.event.delta.text });
+          }
+          if (m.type === "system" && m.subtype === "local_command_output") {
+            const output = localOutput(m.content) ?? m.content;
+            if (output) {
+              partial = true;
+              send({ delta: output });
+            }
           }
           if (m.type === "assistant" || m.type === "user") {
             const content = m.message.content;
@@ -246,7 +271,7 @@ export async function POST(req: Request) {
           if (m.type === "result") {
             transcript.finish();
             if (m.subtype !== "success" || m.is_error) throw Error();
-            if (!partial) send({ delta: m.result });
+            if (!partial) send({ delta: localOutput(m.result) ?? commandText(m.result) });
             // Some CLI builds fill in usage only as the turn is persisted.
             // SDK limit counts from the start, not the tail of the transcript.
             if (!usage) {
@@ -288,7 +313,7 @@ export async function POST(req: Request) {
       const base = new Transcript();
       try {
         if (id)
-          for (const m of await getSessionMessages(id, { dir: cwd }))
+          for (const m of await commandHistory(id, cwd))
             base.accept(m.type, m.message, m.uuid, m.parent_tool_use_id);
         if (id) await base.restoreSubagents(id, cwd);
       } catch {

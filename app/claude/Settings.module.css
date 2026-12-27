@@ -491,3 +491,30 @@
   min-width: 90px;
   font-size: 13px;
 }
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.check input,
+.field input[type="range"] {
+  accent-color: var(--accent);
+}
+.tabs {
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+.tab,
+.tabActive {
+  white-space: nowrap;
+}
+@media (max-width: 600px) {
+  .tab,
+  .tabActive {
+    padding: 6px;
+    font-size: 13px;
+  }
+}

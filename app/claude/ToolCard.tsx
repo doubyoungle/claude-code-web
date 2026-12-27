@@ -12,6 +12,7 @@ import { editPreviewFile } from "@/lib/edit-preview";
 import { isToolCallExpanded, setToolCallExpanded } from "@/lib/tool-call-expansion";
 import { toolFieldsOfInput, toolInputPreview } from "@/lib/tool-fields";
 import type { ClaudeTool, Message } from "./types";
+import { useWebPreferences } from "./web-preferences";
 import styles from "./ToolCard.module.css";
 
 // Load the shared diff renderer only for an expanded Edit.
@@ -73,7 +74,11 @@ function Details({ tool }: { tool: ClaudeTool }) {
   const command = name === "Bash" && typeof input.command === "string" ? input.command : null;
   const json = JSON.stringify(input, null, 2);
   const fields = toolFieldsOfInput(input);
+  const { toolOutputLimit } = useWebPreferences();
+  const [full, setFull] = useState(false);
   const result = name === "Bash" && output ? stripAnsi(output) : output;
+  const clipped = !!result && toolOutputLimit > 0 && result.length > toolOutputLimit;
+  const outputPreview = clipped && !full ? result.slice(0, toolOutputLimit) : result;
 
   return (
     <>
@@ -123,15 +128,20 @@ function Details({ tool }: { tool: ClaudeTool }) {
         <div className={styles.section}>
           <div className={styles.label}>
             执行结果
+            {clipped && (
+              <button type="button" className={styles.more} onClick={() => setFull(!full)}>
+                {full ? "收起结果" : "显示全部结果"}
+              </button>
+            )}
             {result && <Copy label="复制结果" text={result} />}
           </div>
           <pre>
-            {!result ? (
+            {!outputPreview ? (
               "无输出"
             ) : name === "Read" && tool.status === "done" ? (
-              <FileText text={result} path={path} />
+              <FileText text={outputPreview} path={path} />
             ) : (
-              result
+              outputPreview
             )}
           </pre>
         </div>

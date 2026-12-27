@@ -1,3 +1,5 @@
+import { commandHistory } from "@/lib/claude-history";
+import { commandDisplay, commandText } from "@/lib/claude-command.mjs";
 import { searchIndex } from "@/lib/claude-index";
 import { isAbsolute } from "node:path";
 import {
@@ -30,16 +32,23 @@ function fenced(value: unknown) {
 
 function markdown(info: SDKSessionInfo, messages: SessionMessage[]) {
   const lines = [
-    "# " + (info.summary || "Claude Code").replace(/[\r\n]+/g, " "),
+    "# " + (commandText(info.summary) || "Claude Code").replace(/[\r\n]+/g, " "),
     "会话 ID  " + info.sessionId,
   ];
   for (const { type, message } of messages) {
     const content = (message as { content?: unknown })?.content;
     const parts: string[] = [];
-    if (typeof content === "string") parts.push(content);
+    let speaker: string = type;
+    const addText = (text: string) => {
+      const display = type === "user" ? commandDisplay(text) : { role: type, text };
+      if (!display.text) return;
+      speaker = display.role;
+      parts.push(display.text);
+    };
+    if (typeof content === "string") addText(content);
     if (Array.isArray(content))
       for (const part of content) {
-        if (part?.type === "text") parts.push(part.text);
+        if (part?.type === "text") addText(part.text);
         if (part?.type === "tool_use") parts.push("### 工具 · " + part.name, fenced(part.input));
         if (part?.type === "tool_result")
           parts.push(part.is_error ? "### 工具错误" : "### 工具结果", fenced(part.content));
@@ -56,16 +65,16 @@ function markdown(info: SDKSessionInfo, messages: SessionMessage[]) {
         if (part?.type === "document") parts.push("[文档，完整记录见 JSON]");
       }
     if (parts.length)
-      lines.push(type === "assistant" ? "## Claude" : type === "user" ? "## 用户" : "## 系统", ...parts);
+      lines.push(
+        speaker === "assistant" ? "## Claude" : speaker === "user" ? "## 用户" : "## 系统",
+        ...parts,
+      );
   }
   return lines.join("\n\n") + "\n";
 }
 
 async function exportSession(info: SDKSessionInfo, format: "markdown" | "json") {
-  const messages = await getSessionMessages(info.sessionId, {
-    dir: info.cwd,
-    includeSystemMessages: format === "json",
-  });
+  const messages = await commandHistory(info.sessionId, info.cwd!, format === "json");
   const json = format === "json";
   const name = "claude-" + info.sessionId + (json ? ".json" : ".md");
   return new Response(

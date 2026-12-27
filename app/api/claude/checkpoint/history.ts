@@ -1,6 +1,6 @@
 import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
-import { homedir } from "node:os";
+import { claudeDir } from "../../../../lib/claude-env.mjs";
 import { join, resolve, relative, isAbsolute, sep } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -10,7 +10,7 @@ type Snapshot = { timestamp?: string; trackedFileBackups: Record<string, Backup>
 // SDK dry runs report the exact changed files but not the line contents.
 // Native metadata is advisory only. Never write to either history store.
 export async function snapshots(id: string, cwd: string, uuid: string) {
-  const projects = join(homedir(), ".claude", "projects");
+  const projects = join(claudeDir(), "projects");
   const name = id + ".jsonl";
   const points = new Map<string, { timestamp?: string; tracked: number }>();
   let backups: Snapshot["trackedFileBackups"] = {};
@@ -97,8 +97,7 @@ export async function previewFiles(
         return null;
       try {
         const oldText = await readText(absolute, true);
-        const newText =
-          backup === null ? "" : await readText(join(homedir(), ".claude", "file-history", id, backup));
+        const newText = backup === null ? "" : await readText(join(claudeDir(), "file-history", id, backup));
         return { path, oldText, newText, remove: backup === null };
       } catch {
         return null;

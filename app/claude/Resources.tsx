@@ -8,11 +8,16 @@ const tabs = {
   skills: "Skills",
   memory: "CLAUDE.md",
   hooks: "Hooks",
+  layers: "配置来源",
   backups: "设置备份",
 };
 type Tab = keyof typeof tabs;
+const scopes = { user: "用户", project: "项目", local: "本地" };
+type Scope = keyof typeof scopes;
 type ResponseData = {
-  servers?: { id: string; enabled: boolean; type: string; revision: string }[];
+  issues?: string[];
+  layers?: Partial<Record<Scope, { revision: string; settings: Record<string, unknown> }>>;
+  servers?: { source: string; id: string; enabled: boolean; type: string; revision: string }[];
   plugins?: { id: string; enabled: boolean; version: string }[];
   skills?: string[];
   backups?: string[];
@@ -41,6 +46,7 @@ export function Resources({
   back,
   applyHooks,
 }: Props) {
+  const [scope, setScope] = useState<Scope>("user");
   const [tab, setTab] = useState<Tab>("mcp");
   const [data, setData] = useState<ResponseData>({});
   const [id, setId] = useState("");
@@ -56,7 +62,7 @@ export function Resources({
     onDirty(true);
   };
   const confirmLoss = () => !dirty || window.confirm("放弃尚未保存的内容？");
-  async function run(action: string, key = "", text = "", rev = revision) {
+  async function run(action: string, key = "", text = "", rev = revision, target = scope, source = "user") {
     setPending(true);
     onBusy(true);
     setMessage("");
@@ -64,7 +70,7 @@ export function Resources({
       const res = await fetch("/api/claude/resources", {
         method: "POST",
         headers: { "x-claude-web": "1", "Content-Type": "application/json" },
-        body: JSON.stringify({ action, id: key, text, revision: rev, cwd, trusted }),
+        body: JSON.stringify({ action, id: key, text, revision: rev, cwd, trusted, scope: target, source }),
       });
       const result = await res.json();
       if (!res.ok) throw Error(result.error);
@@ -73,7 +79,19 @@ export function Resources({
         back();
         return;
       }
-      if (action === "read" || action === "write") {
+      if (action === "layers" || action === "saveLayer") {
+        const item = result.layers[target];
+        setVersion(item.revision);
+        setContent(
+          JSON.stringify(
+            (action === "saveLayer" ? tab : key) === "hooks" ? (item.settings.hooks ?? {}) : item.settings,
+            null,
+            2,
+          ),
+        );
+        setData(result);
+        if (action === "saveLayer") setMessage("设置已保存");
+      } else if (action === "read" || action === "write") {
         setVersion(result.revision);
         setId(key);
         setContent(result.text);
@@ -102,17 +120,21 @@ export function Resources({
     // The panel opens on the MCP tab. Later reloads are explicit.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  function change(key: Tab) {
+  function change(key: Tab, target: Scope = "user") {
     if (!confirmLoss()) return;
     setTab(key);
+    setScope(target);
+    setCommand("");
+    setMatcher("");
     setData({});
     setId("");
     setContent("");
     setVersion("");
     setMessage("");
     onDirty(false);
-    if (key === "hooks") setContent(JSON.stringify(hooks ?? {}, null, 2));
-    else void run(key === "memory" ? "read" : key);
+    if (key === "hooks" && target === "user") setContent(JSON.stringify(hooks ?? {}, null, 2));
+    else if (key === "layers" || key === "hooks") void run("layers", key, "", revision, target);
+    else void run(key === "memory" ? "read" : key, "", "", revision, target);
   }
   function hookAction(add: boolean) {
     try {
@@ -130,7 +152,14 @@ export function Resources({
       } else {
         if (!Object.values(value).every((v) => Array.isArray(v) && v.every((i) => Array.isArray(i?.hooks))))
           throw Error();
-        applyHooks(value);
+        if (scope === "user") applyHooks(value);
+        else if (confirm("Hooks 可以执行命令，确认保存至" + scopes[scope] + "配置？"))
+          void run(
+            "saveLayer",
+            "",
+            JSON.stringify({ ...data.layers?.[scope]?.settings, hooks: value }),
+            version,
+          );
       }
     } catch {
       setMessage("Hooks 需要有效的事件对象，每个事件包含带 hooks 列表的规则数组。");
@@ -157,16 +186,79 @@ export function Resources({
           style={{ border: 0, minWidth: 0, padding: 0, margin: 0 }}
           disabled={pending}
         >
+          {["hooks", "memory", "skills", "layers"].includes(tab) && (
+            <label className={styles.field}>
+              配置范围
+              <select value={scope} onChange={(e) => change(tab, e.target.value as Scope)}>
+                {(Object.keys(scopes) as Scope[])
+                  .filter((k) => tab !== "skills" || k !== "local")
+                  .map((k) => (
+                    <option key={k} value={k} disabled={k !== "user" && !trusted}>
+                      {scopes[k]}
+                      {k !== "user" && !trusted ? "（需信任项目）" : ""}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          )}
+          {tab === "layers" && (
+            <>
+              <p className={styles.help}>
+                本地配置优先于项目及用户配置。权限规则可能合并，最终以 CLI
+                和组织策略为准。用户配置请返回设置修改。仅展示可管理字段，保存保留环境变量及其他字段。
+              </p>
+              {Object.entries(data.layers ?? {}).map(([key, item]) => (
+                <details key={key}>
+                  <summary>
+                    {scopes[key as Scope]} ·{" "}
+                    {key === "user"
+                      ? "settings.json"
+                      : key === "local"
+                        ? ".claude/settings.local.json"
+                        : ".claude/settings.json"}{" "}
+                    · 权限规则
+                  </summary>
+                  <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                    {JSON.stringify(item?.settings.permissions ?? {}, null, 2)}
+                  </pre>
+                </details>
+              ))}
+              {version && (
+                <label className={styles.field}>
+                  model、effortLevel、permissions、hooks、language、outputStyle、alwaysThinkingEnabled
+                  <textarea
+                    rows={12}
+                    readOnly={scope === "user"}
+                    value={content}
+                    onChange={(e) => update(e.target.value)}
+                  />
+                </label>
+              )}
+              {scope !== "user" && (
+                <button
+                  className={styles.primary}
+                  disabled={!dirty || !version}
+                  onClick={() => {
+                    if (confirm("权限和 Hooks 可影响命令执行，确认保存至" + scopes[scope] + "配置？"))
+                      void run("saveLayer", "", content, version);
+                  }}
+                >
+                  保存{scopes[scope]}配置
+                </button>
+              )}
+            </>
+          )}
           {tab === "mcp" && (
             <>
               <p className={styles.help}>
                 用户级服务由 Claude CLI 管理。授权后，可信项目 {cwd}{" "}
                 的后续非计划任务可以启动该服务，工具调用逐次审批。服务配置改变或 Web 服务重启后需重新授权。
               </p>
+              {!!data.issues?.length && <p className={styles.help}>未能读取 {data.issues.join("、")}</p>}
               {data.servers?.map((s) => (
-                <div key={s.id} className={styles.resourceRow}>
+                <div key={s.source + "|" + s.id} className={styles.resourceRow}>
                   <span>
-                    {s.id} · {s.type}
+                    {s.id} · {s.type} · {scopes[s.source as Scope] ?? s.source}
                   </span>
                   <button
                     className={styles.secondary}
@@ -174,21 +266,31 @@ export function Resources({
                     onClick={() => {
                       if (
                         s.enabled ||
-                        confirm("仅授权已核对配置的服务。允许 " + cwd + " 启动 " + s.id + " 吗？")
+                        confirm(
+                          "仅授权已核对配置的服务。允许 " +
+                            cwd +
+                            " 启动 " +
+                            s.source +
+                            " / " +
+                            s.id +
+                            " 吗？此操作会替换同名服务授权。",
+                        )
                       )
-                        void run(s.enabled ? "revoke" : "grant", s.id, "", s.revision);
+                        void run(s.enabled ? "revoke" : "grant", s.id, "", s.revision, scope, s.source);
                     }}
                   >
                     {s.enabled ? "撤销授权" : trusted ? "授权当前项目" : "需先信任项目"}
                   </button>
-                  <button
-                    className={styles.secondary}
-                    onClick={() => {
-                      if (confirm("从用户级 Claude 配置移除 " + s.id + "？")) void run("remove", s.id);
-                    }}
-                  >
-                    移除
-                  </button>
+                  {s.source === "user" && (
+                    <button
+                      className={styles.secondary}
+                      onClick={() => {
+                        if (confirm("从用户级 Claude 配置移除 " + s.id + "？")) void run("remove", s.id);
+                      }}
+                    >
+                      移除
+                    </button>
+                  )}
                 </div>
               ))}
               <label className={styles.field}>
@@ -268,7 +370,7 @@ export function Resources({
           {tab === "skills" && (
             <>
               <p className={styles.help}>
-                编辑 ~/.claude/skills 下的用户技能。归档会将 SKILL.md 重命名为 .bak 文件，保留原目录。
+                编辑{scopes[scope]}技能。归档会将 SKILL.md 重命名为 .bak 文件，保留原目录。
               </p>
               <div className={styles.resourceRow}>
                 {data.skills?.map((skill) => (
@@ -299,7 +401,7 @@ export function Resources({
                   创建技能
                 </button>
                 {version && (
-                  <button className={styles.secondary} onClick={() => change("skills")}>
+                  <button className={styles.secondary} onClick={() => change("skills", scope)}>
                     返回列表
                   </button>
                 )}
@@ -309,7 +411,8 @@ export function Resources({
           {tab === "hooks" && (
             <>
               <p className={styles.help}>
-                Hooks 会自动执行命令。添加规则或直接修改下方 JSON，再应用到草稿并保存设置。
+                Hooks 会自动执行命令。添加规则或直接修改下方 JSON，
+                {scope === "user" ? "再应用到草稿并保存设置。" : "保存后会写入当前范围的设置文件。"}
               </p>
               <div className={styles.grid2}>
                 <label className={styles.field}>
@@ -352,7 +455,13 @@ export function Resources({
           {(tab === "hooks" || ((tab === "skills" || tab === "memory") && version)) && (
             <>
               <label className={styles.field}>
-                {tab === "hooks" ? "Hooks JSON" : tab === "skills" ? id + "/SKILL.md" : "~/.claude/CLAUDE.md"}
+                {tab === "hooks"
+                  ? "Hooks JSON"
+                  : tab === "skills"
+                    ? id + "/SKILL.md"
+                    : scope === "local"
+                      ? "CLAUDE.local.md"
+                      : "CLAUDE.md"}
                 <textarea
                   rows={12}
                   spellCheck={false}
@@ -370,7 +479,7 @@ export function Resources({
                     else void run("write", id, content, version);
                   }}
                 >
-                  {tab === "hooks" ? "应用到设置草稿" : "保存文件"}
+                  {tab === "hooks" && scope === "user" ? "应用到设置草稿" : "保存文件"}
                 </button>
                 {tab === "skills" && version !== "new" && (
                   <button
@@ -416,7 +525,7 @@ export function Resources({
       </div>
       <footer className={styles.footer}>
         <span className={styles.saved} role="status">
-          {pending ? "正在处理…" : message || (dirty ? "有未保存更改" : "用户级配置")}
+          {pending ? "正在处理…" : message || (dirty ? "有未保存更改" : scopes[scope] + "级配置")}
         </span>
         <button
           className={styles.secondary}

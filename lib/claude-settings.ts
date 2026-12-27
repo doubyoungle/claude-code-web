@@ -1,3 +1,4 @@
+import {claudeDir} from "./claude-env.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import {
   chmod,
@@ -53,7 +54,7 @@ function homeDirectory(): string {
 }
 
 export function claudeSettingsPath(): string {
-  return join(homeDirectory(), ".claude", "settings.json");
+  return join(claudeDir(), "settings.json");
 }
 
 function isRecord(value: unknown): value is JsonRecord {
@@ -220,7 +221,7 @@ function validateKnownFields(settings: JsonRecord): void {
   }
 }
 
-function validateSettings(settings: unknown): asserts settings is JsonRecord {
+export function validateSettings(settings: unknown): asserts settings is JsonRecord {
   if (!isRecord(settings)) throw new ClaudeSettingsError(400, "settings 必须是 JSON 对象");
   assertSafeTree(settings);
   validateKnownFields(settings);
@@ -236,7 +237,7 @@ function cloneJson<T>(value: T): T {
  * input. Objects are merged recursively so unknown fields and unrelated
  * credentials survive an edit to one section.
  */
-function mergeRedacted(
+export function mergeRedacted(
   previous: unknown,
   incoming: unknown,
   inheritedSensitive: boolean,
@@ -312,7 +313,7 @@ function viewFromState(path: string, state: FileState): ClaudeSettingsView {
     revision: state.revision,
     exists: state.exists,
     path,
-    displayPath: "~/.claude/settings.json",
+    displayPath: process.env.CLAUDE_CONFIG_DIR ? path : "~/.claude/settings.json",
   };
 }
 

@@ -1,10 +1,11 @@
 import { validMode } from "@/app/claude/permission-mode";
 import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { claudeDir, authStrategy } from "../../../lib/claude-env.mjs";
+import { effortLevels } from "../../../app/claude/permission-mode";
 import { join } from "node:path";
 
-const efforts: EffortLevel[] = ["low", "medium", "high", "xhigh", "max"];
+const efforts = effortLevels;
 export function isEffort(value: unknown): value is EffortLevel {
   return efforts.some((e) => e === value);
 }
@@ -15,10 +16,15 @@ export function isModel(value: unknown): value is string {
 }
 export function modelSettings() {
   // Only return whitelisted model fields, never serialize settings.env.
-  const settings = JSON.parse(readFileSync(join(homedir(), ".claude/settings.json"), "utf8"));
+  let settings;
+  try {
+    settings = JSON.parse(readFileSync(join(claudeDir(), "settings.json"), "utf8"));
+  } catch {
+    settings = {};
+  }
   const env = settings.env ?? {};
   const model = settings.model || env.ANTHROPIC_MODEL;
-  const effort = env.CLAUDE_CODE_EFFORT_LEVEL || settings.effortLevel;
+  const effort = settings.effortLevel || env.CLAUDE_CODE_EFFORT_LEVEL;
   const models = [
     model,
     env.ANTHROPIC_MODEL,
@@ -31,10 +37,11 @@ export function modelSettings() {
     "haiku",
   ];
   return {
+    auth: authStrategy(),
     models: [...new Set(models.filter(isModel))],
     defaultPermission:
       validMode(settings.permissions?.defaultMode) && settings.permissions.defaultMode !== "bypassPermissions"
-        ? settings.permissions.defaultMode
+        ? "inherit"
         : "strict",
     defaultModel: isModel(model) ? model : "",
     defaultEffort: isEffort(effort) ? effort : "",

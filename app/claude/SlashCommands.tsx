@@ -38,7 +38,13 @@ export function useSlashCommands({ cwd, trusted, draft, setDraft, input, disable
   const sendMode = useEnterSendMode();
   const panel = useRef<HTMLDivElement>(null);
   const [catalog, setCatalog] = useState<Catalog>();
-  const query = !disabled && /^\/[^/\s]*$/.test(draft) ? draft.slice(1).toLowerCase() : null;
+  const name = draft.slice(1).toLowerCase();
+  const query =
+    !disabled && /^\/[^/\s]*$/.test(draft)
+      ? "auto-compact".startsWith(name)
+        ? name.replace(/^auto-/, "auto")
+        : name
+      : null;
   const data = trusted && cwd === catalog?.cwd ? catalog : undefined;
   const entries = [...local, ...(data?.commands ?? [])];
   const { groups, commands } = buildSlashCommandLayout(
@@ -122,7 +128,8 @@ export function useSlashCommands({ cwd, trusted, draft, setDraft, input, disable
     if (key === "Tab" || key === "Enter") {
       if (
         key === "Enter" &&
-        ((sendMode === "ctrlEnter" && !e.ctrlKey && !e.metaKey) || draft === "/" + commands[index].name)
+        ((sendMode === "ctrlEnter" && !e.ctrlKey && !e.metaKey) ||
+          draft.replace(/^\/auto-compact$/, "/autocompact") === "/" + commands[index].name)
       )
         return false;
       e.preventDefault();

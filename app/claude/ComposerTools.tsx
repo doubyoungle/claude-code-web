@@ -20,7 +20,7 @@ import styles from "./ComposerTools.module.css";
 
 type Usage = { used: number; total?: number; model?: string };
 type Props = {
-  catalog?: { models?: string[]; defaultModel?: string; defaultEffort?: string };
+  catalog?: { models?: string[]; defaultModel?: string; defaultEffort?: string; levels?: readonly string[] };
   usage?: Usage | null;
   model: string;
   effort: string;
@@ -148,7 +148,7 @@ export function ComposerTools({
         Effort
         <select value={effort} aria-label="Effort" disabled={busy} onChange={(e) => onEffort(e.target.value)}>
           <option value="">默认{catalog?.defaultEffort ? " · " + catalog.defaultEffort : ""}</option>
-          {["low", "medium", "high", "xhigh", "max"].map((level) => (
+          {(catalog?.levels ?? []).map((level) => (
             <option key={level} value={level}>
               {level}
             </option>

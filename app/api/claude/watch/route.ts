@@ -1,13 +1,13 @@
 import { taskEncoder } from "@/app/claude/task-wire";
 import { subscribeTasks } from "../tasks/store";
-import { homedir } from "node:os";
+import { claudeDir } from "../../../../lib/claude-env.mjs";
 import { join } from "node:path";
 import { allowed } from "../access";
 import { observeSessions, sessionIdPattern } from "./observer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-const subscribe = observeSessions(join(homedir(), ".claude", "projects"));
+const subscribe = observeSessions(join(claudeDir(), "projects"));
 
 export function GET(request: Request) {
   if (!allowed(request)) return Response.json({ error: "仅限本机工作区" }, { status: 403 });

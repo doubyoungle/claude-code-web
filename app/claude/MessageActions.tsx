@@ -1,6 +1,6 @@
 "use client";
 
-import { modeFields, type Mode } from "./permission-mode";
+import { turnFields, type Tools, type Mode } from "./permission-mode";
 import { useRef, useState, useLayoutEffect } from "react";
 import { ForkIcon, PencilIcon, RefreshIcon } from "@/components/SidebarIcons";
 import { Checkpoint } from "./Checkpoint";
@@ -17,7 +17,7 @@ type Props = {
   trusted: boolean;
   model: string;
   effort: string;
-  plan: boolean;
+  tools: Tools;
   permission: Mode;
   onOpen: (id: string) => Promise<void>;
   onTask: (task: TaskInfo) => void;
@@ -58,7 +58,7 @@ function Actions({
   trusted,
   model,
   effort,
-  plan,
+  tools,
   permission,
   onOpen,
   onTask,
@@ -122,11 +122,7 @@ function Actions({
           cwd,
           prompt,
           attachments: attachments.length ? attachments : undefined,
-          trusted,
-          model: model || undefined,
-          effort: effort || undefined,
-          ...(trusted && !plan ? modeFields(permission) : {}),
-          plan: (trusted && plan) || undefined,
+          ...turnFields(trusted, model, effort, permission, tools, null),
         });
         next = task.id;
         if (!valid()) return;

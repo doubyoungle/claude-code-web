@@ -3,16 +3,19 @@
 import { useLayoutEffect, useState, type ReactNode } from "react";
 import { ChevronIcon, SpinnerIcon } from "@/components/SidebarIcons";
 import type { ClaudeTool, Message } from "./types";
+import { defaultWebPreferences, type WebPreferences } from "./web-preferences";
 import styles from "./ToolGroups.module.css";
 
 type RenderRow = (message: Message, index: number) => ReactNode;
 
-function groupable(message: Message) {
+function groupable(message: Message, prefs: WebPreferences) {
   const tool = message.tool;
   // Never put approvals or live child-task controls behind the disclosure.
   return (
     tool &&
     tool.status !== "pending" &&
+    (!prefs.showRunning || tool.status !== "running") &&
+    (!prefs.showErrors || (tool.status !== "error" && tool.status !== "denied")) &&
     tool.agent?.status !== "running" &&
     !message.text &&
     !message.attachments?.length
@@ -25,12 +28,14 @@ export function renderToolGroups(
   located: string,
   session: string,
   offset = 0,
+  prefs = defaultWebPreferences,
 ) {
+  if (!prefs.groupThreshold) return messages.map((m, i) => renderRow(m, offset + i));
   const rows: ReactNode[] = [];
   for (let start = 0; start < messages.length; ) {
     let end = start;
-    while (end < messages.length && groupable(messages[end])) end++;
-    if (end - start < 3) {
+    while (end < messages.length && groupable(messages[end], prefs)) end++;
+    if (end - start < prefs.groupThreshold) {
       rows.push(renderRow(messages[start], offset + start));
       start++;
       continue;

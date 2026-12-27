@@ -45,6 +45,17 @@ const top = (name) => page.locator("main > header").getByRole("button", { name, 
 const button = (name) => page.getByRole("button", { name, exact: true });
 try {
   const sent = [];
+  await page.route("**/api/claude/runtime**", (route) =>
+    route.fulfill({
+      json: {
+        models: [{ value: "opus", displayName: "opus", supportedEffortLevels: ["low", "medium"] }],
+        sources: { model: "user" },
+        warnings: [],
+        version: "2.1.358",
+        auth: "gateway",
+      },
+    }),
+  );
   await page.route("**/api/claude", (route) => {
     if (route.request().method() === "POST") {
       sent.push(route.request().postDataJSON());
@@ -130,11 +141,16 @@ try {
   await page.keyboard.press("Enter");
   assert.equal(await page.getByText("请先结束同一会话的 CLI 任务").count(), 0);
   await modes.selectOption("acceptEdits");
+  await page.waitForFunction(
+    () => document.querySelector('select[aria-label="Effort"]')?.options.length === 3,
+  );
+  await page.getByLabel("工具预设").selectOption("readonly");
   await input.fill("test");
   await button("发送").click();
   await page.waitForFunction(() => document.querySelector('[aria-label="发送"]'));
   assert.equal(sent.at(-1).permissionMode, "acceptEdits");
   assert.equal(sent.at(-1).plan, undefined);
+  assert.equal(sent.at(-1).toolPreset, "readonly");
   console.log("PTY command, cwd, permissions and tab restore");
   assert.deepEqual(errors, []);
 } catch (e) {

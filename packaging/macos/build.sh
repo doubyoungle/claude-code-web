@@ -56,7 +56,8 @@ tar -xzf "$archive" --strip-components 1 -C "$resources" "$nodeName/bin/node" "$
 mv "$resources/LICENSE" "$resources/NODE-LICENSE"
 cp LICENSE NOTICE.md "$resources/"
 # Never embed an environment file, CLI, session history or build cache.
-rsync -a --safe-links --exclude='.env*' --exclude='.claude*' --exclude='/.next/cache/' \
+# File tracing can include Git metadata, even inside earlier macOS stages.
+rsync -a --safe-links --exclude='.git' --exclude='/build/' --exclude='.env*' --exclude='.claude*' --exclude='/.next/cache/' \
   --exclude='claude-agent-sdk-darwin-*' --exclude='claude-agent-sdk-linux-*' \
   --exclude='claude-agent-sdk-win32-*' .next/standalone/ "$runtime/"
 rsync -a --safe-links --exclude='.env*' .next/static/ "$runtime/.next/static/"
@@ -75,6 +76,10 @@ chmod +x "$runtime/node_modules/node-pty/prebuilds/darwin-$arch/spawn-helper"
     if (typeof query !== "function" || typeof spawn !== "function") process.exit(1)
   '
 )
+if [[ -d "$runtime/build" || -n "$(find "$resources" \( -name .git -o -name '.env*' -o -name .claude \) -print -quit)" ]]; then
+  echo "Unexpected development or configuration files in application resources" >&2
+  exit 1
+fi
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 pkg="$out/Claude-Code-Web-$version-$arch.pkg"
