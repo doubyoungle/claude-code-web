@@ -341,6 +341,11 @@ function Workspace() {
   const [error, setError] = useState("");
   const [reading, setReading] = useState(false);
   const [submitting, setRunning] = useState(false);
+  const navigationVersion = useRef(0);
+  const renderVersion = navigationVersion.current;
+  const [cancelPending, setCancelPending] = useState(false);
+  const [stoppingRuns, setStoppingRuns] = useState<Set<string>>(new Set());
+  const stoppingRequests = useRef(new Set<string>());
   const [copied, setCopied] = useState(false);
   const [legacyApproval, setApproval] = useState<ClaudeApproval | null>(null);
   const [showTrust, setShowTrust] = useState(false);
@@ -367,6 +372,8 @@ function Workspace() {
   const activeTask = selected && !selected.ended ? selected : undefined;
   const snapshot = live && live.id === id && live.runId === activeTask?.runId ? live : undefined;
   const running = submitting || !!activeTask;
+  const stopping = cancelPending || activeTask?.status === "stopping" ||
+    (!!activeTask && stoppingRuns.has(activeTask.runId));
   const usage = snapshot?.usage ?? savedUsage;
   const approval = snapshot?.approval ?? legacyApproval;
   const messages = useMemo(
@@ -419,6 +426,7 @@ function Workspace() {
   useEffect(() => {
     document.title = "Claude Code · Claude Web";
     const initial = new AbortController();
+    const version = navigationVersion.current;
     const { signal } = initial;
     const selected = new URLSearchParams(location.hash.slice(1)).get("session");
     void refresh(signal)
@@ -427,21 +435,21 @@ function Workspace() {
         const saved =
           data?.sessions.find((item) => item.sessionId === selected) ??
           (pending && { sessionId: pending.id, cwd: pending.cwd });
-        if (!saved || signal.aborted) return;
+        if (!saved || signal.aborted || version !== navigationVersion.current) return;
         setReading(true);
         const path = "?" + new URLSearchParams({ id: saved.sessionId, cwd: saved.cwd });
         const history = await (await request(path, { signal })).json();
-        if (signal.aborted) return;
+        if (signal.aborted || version !== navigationVersion.current) return;
         setId(saved.sessionId);
         setCwd(saved.cwd);
         setMessages(history.messages);
         setUsage(history.usage);
       })
       .catch((e) => {
-        if (!signal.aborted) setError(e.message);
+        if (!signal.aborted && version === navigationVersion.current) setError(e.message);
       })
       .finally(() => {
-        if (!signal.aborted) setReading(false);
+        if (!signal.aborted && version === navigationVersion.current) setReading(false);
       });
     return () => {
       initial.abort();
@@ -556,40 +564,81 @@ function Workspace() {
   const navigating = submitting || reading;
   const attachments = useAttachments(draftKey, busy);
   async function taskAction(task: TaskInfo) {
+    const version = navigationVersion.current;
+    const key = task.runId;
+    if (stoppingRequests.current.has(key) || task.status === "stopping") return true;
+    stoppingRequests.current.add(key);
+    setStoppingRuns(new Set(stoppingRequests.current));
     try {
-      await request("/tasks", {
+      const res = await request("/tasks", {
+        signal: AbortSignal.timeout(5000),
         method: "POST",
         headers: { ...headers, "Content-Type": "application/json" },
         body: JSON.stringify({ action: task.ended ? "dismiss" : "stop", id: task.id, runId: task.runId }),
       });
+      const { tasks: latest }: { tasks: TaskInfo[] } = await res.json();
+      const match = latest.find((item) => item.runId === key);
+      // A late acknowledgement may never replace a newer run or terminal state.
+      setTasks((prev) => prev.flatMap((item) => {
+        if (item.runId !== key) return [item];
+        if (task.ended) return [];
+        return item.ended ? [item] : match ? [match] : [];
+      }));
+      return true;
     } catch (e) {
-      setError((e as Error).message);
+      if (version === navigationVersion.current) setError((e as Error).message);
+      return false;
+    } finally {
+      stoppingRequests.current.delete(key);
+      setStoppingRuns(new Set(stoppingRequests.current));
     }
   }
   function adoptTask(task: TaskInfo) {
     setTasks((prev) => [
-      prev.find((item) => item.runId === task.runId) ?? task,
+      prev.find((item) => item.id === task.id && (item.runId === task.runId || item.started > task.started)) ?? task,
       ...prev.filter((item) => item.id !== task.id),
     ]);
-    setLive({ id: task.id, runId: task.runId, turn: [] });
+    setLive((prev) => prev?.id === task.id ? prev : { id: task.id, runId: task.runId, turn: [] });
     setId(task.id);
     rememberSession(task.id);
     setCwd(task.cwd);
     if (trusted) setTrustedPath(task.cwd);
   }
-  const submission = useRef<{ key: string; stopping: boolean } | null>(null);
-  const navigationVersion = useRef(0);
-  const renderVersion = navigationVersion.current;
+  type Submission = { key: string; cancel?: Promise<boolean> };
+  const submission = useRef<Submission | null>(null);
+  const unconfirmed = useRef(new Set<string>());
+  async function cancelByKey(key: string) {
+    try {
+      const response = await request("/tasks", {
+        method: "POST",
+        signal: AbortSignal.timeout(5000),
+        keepalive: true,
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "cancel", requestId: key }),
+      });
+      if ((await response.json()).accepted !== true) return false;
+      unconfirmed.current.delete(key);
+      return true;
+    } catch {
+      return false;
+    }
+  }
   function stop() {
     const pending = submission.current;
     if (pending) {
-      pending.stopping = true;
-      void request("/tasks", {
-        method: "POST",
-        headers: { ...headers, "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "cancel", requestId: pending.key }),
-      }).catch(() => {
-        if (submission.current === pending) setError("停止请求未确认，等待任务响应");
+      if (pending.cancel) return;
+      setCancelPending(true);
+      unconfirmed.current.add(pending.key);
+      pending.cancel = cancelByKey(pending.key);
+      void pending.cancel.then((accepted) => {
+        if (submission.current !== pending) return;
+        // Disconnect the pending POST only after server acknowledgement.
+        if (accepted) abort.current?.abort();
+        else {
+          setCancelPending(false);
+          setError("停止请求未确认，等待任务响应");
+          pending.cancel = undefined;
+        }
       });
       return;
     }
@@ -597,6 +646,7 @@ function Workspace() {
     else abort.current?.abort();
   }
   const slash = useSlashCommands({
+    onNotice: setError,
     cwd,
     trusted,
     draft,
@@ -700,6 +750,17 @@ function Workspace() {
         });
     },
   });
+  useEffect(() => {
+    // Only retry explicit stop intents. Background runs survive a disconnect.
+    function reconcile() {
+      for (const key of unconfirmed.current) {
+        if (submission.current?.key !== key) void cancelByKey(key);
+      }
+    }
+    if (connected) reconcile();
+    window.addEventListener("online", reconcile);
+    return () => window.removeEventListener("online", reconcile);
+  }, [connected]);
   const current = catalog?.sessions.find((session) => session.sessionId === id);
   const archivedCount = useMemo(
     () => (catalog?.sessions ?? []).filter((session) => archived.has(session.sessionId)).length,
@@ -741,7 +802,7 @@ function Workspace() {
   }
 
   async function open(nextId: string, path: string, force = false, locate?: string) {
-    if (navigating) return;
+    if (submitting) return;
     if (!force && !nextId && !id && draft.trim() && !window.confirm("清空当前草稿并新建会话？")) return;
     const version = ++navigationVersion.current;
     setReading(true);
@@ -777,7 +838,7 @@ function Workspace() {
       setLocated(locate ?? "");
       if (matchMedia("(max-width: 720px)").matches) setSidebar(false);
     } catch (e) {
-      setError((e as Error).message);
+      if (version === navigationVersion.current) setError((e as Error).message);
     } finally {
       if (version === navigationVersion.current) setReading(false);
     }
@@ -795,7 +856,7 @@ function Workspace() {
 
   async function send() {
     const files = attachments.files;
-    const prompt = draft.trim() || (files.length ? "请查看所附文件。" : "");
+    const prompt = slash.resolvePrompt(draft.trim() || (files.length ? "请查看所附文件。" : ""));
     if (attachments.loading || busy || abort.current || !prompt || !cwd || !catalog || picker || showTrust)
       return;
     if (slash.handleSubmit(prompt)) return;
@@ -804,7 +865,7 @@ function Workspace() {
       return;
     }
     const ctrl = new AbortController();
-    const pending = { key: crypto.randomUUID(), stopping: false };
+    const pending: Submission = { key: crypto.randomUUID() };
     submission.current = pending;
     abort.current = ctrl;
     setRunning(true);
@@ -838,15 +899,20 @@ function Workspace() {
       });
       if (res.status === 202) {
         const { task }: { task: TaskInfo } = await res.json();
+        const requested = !!pending.cancel || unconfirmed.current.has(pending.key);
+        if (pending.cancel && await pending.cancel) throw new DOMException("已取消", "AbortError");
         submission.current = null;
         adoptTask(task);
-        if (pending.stopping && !task.ended && task.status !== "stopping") void taskAction(task);
+        if (requested) {
+          setError("");
+          if (task.ended || await taskAction(task)) unconfirmed.current.delete(pending.key);
+        }
         attachments.clear();
         return;
       }
       attachments.clear();
       submission.current = null;
-      if (pending.stopping) ctrl.abort();
+      if (pending.cancel || unconfirmed.current.has(pending.key)) ctrl.abort();
       await receive(res, (event) => {
         if (event.usage) setUsage(event.usage);
         if (event.cwd) {
@@ -885,15 +951,20 @@ function Workspace() {
           }),
         ]);
       }
-      setError(ctrl.signal.aborted ? "连接已中断，请核对后台任务状态。" : (e as Error).message);
+      const cancelled = !!pending.cancel && (await pending.cancel || (e as Error).message === "提交已取消");
+      if (cancelled) unconfirmed.current.delete(pending.key);
+      setError(cancelled ? "" : ctrl.signal.aborted ? "连接已中断，请核对后台任务状态。" : (e as Error).message);
       ctrl.abort();
     } finally {
       setApproval(null);
       submission.current = null;
       abort.current = null;
       setRunning(false);
+      setCancelPending(false);
       setRefreshKey((v) => v + 1);
-      void refresh().catch((e) => setError(e.message));
+      void refresh().catch((e) => {
+        if (renderVersion === navigationVersion.current) setError(e.message);
+      });
     }
   }
 
@@ -1211,7 +1282,7 @@ function Workspace() {
                   >
                     {labels[t.status]} · {t.summary}
                   </button>
-                  <button disabled={t.status === "stopping"} onClick={() => void taskAction(t)}>
+                  <button disabled={t.status === "stopping" || stoppingRuns.has(t.runId)} onClick={() => void taskAction(t)}>
                     {t.ended ? "移除" : "停止"}
                   </button>
                 </div>
@@ -1311,7 +1382,7 @@ function Workspace() {
                   >
                     <button
                       className="session-tree-main"
-                      disabled={navigating}
+                      disabled={submitting}
                       onClick={() => open(item.sessionId, path)}
                       title={item.summary}
                       aria-current={id === item.sessionId}
@@ -1530,6 +1601,8 @@ function Workspace() {
                   <SpinnerIcon />
                   {reading ? (
                     "正在读取会话…"
+                  ) : stopping ? (
+                    "正在停止…"
                   ) : approval ? (
                     <button onClick={() => setDeferred("")}>等待你的审批… 处理审批</button>
                   ) : (
@@ -1642,7 +1715,9 @@ function Workspace() {
                   disabled={busy}
                   aria-label="消息"
                   placeholder={
-                    running
+                    stopping
+                      ? "正在停止…"
+                      : running
                       ? "正在执行，Esc 停止"
                       : sendMode === "ctrlEnter"
                         ? "输入消息，Ctrl / ⌘ + Enter 发送"
@@ -1667,7 +1742,7 @@ function Workspace() {
                   }}
                 />
                 {running ? (
-                  <button type="button" aria-label="停止" onClick={stop}>
+                  <button type="button" aria-label="停止" disabled={stopping} onClick={stop}>
                     ■
                   </button>
                 ) : (

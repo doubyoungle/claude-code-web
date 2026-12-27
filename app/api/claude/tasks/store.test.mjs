@@ -63,3 +63,28 @@ test("stop before registration and after registration targets only the matching 
     dismiss(job.info.id);
   }
 });
+
+test("cancelling preparation aborts only its owner and a late stop cannot affect a successor", async () => {
+  const { prepareSubmission, releaseSubmission, cancelSubmission } = await import("./store.ts");
+  const a = new AbortController();
+  const b = new AbortController();
+  assert.equal(prepareSubmission("prepare-1", a), true);
+  assert.equal(prepareSubmission("prepare-1", b), false);
+  releaseSubmission("prepare-1", b);
+  assert.ok(cancelSubmission("prepare-1"));
+  assert.ok(cancelSubmission("prepare-1"));
+  assert.equal(a.signal.aborted, true);
+  assert.equal(b.signal.aborted, false);
+  releaseSubmission("prepare-1", a);
+  const job = startJob("session-1", "/tmp", [], "q", b, "prepare-2");
+  assert.ok(cancelSubmission("prepare-2"));
+  assert.ok(stopJob(job.info.id, job.info.runId));
+  completeJob(job);
+  assert.ok(stopJob(job.info.id, job.info.runId));
+  const next = startJob(job.info.id, "/tmp", [], "next", new AbortController(), "prepare-3");
+  assert.equal(stopJob(job.info.id, job.info.runId), false);
+  cancelSubmission("prepare-2");
+  assert.equal(next.controller.signal.aborted, false);
+  completeJob(next);
+  dismiss(job.info.id);
+});

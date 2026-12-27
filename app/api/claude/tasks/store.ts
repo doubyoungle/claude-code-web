@@ -18,11 +18,32 @@ type Store = { jobs: Map<string, Job>; recent: Map<string, TaskInfo>; listeners:
 const host = globalThis as typeof globalThis & { claudeJobs?: Store };
 const store: Store = (host.claudeJobs ??= { jobs: new Map(), recent: new Map(), listeners: new Set() });
 // Stop can reach the server before the original POST finishes reading its body.
-const cancelHost = globalThis as typeof globalThis & { claudeCancelled?: Map<string, number> };
+const cancelHost = globalThis as typeof globalThis & {
+  claudeCancelled?: Map<string, number>;
+  claudePreparing?: Map<string, AbortController>;
+};
 const cancelled = (cancelHost.claudeCancelled ??= new Map<string, number>());
+const preparing = (cancelHost.claudePreparing ??= new Map<string, AbortController>());
+// A submission owns its key from body parsing through startJob. A second
+// request cannot steal that key or route a stop to a different session.
+export function prepareSubmission(key: string, controller: AbortController) {
+  if (preparing.has(key) || [...store.jobs.values()].some((job) => job.requestId === key)) return false;
+  preparing.set(key, controller);
+  if (submissionCancelled(key)) controller.abort();
+  return true;
+}
+export function releaseSubmission(key: string, controller: AbortController) {
+  if (preparing.get(key) === controller) preparing.delete(key);
+}
 export function cancelSubmission(key: string) {
   for (const job of store.jobs.values())
     if (job.requestId === key) return stopJob(job.info.id, job.info.runId);
+  const pending = preparing.get(key);
+  if (pending) {
+    pending.abort();
+    return true;
+  }
+  if (cancelled.has(key)) return true;
   for (const [id, time] of cancelled) if (Date.now() - time > 300000) cancelled.delete(id);
   if (cancelled.size >= 1024) return false;
   cancelled.set(key, Date.now());
@@ -86,7 +107,9 @@ export function publish(job: Job, event: TaskEvent) {
 }
 export function stopJob(id: string, runId: string) {
   const job = currentJob(id);
-  if (!job || job.info.runId !== runId) return false;
+  if (!job) return !!runId && store.recent.get(id)?.runId === runId;
+  if (job.info.runId !== runId) return false;
+  if (job.info.status === "stopping") return true;
   job.info.status = "stopping";
   job.live.approval = null;
   job.controller.abort();

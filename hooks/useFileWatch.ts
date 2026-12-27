@@ -74,8 +74,6 @@ export interface FileWatchOptions {
   onNewContent?: () => void;
   /** Why a file of this size is not previewed, or null: then it stays as it was. */
   tooLarge?: (size: number) => string | null;
-  /** Read the file's meta as soon as it shows, whether or not it is watched. */
-  readMetaAtOnce?: boolean;
 }
 
 /**
@@ -89,7 +87,6 @@ export function useFileWatch({
   enabled,
   onNewContent,
   tooLarge,
-  readMetaAtOnce = false,
 }: FileWatchOptions) {
   const [watching, setWatching] = useState(false);
   const [watchAttempt, superviseWatch] = useWatchRecovery();
@@ -99,7 +96,12 @@ export function useFileWatch({
   const esRef = useRef<EventSource | null>(null);
   const syncRequestRef = useRef(0);
   // The version on screen; a reconnect that finds it unchanged loads nothing.
-  const shownVersionRef = useRef<string | null | undefined>(undefined);
+  const shownVersionRef = useRef<string | null>(null);
+  // Establish a version before mounting the media URL. A write during the
+  // initial read is then visible to the first connected event's comparison.
+  const metaUrl = getFileApiUrl(filePath, "meta", sourceSessionId);
+  const [baseline, setBaseline] = useState<string>();
+  const ready = baseline === metaUrl;
   const onNewContentRef = useRef(onNewContent);
   onNewContentRef.current = onNewContent;
   const tooLargeRef = useRef(tooLarge);
@@ -119,12 +121,13 @@ export function useFileWatch({
     onNewContentRef.current?.();
     setError(null);
     setWatching(false);
-    shownVersionRef.current = undefined;
-    if (!readMetaAtOnce) return;
+    shownVersionRef.current = null;
+    setBaseline(undefined);
+    const controller = new AbortController();
 
     let active = true;
     const requestId = ++syncRequestRef.current;
-    fetch(getFileApiUrl(filePath, "meta", sourceSessionId))
+    fetch(metaUrl, { signal: controller.signal })
       .then((r) => r.json())
       .then((d: { size?: number; mtime?: string; error?: string }) => {
         if (!active || requestId !== syncRequestRef.current) return;
@@ -134,12 +137,16 @@ export function useFileWatch({
       })
       .catch((nextError) => {
         if (active && requestId === syncRequestRef.current) setError(String(nextError));
+      })
+      .finally(() => {
+        if (active) setBaseline(metaUrl);
       });
 
     return () => {
       active = false;
+      controller.abort();
     };
-  }, [filePath, sourceSessionId, readMetaAtOnce]);
+  }, [metaUrl]);
 
   useEffect(() => {
     setWatching(false);
@@ -149,7 +156,7 @@ export function useFileWatch({
       esRef.current = null;
     }
 
-    if (!enabled) return;
+    if (!enabled || !ready) return;
 
     let active = true;
     const synchronize = () => {
@@ -165,12 +172,6 @@ export function useFileWatch({
           if (typeof next.size === "number" && !acceptSize(next.size)) return;
           setError(null);
           const version = fileVersion(next);
-          // The first connection establishes a baseline for the initial URL.
-          // A change event (even with missing metadata) always forces a reload.
-          if (shownVersionRef.current === undefined) {
-            shownVersionRef.current = version;
-            return;
-          }
           if (!fileVersionChanged(shownVersionRef.current, version)) return;
           shownVersionRef.current = version;
           onNewContentRef.current?.();
@@ -190,10 +191,12 @@ export function useFileWatch({
     const stopSupervising = superviseWatch(es);
 
     es.addEventListener("connected", () => {
+      if (!active) return;
       setWatching(true);
       synchronize();
     });
     es.addEventListener("change", (e) => {
+      if (!active) return;
       syncRequestRef.current += 1;
       shownVersionRef.current = null;
       try {
@@ -208,7 +211,7 @@ export function useFileWatch({
       setBust((b) => b + 1);
     });
     const markDisconnected = () => {
-      setWatching(false);
+      if (active) setWatching(false);
     };
     es.addEventListener("error", markDisconnected);
     es.onerror = markDisconnected;
@@ -219,7 +222,7 @@ export function useFileWatch({
       stopSupervising();
       if (esRef.current === es) esRef.current = null;
     };
-  }, [filePath, sourceSessionId, enabled, watchAttempt, superviseWatch]);
+  }, [filePath, sourceSessionId, enabled, ready, watchAttempt, superviseWatch]);
 
-  return { watching, bust, size, error, setError };
+  return { ready, watching, bust, size, error, setError };
 }

@@ -46,3 +46,34 @@ export function buildSlashCommandLayout(commands: SlashCommandInfo[], query = ""
     .filter((group) => group.items.length > 0);
   return { commands: groups.flatMap((group) => group.items.map(({ command }) => command)), groups };
 }
+
+export interface ProjectCatalog {
+  cwd: string;
+  commands: SlashCommandInfo[];
+  error: boolean;
+  expires: number;
+}
+
+export function failedCatalog(cwd: string, previous?: ProjectCatalog): ProjectCatalog {
+  return {
+    cwd,
+    commands: previous?.cwd === cwd ? previous.commands : [],
+    error: true,
+    expires: Date.now() + 3000,
+  };
+}
+
+/** An unknown command directory cannot authorize a destructive local alias. */
+export function resolveSlashPrompt(prompt: string, catalog?: ProjectCatalog): string | null {
+  const name = prompt.match(/^\/([^\s]+)/)?.[1];
+  if (!name || catalog?.commands.some((c) => c.name === name)) return prompt;
+  const exact = catalog?.commands.find(
+    (c) => c.source === "skill" && slashMatchRank(c, name.toLowerCase()) === 0,
+  );
+  if (exact) return "/" + exact.name + prompt.slice(name.length + 1);
+  if (name === "reset") {
+    if (!catalog || catalog.error || catalog.expires <= Date.now()) return null;
+    return "/clear" + prompt.slice("/reset".length);
+  }
+  return prompt;
+}

@@ -1,4 +1,4 @@
-import { stripTaskNotifications } from "../../../lib/claude-command.mjs";
+import { userContent } from "../../../lib/claude-command.mjs";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { ClaudeAttachment, ClaudeTool, Message } from "@/app/claude/types";
 import { images, maxFiles, maxTotal, maxText } from "../../claude/attachment-content.mjs";
@@ -193,6 +193,14 @@ export class Transcript {
     if (event.status) {
       const previous = tool.agent ?? { id: taskId, status: "running" as const };
       const status = event.status;
+      // The SDK can emit the structured event before echoing its XML envelope.
+      if (
+        tool.agent?.id === taskId &&
+        previous.status === status &&
+        (!event.progress || previous.progress === event.progress) &&
+        (!event.error || previous.error === event.error)
+      )
+        return;
       this.update({
         ...tool,
         status: toolStatus(status),
@@ -207,36 +215,6 @@ export class Transcript {
         },
       });
     }
-  }
-
-  private consumeNotifications(raw: string) {
-    return stripTaskNotifications(raw, (body: string) => {
-      const item = parseNotification(body);
-      if (item.id) this.notifyAgent(item, item.id);
-    });
-  }
-
-  private cleanContent(content: unknown): unknown {
-    if (typeof content === "string") return this.consumeNotifications(content);
-    if (!Array.isArray(content)) return content;
-    let changed = false;
-    const next: unknown[] = [];
-    for (const block of content) {
-      if (block && typeof block === "object" && block.type === "text" && typeof block.text === "string") {
-        if (block.text.startsWith("[Claude Web attachment] ")) {
-          next.push(block);
-          continue;
-        }
-        const cleaned = this.consumeNotifications(block.text);
-        if (cleaned !== block.text) {
-          changed = true;
-          if (cleaned) next.push({ ...block, text: cleaned });
-          continue;
-        }
-      }
-      next.push(block);
-    }
-    return changed ? next : content;
   }
 
   private applyTaskEvent(event: TaskEvent, toolUseId: string): boolean {
@@ -480,8 +458,11 @@ export class Transcript {
     if (parent && !isAgent(this.tools.get(parent)?.tool)) return;
     const original = (message as { content?: unknown })?.content;
     const raw =
-      !parent && role === "user" && !(message as { literalInput?: boolean })?.literalInput
-        ? this.cleanContent(original)
+      !parent && role === "user"
+        ? userContent(message as { content?: unknown }, (body) => {
+            const item = parseNotification(body);
+            if (item.id) this.notifyAgent(item, item.id);
+          })
         : original;
     const pushText = (value: string) => {
       const meta = message as Message;

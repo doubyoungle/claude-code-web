@@ -99,6 +99,20 @@ test("alias discovery rejects unauthorized, busy, mismatched and cancelled submi
   assert.equal(failed.status, 503);
   assert.match((await failed.json()).error, /重试/);
   assert.equal((await readFile(calls, "utf8")).trim(), "called");
+  // An in-progress discovery must be interrupted, not left holding the
+  // session until its 10 second timeout. No user turn may start afterwards.
+  await writeFile(executable, '#!/usr/bin/env node\nrequire("node:fs").writeFileSync(' +
+    JSON.stringify(calls) + ', "discovering");\nprocess.stdin.resume();\n');
+  const delayedKey = randomUUID();
+  const delayed = call({}, delayedKey);
+  for (let i = 0; i < 200 && (await readFile(calls, "utf8")) !== "discovering"; i++)
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(await readFile(calls, "utf8"), "discovering");
+  assert.ok(cancelSubmission(delayedKey));
+  const cancelled = await delayed;
+  assert.equal(cancelled.status, 409);
+  assert.equal((await cancelled.json()).error, "提交已取消");
+  assert.equal(registry.active.size, 0);
   // Simulate the SDK handshake and record only fixture user inputs. A project
   // command wins over the built-in spelling, including for a multipart prompt.
   for (const custom of [true, false]) {

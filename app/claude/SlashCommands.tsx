@@ -3,10 +3,15 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { useEnterSendMode } from "@/hooks/useEnterSendMode";
 import { useTokenMenu } from "@/hooks/useTokenMenu";
-import type { SlashCommandInfo } from "@/lib/composer-slash-commands";
-import { filterSlashCommands, buildSlashCommandLayout } from "@/lib/composer-slash-commands";
+import type { ProjectCatalog, SlashCommandInfo } from "@/lib/composer-slash-commands";
+import {
+  filterSlashCommands,
+  buildSlashCommandLayout,
+  failedCatalog,
+  resolveSlashPrompt,
+  slashMatchRank,
+} from "@/lib/composer-slash-commands";
 import styles from "./SlashCommands.module.css";
-import { normalizeCommandAlias } from "./command-alias.mjs";
 
 const local: SlashCommandInfo[] = Object.entries({
   new: "新建会话",
@@ -36,15 +41,24 @@ interface Props {
   setDraft: (value: string) => void;
   input: RefObject<HTMLTextAreaElement | null>;
   disabled: boolean;
+  onNotice: (message: string) => void;
   onLocal: (name: string, args: string) => void;
 }
 
-type Catalog = { cwd: string; commands: SlashCommandInfo[]; error: boolean; expires: number };
-
-export function useSlashCommands({ cwd, trusted, draft, setDraft, input, disabled, onLocal }: Props) {
+export function useSlashCommands({
+  cwd,
+  trusted,
+  draft,
+  setDraft,
+  input,
+  disabled,
+  onLocal,
+  onNotice,
+}: Props) {
   const sendMode = useEnterSendMode();
   const panel = useRef<HTMLDivElement>(null);
-  const [catalog, setCatalog] = useState<Catalog>();
+  const [catalog, setCatalog] = useState<ProjectCatalog>();
+  if (catalog && (!trusted || cwd !== catalog.cwd)) setCatalog(undefined);
   const name = draft.slice(1).toLowerCase();
   const exactAlias = trusted && catalog?.cwd === cwd && catalog.commands.some((c) => c.name === name);
   const query =
@@ -64,8 +78,9 @@ export function useSlashCommands({ cwd, trusted, draft, setDraft, input, disable
     commands.length,
   );
 
+  const discover = open || /^\/reset(?:\s|$)/.test(draft);
   useEffect(() => {
-    if (!open || !trusted || !cwd) return;
+    if (!discover || !trusted || !cwd) return;
     const delay = data ? Math.max(0, data.expires - Date.now()) : 100;
     const controller = new AbortController();
     const timer = setTimeout(async () => {
@@ -93,15 +108,14 @@ export function useSlashCommands({ cwd, trusted, draft, setDraft, input, disable
             expires: Date.now() + 30000,
           });
       } catch {
-        if (!controller.signal.aborted)
-          setCatalog({ cwd, commands: [], error: true, expires: Date.now() + 3000 });
+        if (!controller.signal.aborted) setCatalog(failedCatalog(cwd, data));
       }
     }, delay);
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [cwd, data, open, trusted]);
+  }, [cwd, data, discover, trusted]);
 
   useEffect(() => {
     if (!open) return;
@@ -120,9 +134,22 @@ export function useSlashCommands({ cwd, trusted, draft, setDraft, input, disable
     setDraft("/" + name + " ");
     input.current?.focus();
   }
+  function resolvePrompt(prompt: string) {
+    const token = prompt.match(/^\/(\S+)/)?.[1];
+    if (!token || localNames.has(token)) return prompt;
+    const resolved = resolveSlashPrompt(prompt, data);
+    if (resolved === null) {
+      onNotice(trusted ? "请等待命令目录加载成功后再执行 /reset" : "请先信任项目以确认 /reset 命令");
+      return "";
+    }
+    if (trusted && query !== null && (!data || data.error) && !commands.length && token !== "auto-compact") {
+      onNotice("命令目录尚未就绪，请确认命令后重试");
+      return "";
+    }
+    return resolved;
+  }
   function handleSubmit(prompt: string) {
     const match = prompt.trim().match(/^\/([^\s]+)(?:\s+([\s\S]*))?$/);
-    if (match?.[1] === "reset" && !data?.commands.some((c) => c.name === "reset")) match[1] = "clear";
     if (!match || !localNames.has(match[1])) return false;
     if (match[1] === "help") {
       setDraft("/");
@@ -142,12 +169,12 @@ export function useSlashCommands({ cwd, trusted, draft, setDraft, input, disable
       close();
       return true;
     }
-    if (e.shiftKey || e.altKey || !commands.length) return false;
+    if (e.shiftKey || e.altKey || !commands.length || (key === "Enter" && draft === "/reset")) return false;
     if (key === "Tab" || key === "Enter") {
       if (
         key === "Enter" &&
         ((sendMode === "ctrlEnter" && !e.ctrlKey && !e.metaKey) ||
-          (exactAlias ? draft : normalizeCommandAlias(draft)) === "/" + commands[index].name)
+          slashMatchRank(commands[index], query ?? "") === 0)
       )
         return false;
       e.preventDefault();
@@ -188,7 +215,7 @@ export function useSlashCommands({ cwd, trusted, draft, setDraft, input, disable
         ) : !data ? (
           <p>正在加载 Claude Code 命令…</p>
         ) : data.error ? (
-          <p>Claude Code 命令加载失败</p>
+          <p>{data.commands.length ? "命令刷新失败，暂用上次结果" : "Claude Code 命令加载失败"}</p>
         ) : null}
         {!commands.length && (!trusted || data) && <p>未找到匹配的命令</p>}
         {groups.map(({ source, items }) => (
@@ -220,5 +247,5 @@ export function useSlashCommands({ cwd, trusted, draft, setDraft, input, disable
       </div>
     </div>
   );
-  return { menu, onKeyDown, handleSubmit };
+  return { menu, onKeyDown, handleSubmit, resolvePrompt };
 }

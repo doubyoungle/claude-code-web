@@ -72,10 +72,13 @@ export async function menuCommands(commands: SlashCommand[], cwd: string, env: N
 
 // An empty input stream only performs the SDK handshake. No user prompt,
 // model turn, persisted session, hooks or MCP servers are needed for discovery.
-export async function commandCatalog(cwd: string, env: NodeJS.ProcessEnv) {
+export async function commandCatalog(cwd: string, env: NodeJS.ProcessEnv, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const executable = claudeExecutable();
   const abortController = new AbortController();
-  const timer = setTimeout(() => abortController.abort(), 10000);
+  const abort = () => abortController.abort();
+  signal?.addEventListener("abort", abort, { once: true });
+  const timer = setTimeout(abort, 10000);
   let run: ReturnType<typeof query> | undefined;
   try {
     run = query({
@@ -97,6 +100,7 @@ export async function commandCatalog(cwd: string, env: NodeJS.ProcessEnv) {
     return await menuCommands(await run.supportedCommands(), cwd, env);
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener("abort", abort);
     run?.close();
   }
 }

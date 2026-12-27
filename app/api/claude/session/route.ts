@@ -1,6 +1,6 @@
 import { commandMarkdown } from "@/app/claude/command-format.mjs";
 import { commandHistory } from "@/lib/claude-history";
-import { stripTaskNotifications, commandText } from "@/lib/claude-command.mjs";
+import { userContent, sessionTitle } from "@/lib/claude-command.mjs";
 import { searchIndex } from "@/lib/claude-index";
 import { isAbsolute } from "node:path";
 import {
@@ -33,24 +33,22 @@ function fenced(value: unknown) {
 
 function markdown(info: SDKSessionInfo, messages: SessionMessage[]) {
   const lines = [
-    "# " + (commandText(info.summary) || "Claude Code").replace(/[\r\n]+/g, " "),
+    "# " + (sessionTitle(info.summary, info.customTitle) || "Claude Code").replace(/[\r\n]+/g, " "),
     "会话 ID  " + info.sessionId,
   ];
   for (const { type, message } of messages) {
-    const content = (message as { content?: unknown })?.content;
+    const content =
+      type === "user"
+        ? userContent(message as { content?: unknown })
+        : (message as { content?: unknown })?.content;
     const parts: string[] = [];
     const speaker = type;
     const meta = message as {
-      literalInput?: boolean;
       commandOutput?: boolean;
       commandName?: string;
       commandError?: boolean;
     };
-    const addText = (text: string) => {
-      const value =
-        type === "user" && !meta.literalInput && !text.startsWith("[Claude Web attachment] ")
-          ? stripTaskNotifications(text)
-          : text;
+    const addText = (value: string) => {
       if (value)
         parts.push(
           meta.commandOutput && !commandMarkdown(meta.commandName, meta.commandError) ? fenced(value) : value,

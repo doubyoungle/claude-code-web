@@ -9,6 +9,7 @@ import { commandText, commandParts } from "./claude-command.mjs";
 type Command = { text: string; name: string };
 type NativeRows = {
   typed: Set<string>;
+  protocol: Set<string>;
   local: Set<string>;
   caveats: Set<string>;
   outputs: Map<string, { row: SessionMessage; commandName: string }>;
@@ -37,6 +38,7 @@ async function nativeRows(
 ): Promise<NativeRows | undefined> {
   if (!isAbsolute(cwd) || !/^[0-9a-f-]{36}$/i.test(id)) return;
   const typed = new Set<string>(),
+    protocol = new Set<string>(),
     local = new Set<string>(),
     caveats = new Set<string>();
   const outputs: NativeRows["outputs"] = new Map();
@@ -57,6 +59,7 @@ async function nativeRows(
         if (
           !line.includes('"local_command"') &&
           !line.includes("<task-notification>") &&
+          !line.includes("<system-reminder>") &&
           !line.includes("<command-") &&
           !line.includes("<local-command-")
         )
@@ -76,9 +79,13 @@ async function nativeRows(
           continue;
         const { uuid, parentUuid } = record;
         if (record.type === "user" && selected.has(uuid)) {
-          if (
-            !record.isMeta &&
-            (record.rowSource === "user" || record.promptId || record.rowSource === "human")
+          if (record.isMeta || record.rowSource === "harness" || record.origin?.kind === "task-notification")
+            protocol.add(uuid);
+          else if (
+            record.origin?.kind === "human" ||
+            record.rowSource === "user" ||
+            record.promptId ||
+            record.rowSource === "human"
           )
             typed.add(uuid);
           if (record.rowSource === "local") local.add(uuid);
@@ -112,7 +119,7 @@ async function nativeRows(
     } finally {
       await file.close();
     }
-    return { typed, local, caveats, outputs };
+    return { typed, protocol, local, caveats, outputs };
   } catch {
     return;
   }
@@ -141,15 +148,20 @@ export async function commandHistory(id: string, cwd: string, json = false) {
   const rows = await getSessionMessages(id, options);
   const commands = new Map<string, Command>();
   const candidates = new Map<string, string>();
+  const marked = (s: unknown) => typeof s === "string" && /<(?:task-notification|system-reminder)>/.test(s);
+  let hasProtocol = false;
   for (const row of rows) {
+    if (row.type !== "user") continue;
+    const content = (row.message as { content?: unknown })?.content;
+    if (marked(content) || (Array.isArray(content) && content.some((b) => marked(b?.text))))
+      hasProtocol = true;
     const raw = userText(row);
-    if (!raw || (!raw.includes("<task-notification>") && !/^\s*<(?:command-|local-command-)/.test(raw)))
-      continue;
+    if (!raw || !/^\s*<(?:command-|local-command-)/.test(raw)) continue;
     candidates.set(row.uuid, raw);
     const text = commandText(raw);
     if (text !== raw) commands.set(row.uuid, { text, name: text.slice(1).split(/\s/, 1)[0] });
   }
-  if (!candidates.size) return json ? rows : rows.filter((row) => row.type !== "system");
+  if (!candidates.size && !hasProtocol) return json ? rows : rows.filter((row) => row.type !== "system");
   const native = await nativeRows(id, cwd, new Set(rows.map((row) => row.uuid)), commands);
   if (json) return rows.map((row) => native?.outputs.get(row.uuid)?.row ?? row);
   const result: SessionMessage[] = [];
@@ -176,14 +188,9 @@ export async function commandHistory(id: string, cwd: string, json = false) {
       /^\s*<local-command-caveat>[\s\S]*<\/local-command-caveat>\s*$/.test(raw)
     )
       continue;
-    if (native?.typed.has(row.uuid) && raw?.includes("<task-notification>")) {
-      result.push({ ...row, message: { ...(row.message as object), literalInput: true } });
-      previous = undefined;
-      continue;
-    }
     const command = commands.get(row.uuid);
     if (local && command) {
-      result.push({ ...row, message: { role: "user", content: command.text } });
+      result.push({ ...row, message: { role: "user", content: command.text, literalInput: true } });
       previous = command;
       continue;
     }
@@ -195,7 +202,10 @@ export async function commandHistory(id: string, cwd: string, json = false) {
       }
     }
     previous = undefined;
-    result.push(row);
+    if (native?.typed.has(row.uuid) || native?.protocol.has(row.uuid)) {
+      const source = native.typed.has(row.uuid) ? { literalInput: true } : { taskProtocol: true };
+      result.push({ ...row, message: { ...(row.message as object), ...source } });
+    } else result.push(row);
   }
   return result;
 }

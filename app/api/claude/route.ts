@@ -2,12 +2,12 @@ import { cwdAccessRefusal } from "@/lib/file-access";
 import { commandCatalog } from "./commands/catalog";
 import { normalizeCommandAlias } from "@/app/claude/command-alias.mjs";
 import { commandHistory } from "@/lib/claude-history";
-import { commandText, commandEvents } from "@/lib/claude-command.mjs";
+import { sessionTitle, commandEvents } from "@/lib/claude-command.mjs";
 import { validMode, resolveTools } from "@/app/claude/permission-mode";
 import { homedir } from "node:os";
 import { approvedServers } from "@/lib/claude-resources";
 import { randomUUID } from "node:crypto";
-import { submissionCancelled, startJob, completeJob, currentJob, publish, taskList } from "./tasks/store";
+import { prepareSubmission, releaseSubmission, startJob, completeJob, currentJob, publish, taskList } from "./tasks/store";
 import { attachmentPrompt, validateAttachments } from "./attachments";
 import type { TaskEvent } from "@/app/claude/task-types";
 import { isEffort, isModel, messageUsage, modelSettings } from "./options";
@@ -72,10 +72,10 @@ export async function GET(req: Request) {
     }
     const sessions = (await listSessions())
       .filter((s) => s.cwd)
-      .map(({ sessionId, cwd, summary, lastModified }) => ({
+      .map(({ sessionId, cwd, summary, customTitle, lastModified }) => ({
         sessionId,
         cwd,
-        summary: commandText(summary),
+        summary: sessionTitle(summary, customTitle),
         lastModified,
       }));
     if (!versionCache || versionCache.until < Date.now()) {
@@ -98,7 +98,14 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   if (!allowed(req)) return failure("仅限本机工作区", 403);
+  const requestId = req.headers.get("x-claude-request");
+  const preparing = new AbortController();
+  if (requestId && !prepareSubmission(requestId, preparing)) return failure("重复提交", 409);
+  const preparation = AbortSignal.any([req.signal, preparing.signal]);
+  const cancelled = () => preparation.aborted;
+  const cancellation = () => failure("提交已取消", 409);
   try {
+    if (cancelled()) return cancellation();
     const {
       id,
       cwd: rawPath,
@@ -112,6 +119,7 @@ export async function POST(req: Request) {
       toolPreset,
       attachments,
     } = await req.json();
+    if (cancelled()) return cancellation();
     let files;
     try {
       files = validateAttachments(attachments);
@@ -144,19 +152,20 @@ export async function POST(req: Request) {
     )
       return failure("请检查项目路径和消息");
     if (id !== undefined && (typeof id !== "string" || !id)) return failure("会话与项目不匹配", 404);
-    const requestId = req.headers.get("x-claude-request");
-    const cancelled = () => req.signal.aborted || submissionCancelled(requestId);
-    if (cancelled()) return failure("提交已取消", 409);
+    if (cancelled()) return cancellation();
     if (id && active.has(id)) return failure("会话正在运行", 409);
     let commandPrompt = normalizeCommandAlias(prompt);
     const discoverAlias = trusted === true && commandPrompt !== prompt;
     if (discoverAlias) {
       const denied = await cwdAccessRefusal(cwd);
+      if (cancelled()) return cancellation();
       if (denied) return denied;
     }
     if (id && !(await valid(id, cwd).catch(() => false))) return failure("会话与项目不匹配", 404);
+    if (cancelled()) return cancellation();
     if (mode === "inherit" && !plan) {
       const resolved = await resolveSettings({ cwd, settingSources: ["user", "project", "local"] });
+      if (cancelled()) return cancellation();
       const filtered = filterEscalatingDefaultMode(resolved).permissions?.defaultMode;
       if (
         resolved.effective.permissions?.defaultMode === "bypassPermissions" ||
@@ -173,20 +182,21 @@ export async function POST(req: Request) {
     const sessionId: string = id || randomUUID();
     const abortController = new AbortController();
     // Reserve after async validation and before starting a discovery subprocess.
-    if (cancelled()) return failure("提交已取消", 409);
+    if (cancelled()) return cancellation();
     if (active.has(sessionId)) return failure("会话正在运行", 409);
     active.add(sessionId);
     if (discoverAlias) {
       try {
-        const commands = await commandCatalog(cwd, env);
+        const commands = await commandCatalog(cwd, env, preparation);
         if (commands.some((c) => c.name === "auto-compact")) commandPrompt = prompt;
       } catch {
         active.delete(sessionId);
+        if (cancelled()) return cancellation();
         return failure("无法确认项目中的 /auto-compact 命令，请重试", 503);
       }
       if (cancelled()) {
         active.delete(sessionId);
-        return failure("提交已取消", 409);
+        return cancellation();
       }
     }
     const execute = async (send: (event: TaskEvent) => void) => {
@@ -197,6 +207,11 @@ export async function POST(req: Request) {
         partial = false,
         finished = false;
       try {
+        const servers =
+          trusted === true && !plan && toolPreset !== "readonly" && !Array.isArray(toolPreset)
+            ? await approvedServers(cwd)
+            : {};
+        abortController.signal.throwIfAborted();
         const run = query({
           prompt: attachmentPrompt(commandPrompt, files, sessionId, true),
           options: {
@@ -217,10 +232,7 @@ export async function POST(req: Request) {
                 }
               : {}),
             strictMcpConfig: true,
-            mcpServers:
-              trusted === true && !plan && toolPreset !== "readonly" && !Array.isArray(toolPreset)
-                ? await approvedServers(cwd)
-                : {},
+            mcpServers: servers,
             ...(trusted === true && !plan && mode === "inherit"
               ? {}
               : {
@@ -285,7 +297,13 @@ export async function POST(req: Request) {
               content.filter((block) => block?.type === "tool_result").length === 1;
             transcript.accept(
               m.type,
-              m.message,
+              m.type === "user"
+                ? {
+                    ...m.message,
+                    literalInput: m.origin?.kind === "human",
+                    taskProtocol: m.origin?.kind === "task-notification" || m.isSynthetic,
+                  }
+                : m.message,
               m.uuid,
               m.parent_tool_use_id,
               singleResult && m.type === "user" ? m.tool_use_result : undefined,
@@ -352,20 +370,25 @@ export async function POST(req: Request) {
     if (managed) {
       const base = new Transcript();
       try {
-        if (id)
-          for (const m of await commandHistory(id, cwd))
+        if (id) {
+          const history = await commandHistory(id, cwd);
+          preparation.throwIfAborted();
+          for (const m of history)
             base.accept(m.type, m.message, m.uuid, m.parent_tool_use_id);
-        if (id) await base.restoreSubagents(id, cwd);
+          await base.restoreSubagents(id, cwd);
+          preparation.throwIfAborted();
+        }
       } catch {
         active.delete(sessionId);
+        if (cancelled()) return cancellation();
         return failure("无法读取原会话", 409);
       }
       const messages = base.finish();
       const text = prompt.trim() || "请查看所附文件。";
       messages.push({ role: "user", text, attachments: files });
-      if (req.signal.aborted || submissionCancelled(requestId)) {
+      if (cancelled()) {
         active.delete(sessionId);
-        return failure("提交已取消", 409);
+        return cancellation();
       }
       const job = startJob(
         sessionId,
@@ -399,6 +422,9 @@ export async function POST(req: Request) {
       },
     });
   } catch {
+    if (cancelled()) return cancellation();
     return failure("请检查项目目录、Claude Code 路径及用户配置");
+  } finally {
+    if (requestId) releaseSubmission(requestId, preparing);
   }
 }

@@ -840,7 +840,7 @@ function ImageViewer({ filePath, cwd, sourceSessionId, watchEnabled = true }: Pr
   const { t } = useI18n();
   const [naturalSize, setNaturalSize] = useState<{ w: number; h: number } | null>(null);
   const ext = getFileName(filePath).toLowerCase().split(".").pop() ?? "";
-  const { watching, bust, size, error, setError } = useFileWatch({
+  const { ready, watching, bust, size, error, setError } = useFileWatch({
     filePath,
     sourceSessionId,
     enabled: watchEnabled,
@@ -919,7 +919,7 @@ function ImageViewer({ filePath, cwd, sourceSessionId, watchEnabled = true }: Pr
         ) : (
           // eslint-disable-next-line @next/next/no-img-element
           <img
-            src={src}
+            src={ready ? src : undefined}
             alt={filePath}
             onLoad={(e) => {
               const img = e.currentTarget;
@@ -951,7 +951,7 @@ function AudioViewer({ filePath, cwd, sourceSessionId, watchEnabled = true }: Pr
   const { t } = useI18n();
   const [duration, setDuration] = useState<number | null>(null);
   const ext = getFileName(filePath).toLowerCase().split(".").pop() ?? "";
-  const { watching, bust, size, error, setError } = useFileWatch({
+  const { ready, watching, bust, size, error, setError } = useFileWatch({
     filePath,
     sourceSessionId,
     enabled: watchEnabled,
@@ -1024,7 +1024,7 @@ function AudioViewer({ filePath, cwd, sourceSessionId, watchEnabled = true }: Pr
             key={src}
             controls
             preload="metadata"
-            src={src}
+            src={ready ? src : undefined}
             onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
             onError={() => setError(t("files.audioLoadFailed"))}
             style={{ width: "100%" }}
@@ -1039,7 +1039,7 @@ function VideoViewer({ filePath, cwd, sourceSessionId, watchEnabled = true }: Pr
   const { t } = useI18n();
   const [duration, setDuration] = useState<number | null>(null);
   const ext = getFileName(filePath).toLowerCase().split(".").pop() ?? "";
-  const { watching, bust, size, error, setError } = useFileWatch({
+  const { ready, watching, bust, size, error, setError } = useFileWatch({
     filePath,
     sourceSessionId,
     enabled: watchEnabled,
@@ -1124,7 +1124,7 @@ function VideoViewer({ filePath, cwd, sourceSessionId, watchEnabled = true }: Pr
             controls
             playsInline
             preload="metadata"
-            src={src}
+            src={ready ? src : undefined}
             onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
             onError={() => setError(t("files.videoLoadFailed"))}
             style={{ maxWidth: "100%", maxHeight: "100%" }}
@@ -1139,14 +1139,12 @@ function DocumentViewer({ filePath, cwd, sourceSessionId, initialPage, watchEnab
   const { t } = useI18n();
   const ext = getFileExt(filePath);
   const isPdf = ext === "pdf";
-  const { watching, bust, size, error } = useFileWatch({
+  const { ready, watching, bust, size, error } = useFileWatch({
     filePath,
     sourceSessionId,
     enabled: watchEnabled,
     tooLarge: (fileSize) =>
       !isPdf && fileSize > DOCX_PREVIEW_MAX_BYTES ? "DOCX too large for preview (>10MB)" : null,
-    // Its size decides whether a DOCX previews at all, watched or not.
-    readMetaAtOnce: true,
   });
   const pageFragment = isPdf && initialPage && initialPage > 0 ? `#page=${initialPage}` : "";
   const previewUrl = `${usePreviewUrl(filePath, isPdf ? "read" : "preview", sourceSessionId, bust)}${pageFragment}`;
@@ -1222,7 +1220,7 @@ function DocumentViewer({ filePath, cwd, sourceSessionId, initialPage, watchEnab
         ) : (
           <iframe
             key={previewUrl}
-            src={previewUrl}
+            src={ready ? previewUrl : undefined}
             sandbox={isPdf ? undefined : "allow-same-origin"}
             title={t("i18n.previewFile", { file: getFileName(filePath) })}
             style={{

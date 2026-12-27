@@ -1,5 +1,5 @@
 import { commandHistory } from "./claude-history";
-import { outsideFences, stripTaskNotifications, commandText } from "./claude-command.mjs";
+import { userContent, sessionTitle, stripTaskNotifications } from "./claude-command.mjs";
 import { makeFilter, mayMatch, searchIndex } from "./claude-index";
 import { listSessions } from "@anthropic-ai/claude-agent-sdk";
 import { getClaudeUiState } from "./claude-ui-state";
@@ -51,7 +51,6 @@ function cache(): Map<string, CacheEntry> {
 }
 
 function cleanText(value: string): string {
-  value = outsideFences(value, (part) => part.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, " "));
   return value
     .replace(/\0/g, "")
 
@@ -85,11 +84,10 @@ function inputText(value: unknown): string {
 export function extractClaudeSearchUnits(messages: readonly unknown[]): SearchUnit[] {
   const units: SearchUnit[] = [];
   let totalChars = 0;
-  const add = (kind: SearchUnit["kind"], raw: string, uuid?: string, toolUseId?: string, literal = false) => {
+  const add = (kind: SearchUnit["kind"], raw: string, uuid?: string, toolUseId?: string) => {
     if (units.length >= MAX_UNITS_PER_SESSION || totalChars >= MAX_TOTAL_CHARS_PER_SESSION) return;
-    if (kind === "user" && !literal) {
-      raw = stripTaskNotifications(raw);
-    }
+    if (kind !== "user" && raw.includes("<system-reminder>"))
+      raw = stripTaskNotifications(raw, undefined, false, true);
     let text = cleanText(raw).slice(0, MAX_CHARS_PER_UNIT);
     const remaining = MAX_TOTAL_CHARS_PER_SESSION - totalChars;
     if (text.length > remaining) text = text.slice(0, remaining);
@@ -111,24 +109,18 @@ export function extractClaudeSearchUnits(messages: readonly unknown[]): SearchUn
       message?: { content?: unknown; literalInput?: boolean };
     };
     const uuid = typeof row.uuid === "string" ? row.uuid : undefined;
-    const content = row.message?.content;
+    const content =
+      row.type === "user" ? userContent(row.message ?? {}, undefined, true) : row.message?.content;
     if (row.type === "user") {
       if (typeof content === "string") {
-        add("user", content, uuid, undefined, row.message?.literalInput);
+        add("user", content, uuid);
         continue;
       }
       if (!Array.isArray(content)) continue;
       for (const part of content) {
         if (!part || typeof part !== "object") continue;
         const block = part as { type?: unknown; text?: unknown; tool_use_id?: unknown; content?: unknown };
-        if (block.type === "text" && typeof block.text === "string")
-          add(
-            "user",
-            block.text,
-            uuid,
-            undefined,
-            row.message?.literalInput || block.text.startsWith("[Claude Web attachment] "),
-          );
+        if (block.type === "text" && typeof block.text === "string") add("user", block.text, uuid);
         else if (block.type === "tool_result") {
           const output = toolResultText(block.content);
           if (output)
@@ -229,7 +221,7 @@ async function sessionUnits(
   terms: string[],
 ) {
   const key = JSON.stringify([
-    "local-command-v4",
+    "local-command-v5",
     sessionId,
     cwd,
     lastModified,
@@ -309,9 +301,8 @@ export async function searchClaudeSessions(
     const cwd = session.cwd!;
     const titles = [
       ...new Set(
-        [session.summary, session.customTitle, session.firstPrompt]
+        [sessionTitle(session.summary), session.customTitle, sessionTitle(session.firstPrompt ?? "")]
           .filter((value): value is string => typeof value === "string")
-          .map(commandText)
           .map(cleanText)
           .filter(Boolean),
       ),
@@ -319,7 +310,7 @@ export async function searchClaudeSessions(
     const titleText = titles.join(" ");
     const displaySummary =
       redactSecrets(
-        cleanText(commandText(session.summary || session.customTitle || session.firstPrompt || cwd)),
+        cleanText(sessionTitle(session.summary || session.firstPrompt || cwd, session.customTitle)),
       ).slice(0, 200) || cleanText(cwd).slice(0, 200);
     const titleScore = titleText ? score(titleText, terms, raw, 4.2) : null;
     if (titleScore !== null) {
@@ -371,7 +362,7 @@ export async function searchClaudeSessions(
     const cwd = session.cwd!;
     const displaySummary =
       redactSecrets(
-        cleanText(commandText(session.summary || session.customTitle || session.firstPrompt || cwd)),
+        cleanText(sessionTitle(session.summary || session.firstPrompt || cwd, session.customTitle)),
       ).slice(0, 200) || cleanText(cwd).slice(0, 200);
     const weights: Record<SearchUnit["kind"], number> = { user: 3.2, assistant: 2.8, tool: 2.2 };
     let perSession = 0;
