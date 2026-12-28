@@ -13,6 +13,11 @@ export function isWindowsPathSyntax(value: string): boolean {
   return WINDOWS_ABSOLUTE_RE.test(value) || UNC_RE.test(value);
 }
 
+/** A project root the UI can use: POSIX absolute or Windows drive/UNC absolute. */
+export function isAbsoluteProjectPath(value: string): boolean {
+  return value.startsWith("/") || isWindowsPathSyntax(value);
+}
+
 /**
  * True for an @ token that names a directory to list instead of a query to
  * filter the project index by: a path from the filesystem root, home, or one

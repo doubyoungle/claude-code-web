@@ -153,7 +153,9 @@ try {
   await panel.locator(".terminal-status-dot.is-ready").waitFor({ timeout: 30000 });
   const term = panel.locator(".xterm-helper-textarea").first();
   await term.focus();
-  await page.keyboard.type("printf verified > ./pty-check.txt");
+  await page.keyboard.type(
+    process.platform === "win32" ? "echo verified > ./pty-check.txt" : "printf verified > ./pty-check.txt",
+  );
   await page.keyboard.press("Enter");
   for (let i = 0; i < 60 && !existsSync(join(cwd, "pty-check.txt")); i++) await page.waitForTimeout(100);
   assert(existsSync(join(cwd, "pty-check.txt")));

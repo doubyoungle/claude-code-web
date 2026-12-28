@@ -5,7 +5,7 @@ import { ModelSelector } from "@/components/ModelSelector";
 import { FileIcon, FolderIcon } from "@/components/SidebarIcons";
 import { useTokenMenu } from "@/hooks/useTokenMenu";
 import { useDebouncedQuery } from "@/hooks/useDebouncedQuery";
-import { isOutsideCwdPathQuery, lastPathSeparator } from "@/lib/at-path";
+import { isAbsoluteProjectPath, isOutsideCwdPathQuery, lastPathSeparator } from "@/lib/at-path";
 import { replaceTextareaRange } from "@/lib/composer-textarea";
 import {
   AT_RESULT_LIMIT,
@@ -188,7 +188,7 @@ export function useMentions(
     !disabled && cwd && caret.start === caret.end ? extractAtQuery(draft.slice(0, caret.start)) : null;
   const query = token?.query ?? "";
   const browsing = isOutsideCwdPathQuery(query);
-  const active = !!token && cwd.startsWith("/");
+  const active = !!token && isAbsoluteProjectPath(cwd);
 
   useEffect(() => {
     if (!active || browsing) return;

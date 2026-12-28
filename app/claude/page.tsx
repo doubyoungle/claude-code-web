@@ -40,6 +40,7 @@ import { useEnterSendMode } from "@/hooks/useEnterSendMode";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useResizablePanel } from "@/hooks/useResizablePanel";
 import { useScrollbarVisibility } from "@/hooks/useScrollbarVisibility";
+import { isAbsoluteProjectPath } from "@/lib/at-path";
 import { formatShortRelativeTime } from "@/lib/i18n/format";
 import { revealHiddenCharacters } from "@/lib/mcp-server-display";
 import { getTurnAnchors, hasTurnRef } from "@/lib/message-display";
@@ -1493,7 +1494,7 @@ function Workspace() {
               title={label}
               aria-label={label}
               aria-pressed={activePanel === tab}
-              disabled={!cwd.startsWith("/") || reading}
+              disabled={!isAbsoluteProjectPath(cwd) || reading}
               onClick={() => {
                 setActivePanel((prev) => (prev === tab ? null : tab));
                 if (mobile) setSidebar(false);
@@ -1783,7 +1784,7 @@ function Workspace() {
               <div className={styles.status + " chat-input-controls"}>
                 <button
                   className={styles.action}
-                  disabled={busy || !cwd.startsWith("/")}
+                  disabled={busy || !isAbsoluteProjectPath(cwd)}
                   aria-pressed={trusted}
                   onClick={() => {
                     if (trusted) {
