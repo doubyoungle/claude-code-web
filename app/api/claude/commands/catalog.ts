@@ -17,8 +17,10 @@ async function sourceFor(
   env: NodeJS.ProcessEnv,
 ): Promise<SlashCommandInfo["source"]> {
   if (command.builtin) return "prompt";
+  if (command.source === "plugin" || command.source === "mcp" || command.source === "skill")
+    return command.source;
   const parts = command.name.split(":");
-  if (parts.some((part) => !part || part === "." || part === "..")) return "skill";
+  if (parts.some((part) => !part || part === "." || part === ".." || /[\\/]/.test(part))) return "unknown";
   const config = env.CLAUDE_CONFIG_DIR || join(env.HOME || homedir(), ".claude");
   const project = join(cwd, ".claude");
   const roots =
@@ -37,13 +39,28 @@ async function sourceFor(
       )
     )
       return "custom";
+    if (
+      await lstat(join(root, "skills", ...parts, "SKILL.md")).then(
+        (s) => s.isFile(),
+        () => false,
+      )
+    )
+      return "skill";
   }
-  return command.source && !["user", "project", "skill"].includes(command.source) ? "builtin" : "skill";
+  // Older CLIs have no source field. Only accept corroborated namespaces.
+  if (!command.source && parts.length > 1 && command.description?.startsWith("(" + parts[0] + ") "))
+    return "plugin";
+  return !command.source && command.name.startsWith("skill:") ? "skill" : "unknown";
 }
 
 export async function menuCommands(commands: SlashCommand[], cwd: string, env: NodeJS.ProcessEnv) {
   const unique = new Map<string, SlashCommand>();
-  for (const command of commands) {
+  for (const item of commands) {
+    // The CLI appends a display suffix which is not part of the slash token.
+    const command =
+      !item.builtin && item.name.endsWith(" (MCP)")
+        ? { ...item, name: item.name.slice(0, -6), source: "mcp" }
+        : item;
     if (validName(command.name) && (!unique.has(command.name) || command.builtin))
       unique.set(command.name, command);
   }

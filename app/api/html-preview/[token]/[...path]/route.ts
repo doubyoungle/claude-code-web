@@ -109,9 +109,17 @@ export async function GET(
       !["text/css", "text/vtt", "application/vnd.ms-fontobject"].includes(contentType)
     )
       return notFound();
-    // Fonts requested by the opaque frame require CORS.
-    const extra = contentType.startsWith("font/")
-      ? { ...PREVIEW_HEADERS, "Access-Control-Allow-Origin": "null" }
+    // A sandboxed frame has an opaque origin, including for sibling URLs.
+    // Only the validated static assets above can be read by anonymous CORS
+    // requests. No credentialed CORS, preflight, or HTML exception.
+    const mode = request.headers.get("sec-fetch-mode");
+    const anonymous =
+      request.headers.get("origin") === "null" &&
+      (!mode || mode === "cors") &&
+      !request.headers.has("cookie") &&
+      !request.headers.has("authorization");
+    const extra = anonymous
+      ? { ...PREVIEW_HEADERS, "Access-Control-Allow-Origin": "null", Vary: "Origin, Sec-Fetch-Mode" }
       : PREVIEW_HEADERS;
     const response = streamFile(filePath, opened, contentType, request.headers, false, extra, file);
     if (response.body) file = undefined; // FileHandle.createReadStream closes it on end or cancellation.

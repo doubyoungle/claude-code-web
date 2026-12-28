@@ -154,6 +154,19 @@ try {
   await term.focus();
   await page.keyboard.type("exit");
   await page.keyboard.press("Enter");
+  await panel.locator(".terminal-status-dot.is-exited").waitFor();
+  await panel.getByTitle("重启终端").click();
+  await panel.locator(".terminal-status-dot.is-ready").waitFor();
+  for (const count of [2, 3]) {
+    await panel.getByRole("button", { name: "在此文件夹中新建终端" }).click();
+    await page.waitForFunction((n) => document.querySelectorAll(".terminal-status-dot.is-ready").length === n, count);
+  }
+  const closeTabs = panel.getByTitle("终止终端");
+  assert.equal(await closeTabs.count(), 3);
+  await closeTabs.evaluateAll((buttons) => buttons.forEach((button) => button.click()));
+  await panel.waitFor({ state: "hidden" });
+  await page.waitForFunction((key) => JSON.parse(sessionStorage.getItem(key))?.tabs.length === 0, "claude:terminals:" + cwd);
+  console.log("PTY restart, multi-close and last-tab dismissal passed");
   assert.equal(await input.isEditable(), true);
   await modes.selectOption("acceptEdits");
   await page.waitForFunction(

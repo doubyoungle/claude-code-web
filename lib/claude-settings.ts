@@ -35,6 +35,7 @@ export class ClaudeSettingsError extends Error {
 }
 
 export type ClaudeSettingsView = {
+  pluginBusy?: boolean;
   settings: Record<string, unknown>;
   secretFields: string[];
   revision: string;
@@ -47,6 +48,7 @@ type JsonRecord = Record<string, unknown>;
 
 declare global {
   var __claudeWebSettingsQueue: Promise<void> | undefined;
+  var __claudeWebPluginSnapshots: Set<Promise<ClaudeSettingsView | null>> | undefined;
 }
 
 function homeDirectory(): string {
@@ -335,9 +337,29 @@ export async function withSettingsQueue<T>(operation: () => Promise<T>): Promise
   }
 }
 
+// Publish the queue position before any await. A read arriving on the same
+// tick as the plugin must not queue behind the entire CLI process.
+const pluginSnapshots = (globalThis.__claudeWebPluginSnapshots ??= new Set<
+  Promise<ClaudeSettingsView | null>
+>());
+export async function readDuringSettingsMutation<T>(
+  read: () => Promise<T>,
+  duringPlugin: (snapshot: ClaudeSettingsView) => Promise<T>,
+): Promise<T> {
+  const pending = pluginSnapshots.values().next().value;
+  if (!pending) return withSettingsQueue(read);
+  const snapshot = await pending;
+  if (!snapshot || snapshot.path !== claudeSettingsPath())
+    throw new ClaudeSettingsError(409, "插件操作期间无法读取设置，请稍后重试");
+  return duringPlugin(snapshot);
+}
+
 export async function getClaudeSettings(): Promise<ClaudeSettingsView> {
   const path = claudeSettingsPath();
-  return withSettingsQueue(async () => viewFromState(path, await readSettingsState(path)));
+  return readDuringSettingsMutation(
+    async () => viewFromState(path, await readSettingsState(path)),
+    async (snapshot) => structuredClone(snapshot),
+  );
 }
 
 export async function atomicWrite(path: string, text: string, mode: number): Promise<void> {
@@ -441,16 +463,25 @@ async function backupCurrent(state: FileState) {
 }
 // Hold the same queue as web saves through the entire CLI mutation.
 export function mutateSettingsWithCli(revision: string | undefined, run: () => Promise<string>) {
+  const { promise, resolve } = Promise.withResolvers<ClaudeSettingsView | null>();
+  pluginSnapshots.add(promise);
   return withSettingsQueue(async () => {
-    const current = await readSettingsState(claudeSettingsPath());
-    if (current.revision !== revision) throw new ClaudeSettingsError(409, "设置已变化，请刷新");
-    await backupCurrent(current);
-    await run();
+    try {
+      const path = claudeSettingsPath();
+      const current = await readSettingsState(path);
+      if (current.revision !== revision) throw new ClaudeSettingsError(409, "设置已变化，请刷新");
+      await backupCurrent(current);
+      resolve({ ...viewFromState(path, current), pluginBusy: true });
+      await run();
+    } finally {
+      pluginSnapshots.delete(promise);
+      resolve(null);
+    }
   });
 }
 
 export async function settingsBackup(action: string, revision?: string, id?: string) {
-  return withSettingsQueue(async () => {
+  const operation = async () => {
     const folder = await backupDir();
     const path = claudeSettingsPath();
     if (action !== "backups") {
@@ -474,5 +505,8 @@ export async function settingsBackup(action: string, revision?: string, id?: str
         .sort()
         .reverse(),
     };
-  });
+  };
+  return action === "backups"
+    ? readDuringSettingsMutation(operation, operation)
+    : withSettingsQueue(operation);
 }

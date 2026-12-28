@@ -38,6 +38,7 @@ async function git(
     env: readOnlyGitEnvironment(),
     signal,
   });
+  signal?.throwIfAborted();
   return stdout;
 }
 
@@ -45,6 +46,7 @@ async function findRepositoryRoot(cwd: string, signal?: AbortSignal): Promise<st
   try {
     return (await git(cwd, ["rev-parse", "--show-toplevel"], { signal })).replace(/\r?\n$/, "") || null;
   } catch {
+    signal?.throwIfAborted();
     return null;
   }
 }
@@ -115,6 +117,7 @@ async function readStagedRenameSource(
       }
     }
   } catch {
+    signal?.throwIfAborted();
     // An unborn HEAD has nothing to rename from.
   }
   return undefined;
@@ -126,6 +129,7 @@ async function isUnbornHead(repositoryRoot: string, signal?: AbortSignal): Promi
     await git(repositoryRoot, ["rev-parse", "--verify", "--quiet", "HEAD"], { signal });
     return false;
   } catch (error) {
+    signal?.throwIfAborted();
     return (error as { code?: unknown }).code === 1;
   }
 }
@@ -156,6 +160,7 @@ async function readTrackedLineStats(
     }
     return { additions, deletions };
   } catch {
+    signal?.throwIfAborted();
     return (await isUnbornHead(repositoryRoot, signal)) ? null : { additions: 0, deletions: 0 };
   }
 }
@@ -172,16 +177,18 @@ const NEWLINE = 0x0a;
  * preview, and anything but a regular file count 0. Read in chunks into `buffer`,
  * up to the size lstat reported, as readFileSync read up to the size it found.
  */
-async function countNewFileLines(filePath: string, buffer: Buffer): Promise<number> {
+async function countNewFileLines(filePath: string, buffer: Buffer, signal?: AbortSignal): Promise<number> {
   try {
     const stat = await fs.promises.lstat(filePath);
     if (!stat.isFile() || stat.size > TEXT_PREVIEW_MAX_BYTES || stat.size === 0) return 0;
+    signal?.throwIfAborted();
     const handle = await fs.promises.open(filePath, "r");
     try {
       let total = 0;
       let newlines = 0;
       let lastByte = -1;
       while (total < stat.size) {
+        signal?.throwIfAborted();
         const { bytesRead } = await handle.read(buffer, 0, Math.min(buffer.length, stat.size - total), null);
         if (bytesRead === 0) break;
         const chunk = buffer.subarray(0, bytesRead);
@@ -197,6 +204,7 @@ async function countNewFileLines(filePath: string, buffer: Buffer): Promise<numb
       await handle.close();
     }
   } catch {
+    signal?.throwIfAborted();
     return 0;
   }
 }
@@ -210,7 +218,7 @@ async function countNewLines(filePaths: readonly string[], signal?: AbortSignal)
   const worker = async () => {
     const buffer = Buffer.allocUnsafe(UNTRACKED_READ_CHUNK_BYTES);
     while (next < filePaths.length && !signal?.aborted) {
-      const lines = await countNewFileLines(filePaths[next++], buffer);
+      const lines = await countNewFileLines(filePaths[next++], buffer, signal);
       total += lines;
     }
   };
@@ -314,6 +322,7 @@ async function createTrackedFilePatch(
       { signal, maxBuffer: GIT_DIFF_MAX_BYTES },
     );
   } catch {
+    signal?.throwIfAborted();
     return null;
   }
 }
@@ -341,6 +350,7 @@ async function hasHeadBlob(repositoryRoot: string, gitPath: string, signal?: Abo
     const type = await git(repositoryRoot, ["cat-file", "-t", `HEAD:${gitPath}`], { signal });
     return type.trim() === "blob";
   } catch {
+    signal?.throwIfAborted();
     return false;
   }
 }
@@ -381,7 +391,9 @@ export async function getGitFileDiff(
 
   // The path as given, not its real path: a link (a file turned into one, say)
   // would show its target's diff, and a submodule is a directory.
+  signal?.throwIfAborted();
   const stat = await fs.promises.lstat(resolvedFilePath).catch(() => null);
+  signal?.throwIfAborted();
   if (!stat?.isFile()) return { supported: false };
 
   // A path in HEAD needs no working-copy bytes: `git diff HEAD` reads the blobs,
@@ -395,11 +407,13 @@ export async function getGitFileDiff(
   if (!hasHeadFile) {
     if (stat.size > TEXT_PREVIEW_MAX_BYTES) return { supported: false };
     signal?.throwIfAborted();
-    const buffer = fs.readFileSync(resolvedFilePath);
+    const buffer = await fs.promises.readFile(resolvedFilePath, { signal });
+    signal?.throwIfAborted();
     if (hasNullByte(buffer)) return { supported: false };
     newContent = buffer.toString("utf8");
   }
 
+  signal?.throwIfAborted();
   let patch: string;
   if (status === "untracked") {
     patch = createAddedFilePatch(relativePath, newContent!);
@@ -410,6 +424,7 @@ export async function getGitFileDiff(
       entry.originalPath,
       signal,
     );
+    signal?.throwIfAborted();
     if (trackedPatch === null) {
       if (status !== "added" || newContent === undefined) return { supported: false };
       patch = createAddedFilePatch(relativePath, newContent);

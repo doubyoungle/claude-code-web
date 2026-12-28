@@ -4,12 +4,14 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { lstat, mkdir, readdir, readFile, rename } from "node:fs/promises";
 import { claudeDir, claudeExecutable, claudeEnvironment } from "./claude-env.mjs";
-import { layer, projectPath, type Scope } from "./claude-layers";
+import { layer, layerFields, projectPath, type Scope } from "./claude-layers";
 import { serverSources, validName as valid } from "./claude-mcp-sources";
 import {
   atomicWrite,
   ClaudeSettingsError,
   mutateSettingsWithCli,
+  readDuringSettingsMutation,
+  type ClaudeSettingsView,
   settingsBackup,
   withSettingsQueue,
 } from "./claude-settings";
@@ -136,25 +138,36 @@ export async function resource({
   if (!["user", "project", "local"].includes(scope) || typeof source !== "string") fail("无效来源");
   const path = trusted === true && cwd ? await projectPath(cwd, trusted) : "";
   if (!path && scope !== "user") fail("请先信任项目");
-  if (action === "layers" || action === "saveLayer")
-    return withSettingsQueue(async () => {
+  if (action === "layers" || action === "saveLayer") {
+    const operation = async (snapshot?: ClaudeSettingsView) => {
       const layers = {
-        user: await layer("", "user"),
+        user: snapshot
+          ? {
+              settings: layerFields(snapshot.settings),
+              revision: snapshot.exists ? snapshot.revision : "new",
+            }
+          : await layer("", "user"),
         project: path ? await layer(path, "project") : undefined,
         local: path ? await layer(path, "local") : undefined,
       };
       if (action === "saveLayer" && scope === "user") return fail("请在主设置页修改用户配置");
       if (action === "saveLayer") layers[scope] = await layer(path, scope, text, revision);
-      return { layers };
-    });
+      return { layers, ...(snapshot && { pluginBusy: true }) };
+    };
+    return action === "layers"
+      ? readDuringSettingsMutation(operation, operation)
+      : withSettingsQueue(operation);
+  }
   if (scope === "local" && (id || action === "skills")) fail("技能仅支持用户或项目级");
 
   if (typeof id !== "string" || typeof text !== "string") fail("无效参数");
   if (["backup", "backups", "restore"].includes(action)) return settingsBackup(action, revision, id);
-  if (["skills", "write", "read", "archive"].includes(action))
-    return withSettingsQueue(() =>
-      documents(action, id, text, revision, scope === "user" ? "" : path, scope),
-    );
+  if (["skills", "write", "read", "archive"].includes(action)) {
+    const operation = () => documents(action, id, text, revision, scope === "user" ? "" : path, scope);
+    return action === "skills" || action === "read"
+      ? readDuringSettingsMutation(operation, operation)
+      : withSettingsQueue(operation);
+  }
   if (["plugins", "install", "uninstall", "enable", "disable"].includes(action)) {
     if (action !== "plugins") {
       if (!/^[\w][\w.-]{0,119}@[\w][\w.-]{0,119}$/.test(id)) fail("请使用 插件名@市场名");

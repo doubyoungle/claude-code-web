@@ -342,6 +342,48 @@ try {
   await dialog.getByRole("button", { name: "关闭设置" }).click();
   await dialog.waitFor({ state: "detached" });
   console.log("Redacted settings form, full JSON edit, mask preservation and save passed");
+  settingsView = { ...settingsView, pluginBusy: true };
+  await settingsButton.click();
+  await dialog.getByText("只读快照").waitFor();
+  assert.ok(await dialog.getByRole("button", { name: "保存设置" }).isDisabled());
+  await dialog.getByRole("button", { name: "关闭设置" }).click();
+  settingsView = { ...settingsView, pluginBusy: false };
+  let archived = false;
+  const slow = [];
+  await page.route("**/api/claude/resources", async (route) => {
+    const { action } = route.request().postDataJSON();
+    if (action === "mcp") {
+      await new Promise((resolve) => slow.push(resolve));
+      return jsonResponse(route, { servers: [] });
+    }
+    if (action === "skills") {
+      if (archived) return route.abort();
+      return jsonResponse(route, { skills: ["fixture-skill"] });
+    }
+    if (action === "read") return jsonResponse(route, { revision: "abc", text: "fixture" });
+    if (action === "archive") {
+      archived = true;
+      return jsonResponse(route, {});
+    }
+    throw Error(action);
+  });
+  for (let i = 0; i < 2; i++) {
+    await settingsButton.click();
+    await dialog.getByRole("button", { name: "资源管理" }).click();
+    await dialog.getByText("正在处理…").waitFor();
+    if (!i) await dialog.getByRole("button", { name: "关闭设置" }).click();
+  }
+  await dialog.getByRole("button", { name: "Skills", exact: true }).click();
+  const skill = dialog.getByRole("button", { name: "fixture-skill" });
+  await skill.waitFor();
+  slow.forEach((done) => done());
+  await skill.click();
+  page.once("dialog", (d) => d.accept());
+  await dialog.getByRole("button", { name: "归档技能" }).click();
+  await dialog.getByText(/技能已归档，但列表刷新失败/).waitFor();
+  assert.equal(await skill.count(), 0);
+  await dialog.getByRole("button", { name: "关闭设置" }).click();
+  console.log("Read-only settings, remount, tab switching and archive refresh failure passed");
   if (process.env.UI_CAPTURE) await page.screenshot({ path: process.env.UI_CAPTURE });
   assert.deepEqual(errors, []);
 } finally {

@@ -37,6 +37,7 @@ export async function GET(request: NextRequest) {
     // A closed request (a newer refresh replaced it) stops its scan.
     return NextResponse.json(await getGitStatus(cwd, request.signal));
   } catch (error) {
+    if (request.signal.aborted) return new Response(null, { status: 499 });
     return NextResponse.json({ error: errorMessage(error) }, { status: 500 });
   }
 }

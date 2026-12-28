@@ -225,7 +225,9 @@ function Actions({
             <ForkIcon size={13} />
             分支
           </button>
-          {user && <Checkpoint id={id} cwd={cwd} uuid={uuid} busy={disabled} onRestored={onRestored} />}
+          {user && (
+            <Checkpoint key={JSON.stringify([id, cwd, uuid])} id={id} cwd={cwd} uuid={uuid} busy={disabled} onRestored={onRestored} />
+          )}
         </>
       )}
       {pending && <span role="status">正在创建分支…</span>}

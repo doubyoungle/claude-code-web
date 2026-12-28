@@ -128,14 +128,27 @@ require("node:readline").createInterface({input: process.stdin}).on("line", line
   }
   if (msg.type === "user") {
     fs.writeFileSync(${JSON.stringify(calls)}, JSON.stringify(msg.message.content));
-    process.exit(0);
+    const banner = { type: "system", subtype: "informational", level: "notice",
+      content: "fixture-output", session_id: "${id}", uuid: "${randomUUID()}" };
+    const emit = value => console.log(JSON.stringify(value));
+    emit(banner);
+    emit(banner);
+    emit({...banner, level:"info", uuid:"${randomUUID()}"});
+    emit({...banner, level:"warning", uuid:"${randomUUID()}"});
+    emit({type:"result",subtype:"success",session_id:banner.session_id,
+      uuid:${custom ? "banner.uuid" : JSON.stringify(randomUUID())},
+      is_error:false, local_command:"fixture", result:banner.content});
   }
 });
 `);
     const attachments = [{ name: "note.txt", mimeType: "text/plain", data: "YQ==" }];
     const response = await call({ attachments, toolPreset: "readonly" });
     assert.equal(response.status, 200);
-    await response.text();
+    const events = (await response.text()).trim().split("\n").map(line=>JSON.parse(line));
+    const outputs = events.filter(event=>event.delta === "fixture-output");
+    assert.equal(outputs.length, custom ? 2 : 3);
+    assert.equal(outputs[1].commandError, true);
+    assert.equal(events.at(-1).done, true);
     const parts = JSON.parse(await readFile(calls, "utf8"));
     assert.match(parts[0].text, /note.txt/);
     assert.equal(parts.at(-1).text, custom ? "/auto-compact 50k" : "/autocompact 50k");

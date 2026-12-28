@@ -87,10 +87,16 @@ export async function POST(request: Request) {
   let run: ReturnType<typeof query> | undefined;
   let finish: (() => void) | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  // A disconnected read can stop immediately. An accepted restore must finish
+  // under the session lock even if its confirmation dialog was closed.
+  const cancelRead = () => abortController?.abort();
+  if (action !== "restore") request.signal.addEventListener("abort", cancelRead, { once: true });
   try {
+    if (action !== "restore") request.signal.throwIfAborted();
     const options = { dir: cwd };
     const info = await getSessionInfo(id, options);
     const history = info?.cwd === cwd ? await getSessionMessages(id, options) : [];
+    if (action !== "restore") request.signal.throwIfAborted();
     const message = history.find((row) => row.uuid === uuid && row.type === "user");
     if (!info || info.sessionId !== id || info.cwd !== cwd || !message || !isUserPrompt(message.message))
       return fail("找不到该项目中的真实用户消息", 404);
@@ -152,6 +158,7 @@ export async function POST(request: Request) {
   } catch {
     return fail("无法读取或恢复检查点，请检查本机 Claude Code 和文件状态", 500);
   } finally {
+    request.signal.removeEventListener("abort", cancelRead);
     registry.active.delete(id);
     finish?.();
     if (timer) clearTimeout(timer);

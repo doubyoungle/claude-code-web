@@ -15,6 +15,7 @@ type Tab = keyof typeof tabs;
 const scopes = { user: "用户", project: "项目", local: "本地" };
 type Scope = keyof typeof scopes;
 type ResponseData = {
+  pluginBusy?: boolean;
   issues?: string[];
   layers?: Partial<Record<Scope, { revision: string; settings: Record<string, unknown> }>>;
   servers?: { source: string; id: string; enabled: boolean; type: string; revision: string }[];
@@ -53,6 +54,7 @@ export function Resources({
   const [content, setContent] = useState("");
   const [version, setVersion] = useState("");
   const [message, setMessage] = useState("");
+  const [writing, setWriting] = useState(false);
   const [pending, setPending] = useState(false);
   const [event, setEvent] = useState("PreToolUse");
   const [matcher, setMatcher] = useState("");
@@ -68,7 +70,9 @@ export function Resources({
     const ctrl = new AbortController();
     request.current = ctrl;
     setPending(true);
-    onBusy(true);
+    const mutation = !["read", "layers", "skills", "plugins", "mcp", "backups"].includes(action);
+    setWriting(mutation);
+    onBusy(mutation);
     setMessage("");
     try {
       const call = async (args: object) => {
@@ -89,7 +93,18 @@ export function Resources({
         return;
       }
       if (action === "archive") {
-        result = await call({ action: "skills" });
+        // The archive is committed even if the follow-up list fails.
+        setId("");
+        setVersion("");
+        setContent("");
+        setData((old) => ({ ...old, skills: old.skills?.filter((skill) => skill !== key) }));
+        onDirty(false);
+        try {
+          result = await call({ action: "skills" });
+        } catch {
+          if (!ctrl.signal.aborted) setMessage("技能已归档，但列表刷新失败。请重新打开 Skills。");
+          return;
+        }
         setMessage("已归档到技能目录中的 .bak 文件");
       }
       if (["install", "uninstall", "enable", "disable", "restore"].includes(action)) {
@@ -128,6 +143,7 @@ export function Resources({
       if (request.current === ctrl) {
         request.current = null;
         setPending(false);
+        setWriting(false);
         onBusy(false);
       }
     }
@@ -142,7 +158,10 @@ export function Resources({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   function change(key: Tab, target: Scope = "user") {
-    if (!confirmLoss()) return;
+    if (writing || !confirmLoss()) return;
+    request.current?.abort();
+    request.current = null;
+    setPending(false);
     setTab(key);
     setScope(target);
     setCommand("");
@@ -194,7 +213,7 @@ export function Resources({
             type="button"
             key={key}
             className={tab === key ? styles.tabActive : styles.tab}
-            disabled={pending}
+            disabled={writing}
             onClick={() => change(key)}
           >
             {tabs[key]}
@@ -205,7 +224,7 @@ export function Resources({
         <fieldset
           className={styles.form}
           style={{ border: 0, minWidth: 0, padding: 0, margin: 0 }}
-          disabled={pending}
+          disabled={pending || data.pluginBusy}
         >
           {["hooks", "memory", "skills", "layers"].includes(tab) && (
             <label className={styles.field}>
@@ -552,11 +571,15 @@ export function Resources({
       </div>
       <footer className={styles.footer}>
         <span className={styles.saved} role="status">
-          {pending ? "正在处理…" : message || (dirty ? "有未保存更改" : scopes[scope] + "级配置")}
+          {data.pluginBusy
+            ? "插件操作进行中，配置为只读快照，请稍后刷新"
+            : pending
+              ? "正在处理…"
+              : message || (dirty ? "有未保存更改" : scopes[scope] + "级配置")}
         </span>
         <button
           className={styles.secondary}
-          disabled={pending}
+          disabled={writing}
           onClick={() => {
             if (confirmLoss()) back();
           }}

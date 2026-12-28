@@ -53,6 +53,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json(await getGitFileDiff(cwd, filePath, request.signal));
   } catch (error) {
+    if (request.signal.aborted) return new Response(null, { status: 499 });
     return NextResponse.json({ error: errorMessage(error) }, { status: 500 });
   }
 }

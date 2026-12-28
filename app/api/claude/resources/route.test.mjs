@@ -272,3 +272,55 @@ test("plugin mutation and web save share the revision lock", async (t) => {
   await assert.rejects(save, { status: 409 });
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")), changed);
 });
+
+test("CLI mutation exposes a redacted snapshot without blocking reads or bypassing write revisions", async (t) => {
+  const dir = join(home, "slow-plugin");
+  process.env.CLAUDE_CONFIG_DIR = dir;
+  t.after(() => { delete process.env.CLAUDE_CONFIG_DIR; });
+  await mkdir(dir);
+  const file = join(dir, "settings.json");
+  await writeFile(file, JSON.stringify({ model: "sonnet", env: { ANTHROPIC_AUTH_TOKEN: "secret-fixture" } }));
+  await writeFile(join(dir, "CLAUDE.md"), "notes");
+  const before = await getClaudeSettings();
+  const { mutateSettingsWithCli } = await jiti.import("@/lib/claude-settings");
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const mutation = mutateSettingsWithCli(before.revision, async () => {
+    await writeFile(file, "{partial");
+    started.resolve();
+    await release.promise;
+    await writeFile(file, JSON.stringify({ model: "opus" }));
+    return "";
+  });
+  // Reads submitted on the same tick as the writer also need a bounded wait.
+  const early = getClaudeSettings();
+  await started.promise;
+  const save = assert.rejects(saveClaudeSettings({ model: "stale" }, before.revision), { status: 409 });
+  const reads = Promise.all([early, getClaudeSettings(), resource({ action: "layers" }),
+    resource({ action: "backups" }), resource({ action: "skills" }), resource({ action: "read" })]);
+  let timer;
+  try {
+    const [first, view, layers, backups, skills, notes] = await Promise.race([
+      reads,
+      new Promise((_, reject) => { timer = setTimeout(() => reject(Error("reads blocked by plugin")), 1000); }),
+    ]);
+    assert.deepEqual(first, { ...before, pluginBusy: true });
+    assert.deepEqual(first, view);
+    assert.equal(layers.pluginBusy, true);
+    assert.deepEqual(layers.layers.user.settings, { model: "sonnet" });
+    assert.doesNotMatch(JSON.stringify([view, layers]), /secret-fixture/);
+    assert.ok(backups.backups.length > 0);
+    assert.deepEqual(skills.skills, []);
+    assert.equal(notes.text, "notes");
+    assert.equal(await readFile(file, "utf8"), "{partial");
+  } finally {
+    clearTimeout(timer);
+    release.resolve();
+    await Promise.all([mutation, save]);
+  }
+  const after = await getClaudeSettings();
+  assert.equal(after.pluginBusy, undefined);
+  assert.equal(after.settings.model, "opus");
+  await assert.rejects(mutateSettingsWithCli(after.revision, async () => { throw Error("failed"); }), /failed/);
+  assert.deepEqual(await getClaudeSettings(), after);
+});

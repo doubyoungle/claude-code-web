@@ -1,3 +1,4 @@
+import { turnOutput } from "./commands/output";
 import { cwdAccessRefusal } from "@/lib/file-access";
 import { commandCatalog } from "./commands/catalog";
 import { normalizeCommandAlias } from "@/app/claude/command-alias.mjs";
@@ -200,6 +201,7 @@ export async function POST(req: Request) {
       }
     }
     const execute = async (send: (event: TaskEvent) => void) => {
+      const output = turnOutput(commandPrompt);
       const transcript = new Transcript((tool) => send({ tool }));
       const permissions = createPermissions(cwd, abortController.signal, send, transcript.update, mode);
       let usage: ReturnType<typeof messageUsage>;
@@ -280,12 +282,9 @@ export async function POST(req: Request) {
             partial = true;
             send({ delta: m.event.delta.text });
           }
-          if (m.type === "system" && m.subtype === "informational" && m.level !== "info") {
-            for (const event of commandEvents(m.content, undefined, m.level === "warning")) send(event);
-          }
-          if (m.type === "system" && m.subtype === "local_command_output") {
-            for (const event of commandEvents(m.content, commandPrompt.trim().match(/^\/([^\s]+)/)?.[1])) {
-              partial = true;
+          if (m.type === "system" && (m.subtype === "informational" || m.subtype === "local_command_output")) {
+            for (const event of output.banner(m)) {
+              if (m.subtype === "local_command_output") partial = true;
               send(event);
             }
           }
@@ -316,9 +315,10 @@ export async function POST(req: Request) {
           if (m.type === "result") {
             transcript.finish();
             if (m.subtype !== "success") throw Error();
-            if (!partial && m.local_command) {
+            const display = !partial && output.firstResult(m);
+            if (display && m.local_command) {
               for (const event of commandEvents(m.result, m.local_command, m.is_error)) send(event);
-            } else if (!partial && !m.is_error) {
+            } else if (display && !m.is_error) {
               const unavailable = /^\/([^\s]+) isn't available in this environment/.exec(m.result);
               if (unavailable)
                 send({

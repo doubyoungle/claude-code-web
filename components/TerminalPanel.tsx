@@ -223,11 +223,11 @@ export function TerminalPanel({ tab, active, onNew, onRestart, onClosed, onClose
           writer.resize(Math.max(2, terminal.cols), Math.max(2, terminal.rows));
           if (shouldAutofocusTerminal() && container.offsetWidth && container.offsetHeight) terminal.focus();
         },
-        down: () => {
+        down: (exhausted) => {
           if (disposed || exited) return;
           connected = false;
           terminal.options.disableStdin = true;
-          if (!inputFailed) setStatus("connecting");
+          if (!inputFailed) setStatus(exhausted ? "error" : "connecting");
         },
       });
       detachRef.current = () => detach();

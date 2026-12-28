@@ -31,7 +31,9 @@ const labels = {
   prompt: "Claude Code CLI",
   skill: "Skills · 技能",
   custom: "自定义命令",
-  builtin: "其他来源",
+  plugin: "Plugins · 插件",
+  mcp: "MCP",
+  unknown: "其他来源",
 };
 
 interface Props {

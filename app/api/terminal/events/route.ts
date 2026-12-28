@@ -1,3 +1,4 @@
+import { TERMINALS_PER_STREAM } from "@/lib/terminal-limits";
 import { pageStreamLabel, registerPageStream } from "@/lib/page-stream-registry";
 import { getTerminalCwd, subscribeTerminal, type TerminalEvent } from "@/lib/terminal-manager";
 
@@ -8,7 +9,7 @@ export const runtime = "nodejs";
 export type TerminalStreamEvent = (TerminalEvent | { type: "missing" }) & { id: string };
 
 /**
- * One stream for all of a page's terminals (`?t=<id>:<offset>`, repeated), so they take one
+ * One stream per group of terminals (`?t=<id>:<offset>`, repeated), so they take one
  * connection of the browser's HTTP/1.1 pool, not one each (#2323). The page reopens it with
  * its current offsets when its set of terminals changes; each terminal replays from its offset.
  */
@@ -21,7 +22,7 @@ export async function GET(req: Request) {
     const after =
       cursor && /^\d+$/.test(cursor) && Number.isSafeInteger(Number(cursor)) ? Number(cursor) : undefined;
     terminals.set(id, after);
-    if (terminals.size > 64)
+    if (terminals.size > TERMINALS_PER_STREAM)
       return Response.json({ error: "Too many terminal subscriptions" }, { status: 400 });
   }
 

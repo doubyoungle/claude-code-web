@@ -19,6 +19,7 @@ const MASK = "••••••••";
 type JsonObject = Record<string, unknown>;
 type EnvRow = { key: string; value: string; secret: boolean };
 type SettingsView = {
+  pluginBusy?: boolean;
   settings: JsonObject;
   secretFields: string[];
   revision: string;
@@ -157,38 +158,45 @@ export function Settings({
     setError("");
   }, []);
 
-  const load = useCallback(
-    async (signal?: AbortSignal) => {
-      setLoading(true);
-      setError("");
-      setNotice("");
-      try {
-        const response = await fetch("/api/claude/settings", {
-          cache: "no-store",
-          headers: { "x-claude-web": "1" },
-          signal,
-        });
-        const data: unknown = await response.json().catch(() => null);
-        if (!response.ok) throw Error(fieldError(data, "无法读取 Claude Code 设置"));
-        if (!isRecord(data) || !isRecord(data.settings) || typeof data.revision !== "string")
-          throw Error("设置接口返回了无效数据");
-        if (signal?.aborted) return;
-        const next = data as unknown as SettingsView;
-        acceptView(next);
-      } catch (reason) {
-        if (signal?.aborted) return;
-        setError(reason instanceof Error ? reason.message : "无法读取 Claude Code 设置");
-      } finally {
-        if (!signal?.aborted) setLoading(false);
+  const reading = useRef<AbortController | null>(null);
+  const load = useCallback(async () => {
+    reading.current?.abort();
+    const controller = new AbortController();
+    reading.current = controller;
+    const { signal } = controller;
+    setLoading(true);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch("/api/claude/settings", {
+        cache: "no-store",
+        headers: { "x-claude-web": "1" },
+        signal,
+      });
+      const data: unknown = await response.json().catch(() => null);
+      if (!response.ok) throw Error(fieldError(data, "无法读取 Claude Code 设置"));
+      if (!isRecord(data) || !isRecord(data.settings) || typeof data.revision !== "string")
+        throw Error("设置接口返回了无效数据");
+      if (signal.aborted) return;
+      const next = data as unknown as SettingsView;
+      acceptView(next);
+    } catch (reason) {
+      if (signal.aborted) return;
+      setError(reason instanceof Error ? reason.message : "无法读取 Claude Code 设置");
+    } finally {
+      if (reading.current === controller) {
+        reading.current = null;
+        setLoading(false);
       }
-    },
-    [acceptView],
-  );
+    }
+  }, [acceptView]);
 
   useEffect(() => {
-    const controller = new AbortController();
-    void load(controller.signal);
-    return () => controller.abort();
+    void load();
+    return () => {
+      reading.current?.abort();
+      reading.current = null;
+    };
   }, [load]);
 
   useLayoutEffect(() => {
@@ -291,7 +299,7 @@ export function Settings({
   }
 
   async function save() {
-    if (!view || saving || loading) return;
+    if (!view || view.pluginBusy || saving || loading) return;
     let payload: JsonObject;
     if (mode === "json") {
       const parsed = parseObject(rawText);
@@ -428,7 +436,7 @@ export function Settings({
             <button
               type="button"
               className={styles.tab}
-              disabled={!view || loading || saving || dirty}
+              disabled={!view || view.pluginBusy || loading || saving || dirty}
               title={dirty ? "请先保存设置" : "MCP、Skills、Plugins、CLAUDE.md、Hooks 与备份"}
               onClick={() => {
                 setTab("cli");
@@ -503,7 +511,7 @@ export function Settings({
           />
         ) : (
           <>
-            <div className={styles.body}>
+            <div className={styles.body} inert={!!view.pluginBusy}>
               {secretFields.length > 0 && (
                 <div className={styles.maskedNote}>
                   <strong>{secretFields.length} 项密钥已掩码</strong>
@@ -733,6 +741,11 @@ export function Settings({
               )}
             </div>
 
+            {view.pluginBusy && (
+              <div className={styles.notice} role="status">
+                插件操作进行中，当前显示操作前的只读设置。完成后请重新加载。
+              </div>
+            )}
             {busy && (
               <div className={styles.notice} role="status">
                 当前有 Claude Code
@@ -750,7 +763,7 @@ export function Settings({
 
             <footer className={styles.footer}>
               <span className={unsaved ? styles.dirty : styles.saved} aria-live="polite">
-                {unsaved ? "● 有未保存更改" : notice ? "已保存" : "设置已同步"}
+                {view.pluginBusy ? "只读快照" : unsaved ? "● 有未保存更改" : notice ? "已保存" : "设置已同步"}
               </span>
               <button
                 type="button"
@@ -769,7 +782,7 @@ export function Settings({
               <button
                 type="button"
                 className={styles.primary}
-                disabled={!dirty || !!formError || saving || loading}
+                disabled={view.pluginBusy || !dirty || !!formError || saving || loading}
                 onClick={() => void save()}
               >
                 {saving ? "正在保存…" : "保存设置"}

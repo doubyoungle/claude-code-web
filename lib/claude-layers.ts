@@ -20,6 +20,9 @@ const keys = [
   "outputStyle",
   "alwaysThinkingEnabled",
 ];
+export function layerFields(settings: Record<string, unknown>) {
+  return Object.fromEntries(Object.entries(settings).filter(([key]) => keys.includes(key)));
+}
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 const fail = (text: string, status = 400): never => {
   throw new ClaudeSettingsError(status, text);
@@ -64,7 +67,7 @@ export async function layer(cwd: string, scope: Scope, text?: string, revision?:
   const current = state ? hash(state.text) : "new";
   const parsed = state ? parseJson(state.text) : {};
   validateSettings(parsed);
-  const shown = () => Object.fromEntries(Object.entries(parsed).filter(([k]) => keys.includes(k)));
+  const shown = () => layerFields(parsed);
   if (text !== undefined) {
     if (scope === "user") return fail("请在主设置页修改用户配置");
     if (current !== revision) return fail("文件已修改，请重新读取", 409);

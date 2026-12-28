@@ -105,6 +105,8 @@ try {
   page.setDefaultTimeout(12000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  let restoreCount = 0;
+  let reconciling = false;
   await page.route("**/api/cwd/validate", (route) => route.fulfill({ json: { cwd, success: true } }));
   await page.route("**/api/claude**", async (route) => {
     const req = route.request();
@@ -117,6 +119,13 @@ try {
         return route.fulfill({ json: { messages: [{ role: "assistant", text: "SIDECHAIN_HISTORY" }] } });
       }
       if (url.pathname.endsWith("/checkpoint")) {
+        if (body.action === "restore") {
+          assert.equal(body.confirm, "a".repeat(64));
+          assert.equal(body.uuid, "u1");
+          restoreCount++;
+          reconciling = true;
+          return route.abort();
+        }
         if (body.action === "timeline")
           return route.fulfill({
             json: {
@@ -127,8 +136,13 @@ try {
             },
           });
         assert.equal(body.action, "preview");
+        if (reconciling) {
+          reconciling = false;
+          return route.fulfill({ json: { filesChanged: [], canRewind: true } });
+        }
         return route.fulfill({
           json: {
+            fingerprint: "a".repeat(64),
             filesChanged: ["test.txt"],
             diffs: [{ path: "test.txt", oldText: "now", newText: "before_" + body.uuid }],
           },
@@ -225,6 +239,71 @@ try {
     .waitFor();
   await page.locator("dialog[open]").getByText("取消").click();
   console.log("Child transcript and checkpoint timeline diff passed");
+
+  const rollback = page.locator('[data-message-actions="u1"]').getByText("代码回滚");
+  const modal = page.locator("dialog[open]");
+  await page.evaluate(() => {
+    const fetch = window.fetch;
+    window.checkpointWait = { stage: "", waiting: false, aborted: 0 };
+    window.fetch = (url, options) => {
+      const state = window.checkpointWait;
+      const action = url === "/api/claude/checkpoint" ? JSON.parse(options.body).action : null;
+      if (
+        state.stage &&
+        (state.stage === action || (state.stage === "validate" && url === "/api/cwd/validate"))
+      ) {
+        state.waiting = true;
+        return new Promise((_, reject) => {
+          options.signal?.addEventListener("abort", () => {
+            state.aborted++;
+            state.waiting = false;
+            reject(options.signal.reason);
+          });
+        });
+      }
+      return fetch(url, options);
+    };
+  });
+  for (const stage of ["validate", "timeline", "preview"]) {
+    await page.evaluate((value) => {
+      window.checkpointWait.stage = value;
+    }, stage);
+    await rollback.click();
+    await page.waitForFunction(() => window.checkpointWait.waiting);
+    if (stage === "timeline") await modal.getByText("关闭").click();
+    else await page.keyboard.press("Escape");
+    await modal.waitFor({ state: "hidden", timeout: 1500 });
+    await page.waitForFunction(() => !window.checkpointWait.waiting);
+  }
+  assert.equal(await page.evaluate(() => window.checkpointWait.aborted), 3);
+  await page.evaluate(() => {
+    window.checkpointWait.stage = "validate";
+  });
+  await rollback.click();
+  await modal.getByText(/超时/).waitFor({ timeout: 15000 });
+  await modal.getByText("关闭").click();
+  await page.evaluate(() => {
+    window.checkpointWait.stage = "restore";
+  });
+  await rollback.click();
+  await modal.getByText("确认回滚文件").dblclick();
+  await modal.getByText(/回滚已提交/).waitFor();
+  await page.keyboard.press("Escape");
+  await modal.waitFor({ state: "hidden" });
+  await page.evaluate(() => {
+    window.checkpointWait.stage = "";
+  });
+  await rollback.click();
+  await modal.getByText(/仍有 1 个文件/).waitFor();
+  assert.equal(await modal.getByText("确认回滚文件").count(), 0);
+  await modal.getByText("关闭").click();
+  await rollback.click();
+  await modal.getByText("确认回滚文件").click();
+  await modal.getByText(/当前没有可回滚的文件变更/).waitFor();
+  assert.equal(restoreCount, 1);
+  assert.equal(await modal.getByText("确认回滚文件").count(), 0);
+  await modal.getByText("关闭").click();
+  console.log("Checkpoint cancellation, timeout, close during restore and read-only reconciliation passed");
 
   await page.locator('[data-message-actions="a1"] [data-action="fork"]').click();
   await page.waitForURL((url) => url.hash.includes("22222222-2222-4222-8222-000000000001"));

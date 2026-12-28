@@ -1,5 +1,5 @@
 "use client";
-import { useState, useRef } from "react";
+import { useEffect, useState, useRef } from "react";
 import type { RewindFilesResult } from "@anthropic-ai/claude-agent-sdk";
 
 import { editPreviewFile } from "@/lib/edit-preview";
@@ -28,6 +28,52 @@ function FileDiff({ path, diff }: { path: string; diff?: Diff | null }) {
     </details>
   );
 }
+// A missing acknowledgement is not evidence that a restore failed. Keep only
+// the target ID so a reopened dialog checks disk state before offering a retry.
+const outstanding = new Map<string, string>();
+function pendingTarget(id: string) {
+  try {
+    return sessionStorage.getItem("checkpoint-pending:" + id) ?? outstanding.get(id);
+  } catch {
+    return outstanding.get(id);
+  }
+}
+function rememberTarget(id: string, target?: string) {
+  if (target) outstanding.set(id, target);
+  else outstanding.delete(id);
+  try {
+    if (target) sessionStorage.setItem("checkpoint-pending:" + id, target);
+    else sessionStorage.removeItem("checkpoint-pending:" + id);
+  } catch {
+    // Page memory still covers dialog closure when storage is disabled.
+  }
+}
+
+async function post(url: string, body: object, signal: AbortSignal, timeout: number) {
+  signal.throwIfAborted();
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(), timeout);
+  const cancel = () => deadline.abort();
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "x-claude-web": "1", "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: deadline.signal,
+    });
+    const data = await response.json();
+    signal.throwIfAborted();
+    return { response, data };
+  } catch (error) {
+    if (deadline.signal.aborted) throw Error("检查点请求超时，请重试。");
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", cancel);
+  }
+}
+
 export function Checkpoint({
   id,
   cwd,
@@ -47,58 +93,108 @@ export function Checkpoint({
   const [notice, setNotice] = useState("");
   const [timeline, setTimeline] = useState<Point[]>([]);
   const [selected, setSelected] = useState(uuid);
+  const [pending, setPending] = useState(false);
+  const operation = useRef<AbortController | null>(null);
+  useEffect(() => {
+    return () => {
+      operation.current?.abort();
+      operation.current = null;
+    };
+  }, [id, cwd, uuid]);
   if (!id || !uuid) return null;
+  function close() {
+    operation.current?.abort();
+    operation.current = null;
+    setLoading(false);
+    dialog.current?.close();
+  }
   async function request(restore: boolean, target = selected, initial = false) {
-    if (loading || busy) return;
+    if (operation.current || busy || !target) return;
+    const previous = pendingTarget(id);
+    const point = previous ?? target;
+    const controller = new AbortController();
+    const signal = controller.signal;
+    operation.current = controller;
+    setPending(!!previous);
     setLoading(true);
-    setNotice("");
+    setNotice(previous ? "上次回滚结果待确认，正在核对工作区。" : "");
     setPreview(undefined);
-    setSelected(target);
+    setSelected(point);
     if (initial) {
       dialog.current?.showModal();
       setTimeline([]);
     }
+    const call = (action: "timeline" | "preview" | "restore") =>
+      post(
+        "/api/claude/checkpoint",
+        {
+          id,
+          cwd,
+          uuid: point,
+          action,
+          confirm: action === "restore" ? preview?.fingerprint : undefined,
+        },
+        signal,
+        action === "timeline" ? 15000 : 35000,
+      );
+    const finish = () => {
+      rememberTarget(id);
+      setPending(false);
+    };
     try {
-      const registration = await fetch("/api/cwd/validate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cwd }),
-      });
-      if (!registration.ok) throw Error("项目目录不可用");
-      const call = (action: string) =>
-        fetch("/api/claude/checkpoint", {
-          method: "POST",
-          headers: { "x-claude-web": "1", "Content-Type": "application/json" },
-          body: JSON.stringify({
-            id,
-            cwd,
-            uuid: target,
-            action,
-            confirm: restore ? preview?.fingerprint : undefined,
-          }),
-        });
-      if (initial) {
+      const registration = await post("/api/cwd/validate", { cwd }, signal, 10000);
+      if (!registration.response.ok) throw Error("项目目录不可用");
+      if (initial && !previous) {
         const listing = await call("timeline");
-        if (listing.ok) setTimeline((await listing.json()).timeline ?? []);
+        if (listing.response.ok) setTimeline(listing.data.timeline ?? []);
       }
-      const res = await call(restore ? "restore" : "preview");
-      const data = await res.json();
-      if (!res.ok) throw Error(data.error || "检查点不可用");
-      if (restore) {
-        const skipped = data.skippedLinks ?? data.skippedForFailedBackup ?? 0;
-        setNotice(
-          skipped
-            ? "已执行回滚，但跳过 " + skipped + " 个文件（链接或备份保护），请核对工作区。"
-            : "已执行文件回滚，请核对工作区。",
-        );
+      if (restore && !previous) {
+        rememberTarget(id, point);
+        setPending(true);
+        setNotice("回滚已提交，结果待确认。关闭窗口不会取消已提交的回滚。");
+        // Do not replay a restore on network failure. A read-only dry run below
+        // can establish remaining differences, not which process changed them.
+        const result = await call("restore").catch(() => null);
+        signal.throwIfAborted();
+        if (result?.response.ok && result.data?.canRewind === true) {
+          finish();
+          const skipped = result.data.skippedLinks ?? result.data.skippedForFailedBackup ?? 0;
+          setNotice(
+            skipped
+              ? "已执行回滚，但跳过 " + skipped + " 个文件（链接或备份保护），请核对工作区。"
+              : "已执行文件回滚，请核对工作区。",
+          );
+          onRestored?.();
+          return;
+        }
+        if (result && result.response.status >= 400 && result.response.status < 500) {
+          finish();
+          throw Error(result.data.error || "检查点不可用");
+        }
+        setNotice("回滚结果待确认，正在重新核对工作区。");
+      }
+      const { response, data } = await call("preview");
+      if (!response.ok || !data?.filesChanged) throw Error(data?.error || "检查点不可用");
+      if (previous || restore) {
+        finish();
         onRestored?.();
-      } else if (!data.filesChanged?.length)
+        setNotice(
+          data.skippedForFailedBackup
+            ? "回滚结果未能确认，部分文件缺少备份，请核对工作区。"
+            : data.filesChanged.length
+              ? "已重新核对，仍有 " + data.filesChanged.length + " 个文件与检查点不同。请检查后重新预览。"
+              : "已重新核对，当前没有可回滚的文件变更。",
+        );
+      } else if (!data.filesChanged.length)
         setNotice(data.skippedForFailedBackup ? "备份失败，无法恢复这些文件。" : "没有可回滚的文件变更。");
       else setPreview(data);
     } catch (e) {
-      setNotice((e as Error).message);
+      if (!signal.aborted) setNotice((pendingTarget(id) ? "回滚结果待确认。" : "") + (e as Error).message);
     } finally {
-      setLoading(false);
+      if (operation.current === controller) {
+        operation.current = null;
+        setLoading(false);
+      }
     }
   }
   return (
@@ -114,7 +210,8 @@ export function Checkpoint({
       <dialog
         ref={dialog}
         onCancel={(e) => {
-          if (loading) e.preventDefault();
+          e.preventDefault();
+          close();
         }}
         className={styles.dialog}
       >
@@ -127,7 +224,7 @@ export function Checkpoint({
                   key={point.uuid}
                   type="button"
                   aria-current={selected === point.uuid}
-                  disabled={busy || loading}
+                  disabled={busy || loading || pending}
                   onClick={() => void request(false, point.uuid)}
                 >
                   <small>
@@ -139,7 +236,7 @@ export function Checkpoint({
               ))}
             </nav>
           )}
-          {loading && <p>正在处理检查点…</p>}
+          {loading && !pending && <p>正在处理检查点…</p>}
           {notice && <p role="status">{notice}</p>}
           {preview && (
             <>
@@ -161,14 +258,19 @@ export function Checkpoint({
             </>
           )}
           <div className={styles.actions}>
-            <button
-              type="button"
-              className="project-trust-button"
-              disabled={loading}
-              onClick={() => dialog.current?.close()}
-            >
+            <button type="button" className="project-trust-button" onClick={close}>
               {preview ? "取消" : "关闭"}
             </button>
+            {pending && !loading && (
+              <button
+                className="project-trust-button"
+                type="button"
+                disabled={busy}
+                onClick={() => void request(false)}
+              >
+                重新核对
+              </button>
+            )}
             {preview && (
               <button
                 className="project-trust-button"

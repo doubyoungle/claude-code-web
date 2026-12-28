@@ -212,3 +212,23 @@ test("navigation checks handle encoded refresh, UTF-16, link hints and SVG ancho
   assert.ok(html.includes('href="' + body.url.replace("utf16.html", "index.html#part") + '"'));
   assert.ok(html.includes("外链"));
 });
+
+test("only anonymous opaque CORS reads of granted static assets get an origin header", async () => {
+  const { body } = await grantUrl(path.join(project, "site/index.html"));
+  const headers = { origin: "null", "sec-fetch-mode": "cors" };
+  const asset = body.url.replace("index.html", "style.css");
+  for (const [url, extra, expected] of [
+    [asset, {}, "null"],
+    [asset, {cookie:"test=1"}, null],
+    [asset, {authorization:"test"}, null],
+    [asset, {origin:"https://example.invalid"}, null],
+    [asset, {"sec-fetch-mode":"navigate"}, null],
+    [body.url, {}, null],
+    [body.url.replace("index.html","missing.css"), {}, null],
+  ]) {
+    const response = await serve(url,{headers:{...headers,...extra}});
+    assert.equal(response.headers.get("access-control-allow-origin"),expected);
+    assert.equal(response.headers.get("access-control-allow-credentials"),null);
+    await response.body?.cancel();
+  }
+});
