@@ -690,6 +690,7 @@ function Workspace() {
   const slash = useSlashCommands({
     onNotice: setError,
     cwd,
+    sessionId: id,
     trusted,
     draft,
     setDraft,
@@ -912,9 +913,12 @@ function Workspace() {
     await open(result.sessionId, result.cwd, false, locator);
   }
 
-  async function send() {
+  async function send(directCliCommand = false) {
     const files = attachments.files;
-    const prompt = slash.resolvePrompt(draft.trim() || (files.length ? "请查看所附文件。" : ""));
+    const prompt = slash.resolvePrompt(
+      directCliCommand ? draft : draft.trim() || (files.length ? "请查看所附文件。" : ""),
+      directCliCommand,
+    );
     if (readOnlyReason || cliBusy || attachments.loading || busy || abort.current || !prompt || !cwd || !catalog || picker || showTrust)
       return;
     if (slash.handleSubmit(prompt)) return;
@@ -954,6 +958,7 @@ function Workspace() {
           id: id || undefined,
           cwd,
           prompt,
+          directCliCommand: directCliCommand || undefined,
           ...turnFields(trusted, model, effort, permission, tools, { id, cwd }),
         }),
       });
@@ -1785,6 +1790,22 @@ function Workspace() {
                       {prompt}
                     </button>
                   ))}
+                </div>
+              )}
+              {slash.blockedSubmission && (
+                <div role="status" className="text-xs py-2">
+                  {slash.blockedSubmission === "loading" ? "正在加载命令目录，请稍后发出命令。" : (
+                    <>
+                      <span>无法获取当前项目的命令目录。</span>{" "}
+                      <button type="button" className={styles.action} onClick={slash.retryCatalog}>重新加载</button>{" "}
+                      {slash.canSendDirect && (
+                        <button type="button" className={styles.action} onClick={() => void send(true)}>
+                          直接交给 Claude Code
+                        </button>
+                      )}{" "}
+                      <button type="button" className={styles.action} onClick={slash.dismissBlocked}>取消</button>
+                    </>
+                  )}
                 </div>
               )}
               {recovery.records.map((record) => (

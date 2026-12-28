@@ -10,6 +10,9 @@ import {
   failedCatalog,
   resolveSlashPrompt,
   slashMatchRank,
+  slashCommandName,
+  slashSubmissionState,
+  canSendDirectCliCommand,
 } from "@/lib/composer-slash-commands";
 import styles from "./SlashCommands.module.css";
 
@@ -38,6 +41,7 @@ const labels = {
 
 interface Props {
   cwd: string;
+  sessionId: string;
   trusted: boolean;
   draft: string;
   setDraft: (value: string) => void;
@@ -49,6 +53,7 @@ interface Props {
 
 export function useSlashCommands({
   cwd,
+  sessionId,
   trusted,
   draft,
   setDraft,
@@ -60,6 +65,9 @@ export function useSlashCommands({
   const sendMode = useEnterSendMode();
   const panel = useRef<HTMLDivElement>(null);
   const [catalog, setCatalog] = useState<ProjectCatalog>();
+  const [blocked, setBlocked] = useState<{ cwd: string; sessionId: string; draft: string }>();
+  const matchesBlocked = blocked?.cwd === cwd && blocked.sessionId === sessionId && blocked.draft === draft;
+  if (blocked && !matchesBlocked) setBlocked(undefined);
   if (catalog && (!trusted || cwd !== catalog.cwd)) setCatalog(undefined);
   const name = draft.slice(1).toLowerCase();
   const exactAlias = trusted && catalog?.cwd === cwd && catalog.commands.some((c) => c.name === name);
@@ -80,7 +88,8 @@ export function useSlashCommands({
     commands.length,
   );
 
-  const discover = open || /^\/reset(?:\s|$)/.test(draft);
+  const draftCommand = slashCommandName(draft);
+  const discover = open || (!disabled && !!draftCommand && !localNames.has(draftCommand));
   useEffect(() => {
     if (!discover || !trusted || !cwd) return;
     const delay = data ? Math.max(0, data.expires - Date.now()) : 100;
@@ -136,19 +145,28 @@ export function useSlashCommands({
     setDraft("/" + name + " ");
     input.current?.focus();
   }
-  function resolvePrompt(prompt: string) {
-    const token = prompt.match(/^\/(\S+)/)?.[1];
-    if (!token || localNames.has(token)) return prompt;
-    const resolved = resolveSlashPrompt(prompt, data);
-    if (resolved === null) {
-      onNotice(trusted ? "请等待命令目录加载成功后再执行 /reset" : "请先信任项目以确认 /reset 命令");
+  const submissionState = slashSubmissionState(draft, data, trusted);
+  const blockedSubmission = matchesBlocked && submissionState !== "ready";
+  function resolvePrompt(prompt: string, direct = false) {
+    if (direct) {
+      return blockedSubmission && submissionState === "failed" && canSendDirectCliCommand(prompt) ? prompt : "";
+    }
+    const state = slashSubmissionState(prompt, data, trusted);
+    if (state !== "ready") {
+      setBlocked({ cwd, sessionId, draft });
+      if (state === "untrusted") onNotice("请先信任项目以载入 Claude Code 命令");
       return "";
     }
-    if (trusted && query !== null && (!data || data.error) && !commands.length && token !== "auto-compact") {
-      onNotice("命令目录尚未就绪，请确认命令后重试");
-      return "";
-    }
-    return resolved;
+    setBlocked(undefined);
+    const name = slashCommandName(prompt);
+    return name && localNames.has(name) ? prompt : resolveSlashPrompt(prompt, data) ?? "";
+  }
+  function retryCatalog() {
+    setCatalog((current) => current && { ...current, expires: 0 });
+  }
+  function dismissBlocked() {
+    setBlocked(undefined);
+    input.current?.focus();
   }
   function handleSubmit(prompt: string) {
     const match = prompt.trim().match(/^\/([^\s]+)(?:\s+([\s\S]*))?$/);
@@ -249,5 +267,11 @@ export function useSlashCommands({
       </div>
     </div>
   );
-  return { menu, onKeyDown, handleSubmit, resolvePrompt };
+  return {
+    menu, onKeyDown, handleSubmit, resolvePrompt, retryCatalog, dismissBlocked,
+    blockedSubmission: blockedSubmission && (submissionState === "failed" || submissionState === "loading")
+      ? submissionState
+      : undefined,
+    canSendDirect: !disabled && canSendDirectCliCommand(draft),
+  };
 }

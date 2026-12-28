@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { failedCatalog, resolveSlashPrompt } from "../../lib/composer-slash-commands.ts";
+import { failedCatalog, resolveSlashPrompt, slashSubmissionState, canSendDirectCliCommand } from "../../lib/composer-slash-commands.ts";
 
 const empty = { cwd: "/one", commands: [], expires: Date.now() + 60000, error: false };
 const catalog = {
@@ -38,4 +38,20 @@ test("failed refresh retains only same-project entries, exact names win over bar
     }),
     "/review",
   );
+});
+
+test("argument-bearing slash prompts wait for current discovery and retain their text", () => {
+  assert.equal(slashSubmissionState("/review  x\ny", undefined), "loading");
+  assert.equal(slashSubmissionState("/review x", { ...catalog, expires: 0 }), "loading");
+  assert.equal(slashSubmissionState("/review x", catalog), "ready");
+  assert.equal(slashSubmissionState("/review x", failedCatalog("/one", catalog)), "failed");
+  assert.equal(slashSubmissionState("Ordinary text", undefined), "ready");
+  assert.equal(slashSubmissionState("/tmp/workspace/file.txt", undefined), "ready");
+});
+
+test("explicit fallback admits only eligible CLI commands", () => {
+  assert.equal(canSendDirectCliCommand("/external:skill  keep spacing\n"), true);
+  for (const prompt of ["/reset x", "/COMPACT", "/rewind x", "/clear", "/exit", "/auto-compact 30k", "/tasks", "text"]) {
+    assert.equal(canSendDirectCliCommand(prompt), false, prompt);
+  }
 });

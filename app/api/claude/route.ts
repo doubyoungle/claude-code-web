@@ -2,6 +2,7 @@ import { cliBusy } from "./cli-busy";
 import { turnOutput } from "./commands/output";
 import { cwdAccessRefusal } from "@/lib/file-access";
 import { commandCatalog } from "./commands/catalog";
+import { canSendDirectCliCommand } from "@/lib/composer-slash-commands";
 import { normalizeCommandAlias } from "@/app/claude/command-alias.mjs";
 import { commandHistory } from "@/lib/claude-history";
 import { ambiguousSessionMessage, resolveClaudeSession } from "@/lib/claude-session-location";
@@ -129,6 +130,7 @@ export async function POST(req: Request) {
       confirmBypass,
       toolPreset,
       attachments,
+      directCliCommand,
     } = await req.json();
     if (cancelled()) return cancellation();
     let files;
@@ -165,9 +167,12 @@ export async function POST(req: Request) {
     if (id !== undefined && (typeof id !== "string" || !id)) return failure("会话与项目不匹配", 404);
     if (cancelled()) return cancellation();
     if (id && active.has(id)) return failure("会话正在运行", 409);
-    let commandPrompt = normalizeCommandAlias(prompt);
+    if (directCliCommand !== undefined && (directCliCommand !== true || !canSendDirectCliCommand(prompt)))
+      return failure("此命令不支持直接交给 Claude Code");
+    if (directCliCommand && trusted !== true) return failure("请先信任项目", 403);
+    let commandPrompt = directCliCommand ? prompt : normalizeCommandAlias(prompt);
     const discoverAlias = trusted === true && commandPrompt !== prompt;
-    if (discoverAlias) {
+    if (discoverAlias || directCliCommand) {
       const denied = await cwdAccessRefusal(cwd);
       if (cancelled()) return cancellation();
       if (denied) return denied;

@@ -68,6 +68,10 @@ async function commands() {
   await button("启用工具").click();
   await button("信任并启用工具").click();
   const input = page.getByLabel("消息", { exact: true });
+  await input.fill("/review   pasted args");
+  await input.press("Enter");
+  assert.equal(await input.inputValue(), "/review   pasted args");
+  assert.equal(sent.length, 0);
   await input.fill("/reset");
   await input.press("Enter");
   assert.equal(await input.inputValue(), "/reset");
@@ -87,13 +91,22 @@ async function commands() {
   await input.fill("/doesnotexist");
   await input.press("Enter");
   assert.equal(await input.inputValue(), "/doesnotexist");
+  await input.fill("/compact now");
+  await input.press("Enter");
+  assert.equal(await button("直接交给 Claude Code").count(), 0);
+  await input.fill("/plugin:analyze   input  ");
+  await input.press("Enter");
+  await button("直接交给 Claude Code").click();
+  await button("发送").waitFor();
+  assert.equal(sent[1]?.prompt, "/plugin:analyze   input  ");
+  assert.equal(sent[1]?.directCliCommand, true);
   refresh = false;
   await input.fill("/review");
   await page.clock.fastForward(4000);
   await page.getByText(/命令刷新失败/).waitFor({ state: "hidden" });
   await input.press("Enter");
   await button("发送").waitFor();
-  assert.equal(sent[1]?.prompt, "/skill:review");
+  assert.equal(sent[2]?.prompt, "/skill:review");
   await page.close();
   console.log("Slash cold reset, exact custom, cached refresh, retry and bare skill passed");
 }

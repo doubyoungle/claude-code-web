@@ -77,3 +77,32 @@ export function resolveSlashPrompt(prompt: string, catalog?: ProjectCatalog): st
   }
   return prompt;
 }
+
+export const webSlashCommandNames = [
+  "new", "clear", "resume", "model", "effort", "plan", "context", "terminal", "tasks", "help",
+] as const;
+const webCommands = new Set<string>(webSlashCommandNames);
+const directCliExcluded = new Set([
+  "reset", "compact", "auto-compact", "autocompact", "rewind", "fork", "rename", "delete",
+  "exit", "quit", "logout", "login", "permissions", "reload-plugins", "plugin",
+]);
+
+export function slashCommandName(prompt: string): string | undefined {
+  return prompt.trimStart().match(/^\/([^/\s]+)(?=\s|$)/)?.[1];
+}
+
+export function slashSubmissionState(prompt: string, catalog?: ProjectCatalog, trusted = true) {
+  const name = slashCommandName(prompt);
+  if (!name || webCommands.has(name)) return "ready";
+  if (!trusted) {
+    return ["cost", "status", "compact", "autocompact", "auto-compact"].includes(name) ? "ready" : "untrusted";
+  }
+  if (catalog?.error) return "failed";
+  if (!catalog || catalog.expires <= Date.now()) return "loading";
+  return "ready";
+}
+
+export function canSendDirectCliCommand(prompt: string): boolean {
+  const name = slashCommandName(prompt)?.toLowerCase();
+  return !!name && !webCommands.has(name) && !directCliExcluded.has(name);
+}

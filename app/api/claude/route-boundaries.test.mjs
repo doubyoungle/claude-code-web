@@ -154,3 +154,18 @@ require("node:readline").createInterface({input: process.stdin}).on("line", line
     assert.equal(parts.at(-1).text, custom ? "/auto-compact 50k" : "/autocompact 50k");
   }
 });
+
+test("direct CLI commands still require trusted, authorized projects and reject guarded commands", async (t) => {
+  const cwd = await realpath(await mkdtemp(join(tmpdir(), "direct-command-access-")));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const { POST } = await jiti.import("./route.ts");
+  function submit(prompt, trusted) {
+    return POST(new Request("http://localhost:30142/api/claude", {
+      method: "POST", headers, body: JSON.stringify({ cwd, prompt, trusted, directCliCommand: true }),
+    }));
+  }
+  assert.equal((await submit("/clear", true)).status, 400);
+  assert.equal((await submit("/compact", true)).status, 400);
+  assert.equal((await submit("/plugin:review args", false)).status, 403);
+  assert.equal((await submit("/plugin:review args", true)).status, 403);
+});
