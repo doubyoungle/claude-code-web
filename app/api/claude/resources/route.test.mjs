@@ -329,6 +329,30 @@ test("CLI mutation exposes a redacted snapshot without blocking reads or bypassi
   assert.deepEqual(await getClaudeSettings(), after);
 });
 
+test("user resources work when the configured Claude directory is a symlink or junction", async (t) => {
+  const real = join(home, "linked-claude-real");
+  const link = join(home, "linked-claude");
+  await mkdir(join(real, "skills", "demo"), { recursive: true });
+  await writeFile(join(real, "CLAUDE.md"), "linked memory");
+  await writeFile(join(real, "skills", "demo", "SKILL.md"), "---\nname: demo\ndescription: demo\n---\n");
+  await symlink(real, link, process.platform === "win32" ? "junction" : "dir");
+  process.env.CLAUDE_CONFIG_DIR = link;
+  t.after(() => {
+    delete process.env.CLAUDE_CONFIG_DIR;
+  });
+  assert.equal((await resource({ action: "read" })).text, "linked memory");
+  assert.deepEqual((await resource({ action: "skills" })).skills, ["demo"]);
+  const saved = await resource({ action: "write", text: "updated memory", revision: (await resource({ action: "read" })).revision });
+  assert.equal(saved.text, "updated memory");
+  assert.equal(await readFile(join(real, "CLAUDE.md"), "utf8"), "updated memory");
+  if (process.platform !== "win32") {
+    const outside = join(home, "outside-dir");
+    await mkdir(outside);
+    await symlink(outside, join(real, "skills", "escape"));
+    await assert.rejects(resource({ action: "write", id: "escape", text: "bad", revision: "new" }));
+  }
+});
+
 test("user-home MCP and command discovery follow os.homedir when HOME and USERPROFILE disagree", async (t) => {
   const previous = {
     HOME: process.env.HOME,

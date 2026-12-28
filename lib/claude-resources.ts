@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { lstat, mkdir, readdir, readFile, rename } from "node:fs/promises";
 import { claudeDir, claudeExecutable, claudeEnvironment } from "./claude-env.mjs";
+import { canonicalClaudeDir } from "./claude-transcript.mjs";
 import { execCliFile } from "./claude-probe.mjs";
 import { layer, layerFields, projectPath, type Scope } from "./claude-layers";
 import { serverSources, validName as valid } from "./claude-mcp-sources";
@@ -54,7 +55,9 @@ async function documents(
   cwd = "",
   scope: Scope = "user",
 ) {
-  const base = cwd ? join(cwd, ".claude") : claudeDir();
+  // A user-level ~/.claude symlink or junction is the trusted config root itself;
+  // symlinks inside it are still refused. Project .claude links stay refused.
+  const base = cwd ? join(cwd, ".claude") : await canonicalClaudeDir(claudeDir());
   const skills = join(base, "skills");
   const write = action === "write";
   await safeDirectory(base, write);
