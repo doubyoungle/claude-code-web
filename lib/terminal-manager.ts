@@ -1,10 +1,11 @@
 import { randomUUID } from "crypto";
-import { execFile, execFileSync } from "child_process";
+import { execFile } from "child_process";
 import { readFile } from "fs/promises";
 import { homedir } from "os";
 import type { IPty } from "node-pty";
 import { samePath } from "./paths";
 import { sanitizeProjectCommandEnvironment } from "./project-command-env";
+import { resolveWindowsExecutable } from "./claude-env.mjs";
 
 export type TerminalEvent =
   | { type: "output"; data: string; offset: number; reset?: boolean }
@@ -106,15 +107,10 @@ export function shellEnvironment(
  * A new terminal's shell. Windows: PowerShell as Claude Code's `powershell` tool resolves it (PowerShell 7,
  * then Windows PowerShell; `where` keeps a Store install's WindowsApps alias), else ComSpec / cmd.
  */
-function resolveWindowsPowerShell(): { shell: string } {
+function resolveWindowsPowerShell(env: NodeJS.ProcessEnv = process.env): { shell: string } {
   for (const name of ["pwsh.exe", "powershell.exe"]) {
-    try {
-      const found = execFileSync("where", [name], { encoding: "utf8", timeout: 3000, windowsHide: true })
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .find(Boolean);
-      if (found) return { shell: found };
-    } catch {}
+    const found = resolveWindowsExecutable(name, env);
+    if (found) return { shell: found };
   }
   throw new Error("PowerShell was not found");
 }
@@ -122,7 +118,7 @@ function resolveWindowsPowerShell(): { shell: string } {
 export function terminalShell(
   platform: NodeJS.Platform = process.platform,
   env: NodeJS.ProcessEnv = process.env,
-  powerShell: () => { shell: string } = resolveWindowsPowerShell,
+  powerShell: () => { shell: string } = () => resolveWindowsPowerShell(env),
 ): { file: string; args: string[] } {
   if (platform !== "win32") return { file: env.SHELL || "/bin/sh", args: ["-l"] };
   try {

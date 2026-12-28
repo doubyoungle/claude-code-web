@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -30,6 +30,23 @@ test("a deleted folder is refused with the typed cwd-missing body, not a 500 nam
     reason: "cwd-missing",
     cwd: gone,
   });
+});
+
+test("Windows shell lookup preserves non-ASCII paths and validates candidates", {
+  skip: process.platform !== "win32",
+}, async (t) => {
+  const parent = await mkdtemp(path.join(os.tmpdir(), "claude-terminal-shell-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const dir = path.join(parent, "工具目录-测试");
+  await mkdir(dir);
+  const pwsh = path.join(dir, "pwsh.exe");
+  await writeFile(pwsh, "");
+  const env = { ...process.env, PATH: dir, Path: dir, PATHEXT: ".EXE;.CMD" };
+  const { resolveWindowsExecutable } = await jiti.import("../../../lib/claude-env.mjs");
+  assert.equal(resolveWindowsExecutable("pwsh.exe", env), pwsh);
+  assert.equal(resolveWindowsExecutable("powershell.exe", env), "");
+  const { terminalShell } = await jiti.import("../../../lib/terminal-manager.ts");
+  assert.deepEqual(terminalShell("win32", env), { file: pwsh, args: [] });
 });
 
 test("terminal routes reject malformed and oversized requests before dispatch", async () => {
