@@ -1,8 +1,33 @@
+export function isWindowsStyleFilePath(filePath: string): boolean {
+  return /^[a-zA-Z]:[\\/]/.test(filePath) || filePath.startsWith("\\\\") || filePath.startsWith("//");
+}
+
 export function normalizeFilePathSlashes(filePath: string): string {
-  if (/^[a-zA-Z]:[\\/]/.test(filePath) || filePath.startsWith("\\\\") || filePath.startsWith("//")) {
+  if (isWindowsStyleFilePath(filePath)) {
     return filePath.replace(/\\/g, "/");
   }
   return filePath;
+}
+
+/**
+ * Comparison key for a file path. Windows paths are case-insensitive on disk,
+ * and browsers do not expose `process.platform`, so fold casing by path syntax
+ * instead; POSIX paths stay case-sensitive (macOS volumes are handled separately).
+ */
+export function filePathKey(filePath: string): string {
+  const normalized = normalizeFilePathSlashes(filePath);
+  return isWindowsStyleFilePath(filePath) ? normalized.toLowerCase() : normalized;
+}
+
+export function sameFilePath(a: string, b: string): boolean {
+  return filePathKey(a) === filePathKey(b);
+}
+
+/** Whether `filePath` is `folder` itself or an entry below it. */
+export function isFilePathWithin(filePath: string, folder: string): boolean {
+  const fileKey = filePathKey(filePath);
+  const folderKey = filePathKey(folder).replace(/\/+$/, "");
+  return fileKey === folderKey || fileKey.startsWith(`${folderKey}/`);
 }
 
 export function encodeFilePathForApi(filePath: string): string {
@@ -36,7 +61,9 @@ export function getRelativeFilePath(filePath: string, cwd?: string): string {
 
   const normalizedFile = normalizeFilePathSlashes(filePath);
   const normalizedCwd = normalizeFilePathSlashes(cwd).replace(/\/$/, "");
-  if (normalizedFile.startsWith(normalizedCwd + "/")) {
+  const fileKey = filePathKey(normalizedFile);
+  const cwdKey = filePathKey(normalizedCwd);
+  if (fileKey.startsWith(cwdKey + "/")) {
     return normalizedFile.slice(normalizedCwd.length + 1);
   }
   return filePath;

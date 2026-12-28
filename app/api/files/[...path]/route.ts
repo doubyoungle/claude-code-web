@@ -44,7 +44,7 @@ import { frameAncestorsDirective } from "@/lib/frame-ancestors";
 import { streamFile } from "@/lib/file-stream-response";
 import { grantHtmlPreview, htmlEntryError, htmlPreviewRoot, htmlPreviewUrl } from "@/lib/html-preview";
 import { languageOfFile } from "@/lib/file-languages";
-import { errorMessage } from "@/lib/errors";
+import { fileOperationMessage, fileOperationStatus } from "@/lib/errors";
 import {
   createDirectory,
   deleteEntry,
@@ -144,7 +144,10 @@ async function manageEntry(request: NextRequest, segments: string[], type: strin
     if (error instanceof FileManageError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }
-    return NextResponse.json({ error: errorMessage(error) }, { status: 500 });
+    return NextResponse.json(
+      { error: fileOperationMessage(error) },
+      { status: fileOperationStatus(error) },
+    );
   }
 }
 
@@ -176,7 +179,10 @@ async function writeTextFile(request: NextRequest, segments: string[]): Promise<
     if (error instanceof FileManageError || error instanceof TextEditError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }
-    return NextResponse.json({ error: errorMessage(error) }, { status: 500 });
+    return NextResponse.json(
+      { error: fileOperationMessage(error) },
+      { status: fileOperationStatus(error) },
+    );
   }
 }
 
@@ -301,7 +307,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       try {
         bytes = Buffer.from(await file.arrayBuffer());
       } catch (error) {
-        errors.push({ name: uploadPath, error: errorMessage(error) });
+        errors.push({ name: uploadPath, error: fileOperationMessage(error) });
         continue;
       }
 
@@ -328,7 +334,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         // upload did on a case-insensitive disk (`A/x` and `a/x`): said
         // without the errno text, which carries the server's absolute path.
         const exists = (error as NodeJS.ErrnoException).code === "EEXIST";
-        errors.push({ name: uploadPath, error: exists ? "Already exists" : errorMessage(error) });
+        errors.push({
+          name: uploadPath,
+          error: exists ? "Already exists" : fileOperationMessage(error),
+        });
       }
     }
 
@@ -337,7 +346,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       { status: errors.length > 0 ? 207 : 200 },
     );
   } catch (error) {
-    return NextResponse.json({ error: errorMessage(error) }, { status: 500 });
+    return NextResponse.json(
+      { error: fileOperationMessage(error) },
+      { status: fileOperationStatus(error) },
+    );
   }
 }
 
@@ -731,6 +743,9 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       path: filePath,
     });
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    return NextResponse.json(
+      { error: fileOperationMessage(error) },
+      { status: fileOperationStatus(error) },
+    );
   }
 }

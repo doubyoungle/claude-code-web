@@ -19,6 +19,7 @@ import {
 import { TabBar, type Tab } from "@/components/TabBar";
 import {
   dropDeletedFileTabs,
+  fileTabId,
   openFileTab,
   retargetFileTabId,
   retargetFileTabs,
@@ -235,7 +236,7 @@ function Files({ active, cwd, onChange, onMention, refreshKey = 0, fileRequest }
   useEffect(() => setKept((prev) => updateKeptFileTabIds(prev, tabs, current ?? null)), [tabs, current]);
   function open(filePath: string, label: string, opts?: { modeHint?: "diff"; target?: FileLinkTarget }) {
     filePath = normalizeFilePathSlashes(filePath);
-    const tabId = "file:" + filePath;
+    const tabId = fileTabId(filePath);
     setTabs((prev) =>
       openFileTab(prev, { tabId, filePath, fileName: label, modeHint: opts?.modeHint, ...opts?.target }),
     );
@@ -250,7 +251,7 @@ function Files({ active, cwd, onChange, onMention, refreshKey = 0, fileRequest }
     if (!fileRequest || !viewing || fileRequest.seq === fileRequestSeen.current) return;
     fileRequestSeen.current = fileRequest.seq;
     const filePath = normalizeFilePathSlashes(fileRequest.path);
-    const tabId = "file:" + filePath;
+    const tabId = fileTabId(filePath);
     setTabs((prev) =>
       openFileTab(prev, {
         tabId,

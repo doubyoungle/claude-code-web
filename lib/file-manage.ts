@@ -6,7 +6,7 @@ import {
   isPathWithinRoots,
   resolveRealRoots,
 } from "./path-security";
-import { isGitName, validateUploadFileNames } from "./file-upload";
+import { existingEntryPath, isGitName, validateUploadFileNames } from "./file-upload";
 
 /**
  * The explorer's three writes besides uploads: create a folder, move or rename
@@ -99,7 +99,7 @@ export function resolveManagedEntry(entryPath: string, allowedRoots: Set<string>
     throw new FileManageError(403, "Access denied");
   }
   const parent = resolveManagedDirectory(path.dirname(entryPath), allowedRoots);
-  const resolved = path.join(parent, name);
+  const resolved = existingEntryPath(parent, name);
   let stat: fs.Stats;
   try {
     stat = fs.lstatSync(resolved);

@@ -220,6 +220,39 @@ test(".git and anything in it are refused, in any case", async () => {
   assert.ok(fs.existsSync(path.join(root, "b.txt")));
 });
 
+test(
+  "Windows rejects invalid file names for mkdir and move",
+  { skip: process.platform !== "win32" },
+  async () => {
+    const root = fixture();
+    for (const name of ["bad<name", "bad>name", 'bad"name', "bad|name", "bad?name", "bad*name", "bad\u0001name"]) {
+      const created = await call(root, "mkdir", { name });
+      assert.equal(created.status, 400, name);
+      assert.equal(JSON.stringify(created.data).includes(root), false, name);
+      const moved = await call(path.join(root, "b.txt"), "move", { destination: root, name });
+      assert.equal(moved.status, 400, name);
+      assert.equal(JSON.stringify(moved.data).includes(root), false, name);
+    }
+    assert.ok(fs.existsSync(path.join(root, "b.txt")));
+  },
+);
+
+test("a filesystem permission error is reported without the server path", async (t) => {
+  const root = fixture();
+  const source = path.join(root, "b.txt");
+  t.mock.method(fs, "renameSync", () => {
+    throw Object.assign(new Error(`EPERM: operation not permitted, rename '${source}'`), {
+      code: "EPERM",
+      path: source,
+      syscall: "rename",
+    });
+  });
+  const { status, data } = await call(source, "move", { destination: root, name: "c.txt" });
+  assert.equal(status, 403);
+  assert.equal(data.error, "Permission denied");
+  assert.equal(JSON.stringify(data).includes(root), false);
+});
+
 test("a move onto a hard link of the same file is refused, not a silent no-op", async () => {
   const root = fixture();
   fs.linkSync(path.join(root, "b.txt"), path.join(root, "y.txt"));

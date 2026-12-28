@@ -1,4 +1,4 @@
-import { normalizeFilePathSlashes } from "./file-paths";
+import { filePathKey, normalizeFilePathSlashes } from "./file-paths";
 import { useCallback, useSyncExternalStore } from "react";
 import type { FileViewerDisplayMode } from "./file-viewer-state";
 
@@ -29,13 +29,15 @@ export interface FileDraft {
   recovery?: boolean;
 }
 
-const drafts = new Map<string, FileDraft>();
+type StoredFileDraft = FileDraft & { filePath: string };
+
+const drafts = new Map<string, StoredFileDraft>();
 const listeners = new Set<() => void>();
 let revision = 0;
 
 let recoverable: string[] = [];
 function notify(): void {
-  const next = [...drafts].filter(([, draft]) => draft.recovery).map(([path]) => path);
+  const next = [...drafts.values()].filter((draft) => draft.recovery).map((draft) => draft.filePath);
   if (next.length !== recoverable.length || next.some((path, i) => path !== recoverable[i])) {
     recoverable = next;
   }
@@ -52,7 +54,7 @@ export function isFileDraftDirty(draft: FileDraft | undefined): boolean {
 }
 
 export function getFileDraft(filePath: string): FileDraft | undefined {
-  return drafts.get(normalizeFilePathSlashes(filePath));
+  return drafts.get(filePathKey(filePath));
 }
 
 export function hasUnsavedFileDraft(filePath: string): boolean {
@@ -60,7 +62,7 @@ export function hasUnsavedFileDraft(filePath: string): boolean {
 }
 
 export function hasDirtyFileDraftMatching(matches: (filePath: string) => boolean): boolean {
-  for (const [path, draft] of drafts) if (matches(path) && isFileDraftDirty(draft)) return true;
+  for (const draft of drafts.values()) if (matches(draft.filePath) && isFileDraftDirty(draft)) return true;
   return false;
 }
 
@@ -69,8 +71,9 @@ export function startFileDraft(
   filePath: string,
   draft: Pick<FileDraft, "text" | "base" | "returnMode">,
 ): void {
-  drafts.set(normalizeFilePathSlashes(filePath), {
+  drafts.set(filePathKey(filePath), {
     ...draft,
+    filePath: normalizeFilePathSlashes(filePath),
     original: draft.text,
     revision: ++revision,
     conflict: false,
@@ -79,18 +82,18 @@ export function startFileDraft(
 }
 
 export function endFileDraft(filePath: string): void {
-  if (drafts.delete(normalizeFilePathSlashes(filePath))) notify();
+  if (drafts.delete(filePathKey(filePath))) notify();
 }
 
 /** The textarea's new text: listeners hear of it only when the draft turns dirty or clean. */
 export function setFileDraftText(filePath: string, text: string): void {
-  const draft = getFileDraft(filePath);
+  const draft = drafts.get(filePathKey(filePath));
   if (!draft || draft.text === text) return;
   const wasDirty = isFileDraftDirty(draft);
   draft.text = text;
   if (wasDirty !== isFileDraftDirty(draft)) {
     // A new object, so a snapshot comparison sees the dirty state change.
-    drafts.set(normalizeFilePathSlashes(filePath), { ...draft });
+    drafts.set(filePathKey(filePath), { ...draft });
     notify();
   }
 }
@@ -112,8 +115,8 @@ export function getFileDraftRevision(filePath: string, revision: number): FileDr
  * the file may have been renamed, and its tab moved to another viewer, while the save ran.
  */
 export function findFileDraft(revision: number): { filePath: string; draft: FileDraft } | undefined {
-  for (const [filePath, draft] of drafts) {
-    if (draft.revision === revision) return { filePath, draft };
+  for (const draft of drafts.values()) {
+    if (draft.revision === revision) return { filePath: draft.filePath, draft };
   }
   return undefined;
 }
@@ -143,7 +146,13 @@ export function fileDraftAfterSave(
 export function rebaseFileDraft(revision: number, original: string, base: string): void {
   const sent = findFileDraft(revision);
   if (!sent) return;
-  drafts.set(sent.filePath, { ...sent.draft, original, base, conflict: false });
+  drafts.set(filePathKey(sent.filePath), {
+    ...sent.draft,
+    filePath: sent.filePath,
+    original,
+    base,
+    conflict: false,
+  });
   notify();
 }
 
@@ -151,7 +160,7 @@ export function rebaseFileDraft(revision: number, original: string, base: string
 export function markFileDraftConflict(revision: number): void {
   const sent = findFileDraft(revision);
   if (!sent || sent.draft.conflict) return;
-  drafts.set(sent.filePath, { ...sent.draft, conflict: true });
+  drafts.set(filePathKey(sent.filePath), { ...sent.draft, filePath: sent.filePath, conflict: true });
   notify();
 }
 
@@ -159,18 +168,27 @@ export function markFileDraftConflict(revision: number): void {
 export function moveFileDrafts(target: (filePath: string) => string | null): string[] {
   const conflicts: string[] = [];
   let changed = false;
-  for (const [filePath, draft] of [...drafts]) {
+  for (const [key, draft] of [...drafts]) {
+    const filePath = draft.filePath;
     const next = target(filePath);
     if (next === null || next === filePath) continue;
-    const existing = drafts.get(next);
+    const nextPath = normalizeFilePathSlashes(next);
+    const nextKey = filePathKey(nextPath);
+    if (nextKey === key) {
+      // A case-only rename on a case-insensitive disk keeps the same draft.
+      drafts.set(key, { ...draft, filePath: nextPath });
+      changed = true;
+      continue;
+    }
+    const existing = drafts.get(nextKey);
     if (existing) {
       // The old file is gone, but its tab can still display the original draft.
-      drafts.set(filePath, { ...draft, conflict: true, recovery: true });
-      drafts.set(next, { ...existing, conflict: true, recovery: true });
-      conflicts.push(filePath, next);
+      drafts.set(key, { ...draft, conflict: true, recovery: true });
+      drafts.set(nextKey, { ...existing, conflict: true, recovery: true });
+      conflicts.push(filePath, nextPath);
     } else {
-      drafts.delete(filePath);
-      drafts.set(next, draft);
+      drafts.delete(key);
+      drafts.set(nextKey, { ...draft, filePath: nextPath });
     }
     changed = true;
   }
@@ -181,25 +199,25 @@ export function moveFileDrafts(target: (filePath: string) => string | null): str
 /** Snapshot by value. Typing mutates text in place without bumping the draft revision.
  * Invoke the returned function only once the deletion succeeded on disk. */
 export function prepareDraftDeletion(matches: (path: string) => boolean): () => string[] {
-  const approved = new Map<string, FileDraft>();
-  for (const [path, draft] of drafts) {
-    if (matches(path)) approved.set(path, { ...draft });
+  const approved = new Map<string, StoredFileDraft>();
+  for (const [key, draft] of drafts) {
+    if (matches(draft.filePath)) approved.set(key, { ...draft });
   }
   return () => {
     const kept: string[] = [];
-    for (const [path, current] of drafts) {
-      if (!matches(path)) continue;
-      const before = approved.get(path);
+    for (const [key, current] of drafts) {
+      if (!matches(current.filePath)) continue;
+      const before = approved.get(key);
       if (
         before?.revision === current.revision &&
         before.text === current.text &&
         before.base === current.base &&
         before.original === current.original
       ) {
-        drafts.delete(path);
+        drafts.delete(key);
       } else {
-        drafts.set(path, { ...current, conflict: true, recovery: true });
-        kept.push(path);
+        drafts.set(key, { ...current, conflict: true, recovery: true });
+        kept.push(current.filePath);
       }
     }
     if (approved.size || kept.length) notify();
@@ -209,8 +227,8 @@ export function prepareDraftDeletion(matches: (path: string) => boolean): () => 
 
 export function useRecoveryPaths(cwd: string): string[] {
   const paths = useSyncExternalStore(subscribe, () => recoverable, () => recoverable);
-  const prefix = normalizeFilePathSlashes(cwd).replace(/\/$/, "") + "/";
-  return paths.filter((path) => path.startsWith(prefix));
+  const prefix = filePathKey(normalizeFilePathSlashes(cwd).replace(/\/$/, "")) + "/";
+  return paths.filter((path) => filePathKey(path).startsWith(prefix));
 }
 
 /** The draft of `filePath`, re-rendering when it starts, ends, turns dirty or clean, or conflicts. */

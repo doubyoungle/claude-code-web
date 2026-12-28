@@ -371,3 +371,81 @@ test("concurrent edits during an overwrite survive the upload", async (t) => {
   assert.equal(fs.readFileSync(destination, "utf8"), "new local version");
   assert.deepEqual(fs.readdirSync(directory), ["important.txt"]);
 });
+
+test(
+  "overwriting a read-only file keeps it and hides the server path",
+  { skip: process.platform !== "win32" },
+  async () => {
+    const { directory, destination } = fixture();
+    fs.chmodSync(destination, 0o444);
+    try {
+      const response = await upload(directory, "overwrite");
+      assert.equal(response.status, 207);
+      const body = await response.json();
+      assert.deepEqual(body.errors, [{ name: "important.txt", error: "File is read-only" }]);
+      assert.equal(JSON.stringify(body).includes(directory), false);
+      assert.equal(fs.readFileSync(destination, "utf8"), "original contents");
+      assert.deepEqual(fs.readdirSync(directory), ["important.txt"]);
+    } finally {
+      fs.chmodSync(destination, 0o666);
+    }
+  },
+);
+
+test(
+  "overwriting through a different casing keeps the on-disk file name",
+  { skip: process.platform !== "win32" },
+  async () => {
+    const { directory, destination } = fixture();
+    const renamed = path.join(directory, "Important.txt");
+    fs.renameSync(destination, renamed);
+    const response = await upload(directory, "overwrite", ["important.txt"]);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      uploaded: ["important.txt"],
+      skipped: [],
+      errors: [],
+    });
+    assert.deepEqual(fs.readdirSync(directory), ["Important.txt"]);
+    assert.equal(fs.readFileSync(renamed, "utf8"), "replacement");
+  },
+);
+
+test("a replacement rename permission error hides the server path", async (t) => {
+  const { directory, destination } = fixture();
+  const rename = fs.renameSync;
+  t.mock.method(fs, "renameSync", (from, to) => {
+    if (to === destination) {
+      throw Object.assign(new Error(`EPERM: operation not permitted, rename '${destination}'`), {
+        code: "EPERM",
+        path: destination,
+        dest: from,
+        syscall: "rename",
+      });
+    }
+    return rename(from, to);
+  });
+  const response = await upload(directory, "overwrite");
+  assert.equal(response.status, 207);
+  const body = await response.json();
+  assert.deepEqual(body.errors, [{ name: "important.txt", error: "Permission denied" }]);
+  assert.equal(JSON.stringify(body).includes(directory), false);
+  assert.equal(fs.readFileSync(destination, "utf8"), "original contents");
+  assert.deepEqual(fs.readdirSync(directory), ["important.txt"]);
+});
+
+test(
+  "Windows rejects invalid file name characters with 400",
+  { skip: process.platform !== "win32" },
+  async () => {
+    const { directory } = fixture();
+    for (const name of ["bad<name", "bad>name", 'bad"name', "bad|name", "bad?name", "bad*name", "bad\u0001name"]) {
+      const response = await upload(directory, "overwrite", ["ok.txt", name], "x", ["ok.txt", name]);
+      assert.equal(response.status, 400, name);
+      const body = await response.json();
+      assert.equal(JSON.stringify(body).includes(directory), false, name);
+      assert.equal((await check(directory, [name])).status, 400, name);
+    }
+    assert.deepEqual(fs.readdirSync(directory), ["important.txt"]);
+  },
+);

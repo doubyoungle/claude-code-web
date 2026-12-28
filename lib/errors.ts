@@ -31,6 +31,70 @@ export function refusal(
   return Object.assign(new Error(message), { status, refusal: true as const });
 }
 
+function isSystemFileError(error: unknown): error is NodeJS.ErrnoException {
+  if (!(error instanceof Error)) return false;
+  const fields = error as NodeJS.ErrnoException & { dest?: unknown };
+  return (
+    typeof fields.path === "string" ||
+    typeof fields.dest === "string" ||
+    typeof fields.syscall === "string" ||
+    /^[A-Z][A-Z0-9_]+: /.test(fields.message)
+  );
+}
+
+/**
+ * A client-facing message for a filesystem error. Node's errno messages embed
+ * the server's absolute paths (`rename 'C:\\...' -> 'C:\\...'`), so known codes
+ * become short generic text and unknown system errors fall back to a generic
+ * failure instead of echoing the path. Application errors keep their message.
+ */
+export function fileOperationMessage(error: unknown): string {
+  if (!isSystemFileError(error)) return errorMessage(error);
+  switch (error.code) {
+    case "EPERM":
+    case "EACCES":
+    case "EROFS":
+      return "Permission denied";
+    case "ENOENT":
+    case "ENOTDIR":
+      return "File not found";
+    case "EEXIST":
+      return "Already exists";
+    case "EINVAL":
+      return "Invalid file name";
+    case "ENAMETOOLONG":
+      return "File name too long";
+    case "ENOSPC":
+      return "No space left on device";
+    case "EBUSY":
+      return "File is busy";
+    default:
+      return "File operation failed";
+  }
+}
+
+/** HTTP status for a filesystem error surfaced by a files route. */
+export function fileOperationStatus(error: unknown): number {
+  if (!isSystemFileError(error)) return 500;
+  switch (error.code) {
+    case "EPERM":
+    case "EACCES":
+    case "EROFS":
+      return 403;
+    case "ENOENT":
+    case "ENOTDIR":
+      return 404;
+    case "EEXIST":
+    case "EBUSY":
+      return 409;
+    case "EINVAL":
+    case "ENAMETOOLONG":
+      return 400;
+    default:
+      return 500;
+  }
+}
+
 /** The status a route answers a thrown error with: a refusal's own, else 500. */
 export function httpErrorStatus(error: unknown): number {
   const fields = error as { status?: unknown; refusal?: unknown } | null | undefined;

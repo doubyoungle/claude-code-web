@@ -93,3 +93,40 @@ test("a failed operation never applies the draft changes", async () => {
   assert.equal(drafts.findFileDraft(revision).draft.text, "still here");
   drafts.endFileDraft("/failed");
 });
+
+test("Windows case differences share one draft, recovery entry and dirty delete check", () => {
+  const file = "C:\\Repo\\CaseSite\\Page.tsx";
+  const sameFile = "c:/repo/casesite/page.tsx";
+  const revision = edit(file, "changed");
+  assert.equal(drafts.getFileDraft(sameFile).text, "changed");
+  assert.equal(drafts.hasUnsavedFileDraft(file), true);
+  drafts.setFileDraftText(sameFile, "changed2");
+  assert.equal(drafts.getFileDraft(file).text, "changed2");
+
+  // Case-only rename updates the stored spelling without a conflict.
+  const renamed = drafts.moveFileDrafts((path) =>
+    movedFilePath(path, "C:\\Repo\\CaseSite\\Page.tsx", "C:\\Repo\\CaseSite\\PAGE.tsx"),
+  );
+  assert.deepEqual(renamed, []);
+  assert.equal(drafts.findFileDraft(revision).filePath, "C:/Repo/CaseSite/PAGE.tsx");
+
+  // A move onto a differently cased destination is a conflict and keeps both recoverable.
+  const other = edit("C:/Repo/CaseSite/A.tsx", "source");
+  const conflicts = drafts.moveFileDrafts((path) =>
+    path.endsWith("A.tsx") ? "C:\\Repo\\CaseSite\\Page.tsx" : null,
+  );
+  assert.deepEqual(conflicts, ["C:/Repo/CaseSite/A.tsx", "C:/Repo/CaseSite/Page.tsx"]);
+  const recovered = reopened("c:\\repo\\casesite");
+  assert.match(recovered, /changed2/);
+  assert.match(recovered, /source/);
+
+  const matches = (path) =>
+    movedFilePath(path, "c:\\repo\\casesite\\page.tsx", "c:\\repo\\casesite\\page.tsx") !== null;
+  assert.equal(drafts.hasDirtyFileDraftMatching(matches), true);
+  drafts.prepareDraftDeletion(matches)();
+  assert.equal(drafts.getFileDraft(file), undefined);
+  assert.equal(drafts.findFileDraft(other).draft.text, "source");
+  drafts.endFileDraft("C:/Repo/CaseSite/A.tsx");
+  drafts.endFileDraft("C:/Repo/CaseSite/PAGE.tsx");
+  assert.equal(reopened("C:/Repo/CaseSite"), "");
+});

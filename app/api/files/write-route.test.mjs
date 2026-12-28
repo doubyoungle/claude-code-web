@@ -126,7 +126,6 @@ test("a save refuses a malformed body", async () => {
 
 test(
   "a folder replaced by a link while the save waits sends nothing outside the roots",
-  { skip: process.platform === "win32" },
   async () => {
     const { withFileMutationQueue } = await jiti.import("../../../lib/text-edit-write.ts");
     const root = fixture();
@@ -155,7 +154,7 @@ test(
     // Give the save time to reach the queue behind the holder.
     await new Promise((resolve) => setTimeout(resolve, 50));
     fs.renameSync(path.join(root, "sub"), path.join(root, "sub-old"));
-    fs.symlinkSync(outside, path.join(root, "sub"));
+    fs.symlinkSync(outside, path.join(root, "sub"), process.platform === "win32" ? "junction" : "dir");
     release();
     await holder;
 
@@ -163,5 +162,64 @@ test(
     assert.notEqual(saved.status, 200);
     assert.equal(fs.readFileSync(path.join(outside, "a.txt"), "utf8"), "same\n");
     assert.equal(fs.readFileSync(path.join(root, "sub-old", "a.txt"), "utf8"), "same\n");
+  },
+);
+
+test(
+  "saving a read-only file reports a clean refusal without the server path",
+  { skip: process.platform !== "win32" },
+  async () => {
+    const root = fixture();
+    const file = path.join(root, "config.yaml");
+    fs.chmodSync(file, 0o444);
+    try {
+      const data = await read(file);
+      assert.equal(data.edit.editable, false);
+      const saved = await write(path.join(root, "CONFIG.YAML"), {
+        text: "a: 1\n",
+        base: sha256("a: 1\r\nb: 2\r\n"),
+      });
+      assert.equal(saved.status, 403);
+      assert.equal(saved.data.error, "File is read-only");
+      assert.equal(JSON.stringify(saved.data).includes(root), false);
+      assert.equal(fs.readFileSync(file, "utf8"), "a: 1\r\nb: 2\r\n");
+    } finally {
+      fs.chmodSync(file, 0o666);
+    }
+  },
+);
+
+test("a save rename permission error hides the server path", async (t) => {
+  const root = fixture();
+  const file = path.join(root, "config.yaml");
+  const { edit } = await read(file);
+  t.mock.method(fs, "renameSync", () => {
+    throw Object.assign(new Error(`EPERM: operation not permitted, rename '${file}'`), {
+      code: "EPERM",
+      path: file,
+      syscall: "rename",
+    });
+  });
+  const saved = await write(file, { text: "a: 2\n", base: edit.sha256 });
+  assert.equal(saved.status, 403);
+  assert.equal(saved.data.error, "Permission denied");
+  assert.equal(JSON.stringify(saved.data).includes(root), false);
+  assert.equal(fs.readFileSync(file, "utf8"), "a: 1\r\nb: 2\r\n");
+});
+
+test(
+  "saving through a different casing keeps the on-disk file name",
+  { skip: process.platform !== "win32" },
+  async () => {
+    const root = fixture();
+    const file = path.join(root, "config.yaml");
+    const { edit } = await read(file);
+    const saved = await write(path.join(root, "CONFIG.YAML"), {
+      text: "a: 1\nb: 4\n",
+      base: edit.sha256,
+    });
+    assert.equal(saved.status, 200);
+    assert.deepEqual(fs.readdirSync(root), ["config.yaml"]);
+    assert.equal(fs.readFileSync(file, "utf8"), "a: 1\r\nb: 4\r\n");
   },
 );

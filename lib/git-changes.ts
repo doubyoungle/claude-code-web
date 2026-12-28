@@ -71,6 +71,24 @@ function toGitPath(filePath: string): string {
   return filePath.split(path.sep).join("/");
 }
 
+const CASE_INSENSITIVE_FILESYSTEM = process.platform === "win32";
+
+function sameGitPath(a: string, b: string): boolean {
+  return a === b || (CASE_INSENSITIVE_FILESYSTEM && a.toLowerCase() === b.toLowerCase());
+}
+
+// On Windows `core.ignorecase` lets Git report the index's spelling (Foo.txt)
+// while the work tree now holds foo.txt. A literal pathspec is case-sensitive,
+// so a request using the on-disk spelling finds nothing; ask Git to match it
+// without interpreting the path as a glob.
+function gitPathspec(gitPath: string): string {
+  return CASE_INSENSITIVE_FILESYSTEM ? `:(literal,icase)${gitPath}` : gitPath;
+}
+
+function readOnlyGitOption(): string[] {
+  return CASE_INSENSITIVE_FILESYSTEM ? [] : ["--literal-pathspecs"];
+}
+
 async function readStatusEntries(
   repositoryRoot: string,
   { pathspec, signal }: { pathspec?: string; signal?: AbortSignal } = {},
@@ -78,12 +96,12 @@ async function readStatusEntries(
   const output = await git(
     repositoryRoot,
     [
-      ...(pathspec === undefined ? [] : ["--literal-pathspecs"]),
+      ...(pathspec === undefined ? [] : readOnlyGitOption()),
       "status",
       "--porcelain=v1",
       "-z",
       "--untracked-files=all",
-      ...(pathspec === undefined ? [] : ["--", pathspec]),
+      ...(pathspec === undefined ? [] : ["--", gitPathspec(pathspec)]),
     ],
     { signal },
   );
@@ -110,7 +128,7 @@ async function readStagedRenameSource(
     for (let i = 0; i < records.length && records[i]; ) {
       const status = records[i];
       if (status.startsWith("R") || status.startsWith("C")) {
-        if (status.startsWith("R") && records[i + 2] === relativePath) return records[i + 1];
+        if (status.startsWith("R") && sameGitPath(records[i + 2] ?? "", relativePath)) return records[i + 1];
         i += 3;
       } else {
         i += 2;
@@ -145,7 +163,16 @@ async function readTrackedLineStats(
   try {
     const output = await git(
       repositoryRoot,
-      ["--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--numstat", "HEAD", "--", pathspec],
+      [
+        ...readOnlyGitOption(),
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--numstat",
+        "HEAD",
+        "--",
+        gitPathspec(pathspec),
+      ],
       { signal },
     );
     let additions = 0;
@@ -318,7 +345,16 @@ async function createTrackedFilePatch(
   try {
     return await git(
       repositoryRoot,
-      ["--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--unified=3", "HEAD", "--", ...paths],
+      [
+        ...readOnlyGitOption(),
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--unified=3",
+        "HEAD",
+        "--",
+        ...paths.map(gitPathspec),
+      ],
       { signal, maxBuffer: GIT_DIFF_MAX_BYTES },
     );
   } catch {
@@ -375,7 +411,11 @@ export async function getGitFileDiff(
   // Only this path's status: a whole-repository status stats every tracked file, which on
   // a slow mount (a Windows folder through WSL) is seconds for one click.
   const entries = await readStatusEntries(repositoryRoot, { signal, pathspec: relativePath });
-  let entry = entries.find((candidate) => candidate.path === relativePath);
+  let entry =
+    entries.find((candidate) => candidate.path === relativePath) ??
+    (CASE_INSENSITIVE_FILESYSTEM
+      ? entries.find((candidate) => sameGitPath(candidate.path, relativePath))
+      : undefined);
   if (!entry) return { supported: false };
   if (entry.indexStatus === "A") {
     const originalPath = await readStagedRenameSource(repositoryRoot, relativePath, signal);
@@ -402,7 +442,7 @@ export async function getGitFileDiff(
   // blob) may need its bytes for an added-file patch, so only those are bounded.
   // A rename's blob lives under its old name in HEAD.
   const hasHeadFile =
-    status !== "untracked" && (await hasHeadBlob(repositoryRoot, entry.originalPath ?? relativePath, signal));
+    status !== "untracked" && (await hasHeadBlob(repositoryRoot, entry.originalPath ?? entry.path, signal));
   let newContent: string | undefined;
   if (!hasHeadFile) {
     if (stat.size > TEXT_PREVIEW_MAX_BYTES) return { supported: false };

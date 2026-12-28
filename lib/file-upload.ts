@@ -105,6 +105,27 @@ function lstatOrNull(target: string): fs.Stats | null {
 }
 
 /**
+ * The existing entry's path with the spelling the disk holds. On Windows a
+ * rename onto `foo.txt` changes the stored name of `Foo.txt`; callers that
+ * replace an entry use this so a request's casing never renames the file.
+ */
+export function existingEntryPath(directory: string, name: string): string {
+  if (process.platform !== "win32") return path.join(directory, name);
+  try {
+    const match = fs.readdirSync(directory).find((entry) => entry.toLowerCase() === name.toLowerCase());
+    return path.join(directory, match ?? name);
+  } catch {
+    return path.join(directory, name);
+  }
+}
+
+function assertWritableOnWindows(stat: fs.Stats | fs.BigIntStats): void {
+  if (process.platform === "win32" && stat.isFile() && (Number(stat.mode) & 0o222) === 0) {
+    throw new Error("File is read-only");
+  }
+}
+
+/**
  * Where a file of the upload goes. Its folders are looked at one segment at
  * a time with `lstat`, so a link on the way is seen and never followed.
  * @returns The destination, or null when a folder on the way is missing (nothing there yet)
@@ -148,21 +169,23 @@ export function prepareUploadDestination(directory: string, uploadPath: string):
   const segments = uploadPath.split("/");
   let current = directory;
   for (let index = 0; index < segments.length - 1; index += 1) {
-    current = path.join(current, segments[index]);
-    let stat = lstatOrNull(current);
+    let candidate = existingEntryPath(current, segments[index]);
+    let stat = lstatOrNull(candidate);
     if (!stat) {
       try {
-        fs.mkdirSync(current);
+        fs.mkdirSync(candidate);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       }
-      stat = fs.lstatSync(current);
+      candidate = existingEntryPath(current, segments[index]);
+      stat = fs.lstatSync(candidate);
     }
+    current = candidate;
     if (!stat.isDirectory() || stat.isSymbolicLink()) {
       throw new Error(`${segments.slice(0, index + 1).join("/")} is not a folder`);
     }
   }
-  return path.join(current, segments[segments.length - 1]);
+  return existingEntryPath(current, segments[segments.length - 1]);
 }
 
 function replaceableMode(stat: fs.Stats | fs.BigIntStats): number {
@@ -202,10 +225,12 @@ export async function writeUpload(
   overwrite: boolean,
   onCleanupWarning?: () => void,
 ) {
+  if (overwrite) destination = existingEntryPath(path.dirname(destination), path.basename(destination));
   const parent = pinDirectory(path.dirname(destination));
   parent();
   const initial = overwrite ? fs.lstatSync(destination, { bigint: true }) : null;
   const mode = initial ? replaceableMode(initial) : undefined;
+  if (initial) assertWritableOnWindows(initial);
   const stage = overwrite ? fs.mkdtempSync(stagingDirectoryPrefix(destination)) : null;
   let checkStage: (() => void) | undefined;
   const target = stage ? path.join(stage, "upload") : destination;
@@ -276,7 +301,10 @@ export async function writeUpload(
  * the server, while a save is at most a few MB.
  */
 export function replaceFileContentsSync(destination: string, bytes: Buffer, beforeRename?: () => void): void {
-  const mode = replaceableMode(fs.lstatSync(destination));
+  destination = existingEntryPath(path.dirname(destination), path.basename(destination));
+  const initial = fs.lstatSync(destination);
+  const mode = replaceableMode(initial);
+  assertWritableOnWindows(initial);
   const stagingDirectory = fs.mkdtempSync(stagingDirectoryPrefix(destination));
   const stagingFile = path.join(stagingDirectory, "upload");
   try {

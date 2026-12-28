@@ -34,9 +34,11 @@ import {
 } from "./SidebarMenu";
 import {
   encodeFilePathForApi,
+  filePathKey,
   getFileDirectory,
   getFileName,
   getRelativeFilePath,
+  isFilePathWithin,
   joinFilePath,
   normalizeFilePathSlashes,
 } from "@/lib/file-paths";
@@ -312,9 +314,7 @@ function contextMenuAnchor(event: React.MouseEvent<HTMLElement>): SidebarMenuAnc
 }
 
 function isSameOrInside(target: string, ancestor: string): boolean {
-  const a = normalizeFilePathSlashes(target);
-  const b = normalizeFilePathSlashes(ancestor).replace(/\/$/, "");
-  return a === b || a.startsWith(`${b}/`);
+  return isFilePathWithin(target, ancestor);
 }
 
 function InlineNameInput({
@@ -579,7 +579,7 @@ export function TreeNode({
   const hidden = node.hidden ?? parentHidden;
   const isDropTarget = node.isDir && dropTargetPath === node.fullPath;
   const highlighted = highlightedPaths.has(node.fullPath);
-  const normalizedPath = normalizeFilePathSlashes(node.fullPath);
+  const normalizedPath = filePathKey(node.fullPath);
   const gitStatus = gitStatusByPath.get(normalizedPath);
   const containsGitChanges =
     node.isDir && (gitStatus !== undefined || changedDirectoryPaths.has(normalizedPath));
@@ -1544,18 +1544,20 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   }, [fileSearchOpen, onOpenFile, searchEnterQuery, searchLoading, searchQuery, searchRoots]);
 
   const gitStatusByPath = useMemo(
-    () => new Map(gitFiles.map((status) => [normalizeFilePathSlashes(status.filePath), status])),
+    () => new Map(gitFiles.map((status) => [filePathKey(status.filePath), status])),
     [gitFiles],
   );
 
   const changedDirectoryPaths = useMemo(() => {
     const directories = new Set<string>();
     const normalizedCwd = normalizeFilePathSlashes(cwd).replace(/\/$/, "");
+    const cwdKey = filePathKey(normalizedCwd);
     for (const status of gitFiles) {
       let directory = getFileDirectory(normalizeFilePathSlashes(status.filePath));
-      while (directory === normalizedCwd || directory.startsWith(`${normalizedCwd}/`)) {
-        directories.add(directory);
-        if (directory === normalizedCwd) break;
+      while (isFilePathWithin(directory, normalizedCwd)) {
+        const key = filePathKey(directory);
+        directories.add(key);
+        if (key === cwdKey) break;
         const parent = getFileDirectory(directory);
         if (parent === directory) break;
         directory = parent;
@@ -1905,7 +1907,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
       canDropInto: (directory) =>
         draggingPath !== null &&
         !isSameOrInside(directory, draggingPath) &&
-        normalizeFilePathSlashes(directory) !== normalizeFilePathSlashes(getFileDirectory(draggingPath)),
+        filePathKey(directory) !== filePathKey(getFileDirectory(draggingPath)),
       moveInto: (directory) => {
         const from = draggingPath;
         setDraggingPath(null);

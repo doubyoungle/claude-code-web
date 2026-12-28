@@ -38,6 +38,9 @@ export class TextEditConflictError extends TextEditError {
 function editableEntry(target: string, allowedRoots: Set<string>): { path: string; size: number } {
   const entry = resolveManagedEntry(target, allowedRoots);
   if (!entry.stat.isFile()) throw new FileManageError(400, "Not a file");
+  if (process.platform === "win32" && (Number(entry.stat.mode) & 0o222) === 0) {
+    throw new FileManageError(403, "File is read-only");
+  }
   return { path: entry.path, size: entry.stat.size };
 }
 

@@ -190,40 +190,45 @@ test("finds the file's repository when the cwd is a plain folder holding several
   });
 });
 
-test(
-  "does not run the fsmonitor hook of a checkout other than the cwd's",
-  { skip: process.platform === "win32" },
-  async () => {
-    const parent = fs.mkdtempSync(path.join(base, "hooked-parent-"));
-    allowFileRoot(parent);
-    const nested = path.join(parent, "nested");
-    fs.mkdirSync(nested);
-    git(nested, "init", "--quiet");
-    fs.writeFileSync(path.join(nested, "app.txt"), "original\n");
-    git(nested, "add", ".");
-    git(
-      nested,
-      "-c",
-      "user.name=Test",
-      "-c",
-      "user.email=test@example.invalid",
-      "commit",
-      "--quiet",
-      "-m",
-      "fixture",
-    );
-    const marker = path.join(base, "fsmonitor-ran");
-    const hook = path.join(base, "fsmonitor-hook.sh");
-    fs.writeFileSync(hook, `#!/bin/sh\ntouch '${marker}'\nexit 1\n`, { mode: 0o755 });
-    git(nested, "config", "core.fsmonitor", hook);
-    fs.writeFileSync(path.join(nested, "app.txt"), "updated\n");
+test("does not run the fsmonitor hook of a checkout other than the cwd's", async () => {
+  const parent = fs.mkdtempSync(path.join(base, "hooked-parent-"));
+  allowFileRoot(parent);
+  const nested = path.join(parent, "nested");
+  fs.mkdirSync(nested);
+  git(nested, "init", "--quiet");
+  fs.writeFileSync(path.join(nested, "app.txt"), "original\n");
+  git(nested, "add", ".");
+  git(
+    nested,
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.invalid",
+    "commit",
+    "--quiet",
+    "-m",
+    "fixture",
+  );
+  const marker = path.join(base, "fsmonitor-ran");
+  const hook = path.join(base, "fsmonitor-hook.mjs");
+  fs.writeFileSync(hook, `import fs from "node:fs"; fs.writeFileSync(process.argv[2], "ran"); process.exit(1);\n`);
+  const command = `"${process.execPath.replace(/\\/g, "/")}" "${hook.replace(/\\/g, "/")}" "${marker.replace(/\\/g, "/")}"`;
+  git(nested, "config", "core.fsmonitor", command);
+  fs.writeFileSync(path.join(nested, "app.txt"), "updated\n");
+  // Prove the hook itself works when Git is not told to disable it.
+  try {
+    git(nested, "status", "--porcelain");
+  } catch {
+    // A hook exiting non-zero makes Git fall back; the marker is still written.
+  }
+  assert.equal(fs.existsSync(marker), true);
+  fs.rmSync(marker, { force: true });
 
-    const result = await (await request(parent, path.join(nested, "app.txt"))).json();
-    assert.equal(result.supported, true);
-    assert.ok(result.patch.includes("+updated"));
-    assert.equal(fs.existsSync(marker), false);
-  },
-);
+  const result = await (await request(parent, path.join(nested, "app.txt"))).json();
+  assert.equal(result.supported, true);
+  assert.ok(result.patch.includes("+updated"));
+  assert.equal(fs.existsSync(marker), false);
+});
 
 test("preserves deleted tracked diffs with existing or missing parents", async () => {
   const root = fixture();
@@ -609,6 +614,38 @@ test("a submodule path in HEAD is not diffed as an ordinary tracked file", async
   assert.equal(ordinary.status, "modified");
   assert.ok(ordinary.patch.includes("+changed"));
 });
+
+test(
+  "a case-only rename diffs the on-disk spelling against the index",
+  { skip: process.platform !== "win32" },
+  async () => {
+    const root = fixture();
+    const original = path.join(root, "CaseFile.txt");
+    fs.writeFileSync(original, "original\n");
+    git(root, "add", ".");
+    git(
+      root,
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.invalid",
+      "commit",
+      "--quiet",
+      "-m",
+      "fixture",
+    );
+    const renamed = path.join(root, "casefile.txt");
+    fs.renameSync(original, renamed);
+    fs.writeFileSync(renamed, "updated\n");
+
+    const response = await request(root, renamed);
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.supported, true);
+    assert.equal(result.status, "modified");
+    assert.ok(result.patch.includes("+updated"), result.patch);
+  },
+);
 
 test("a tracked file turned into a link is not shown as its target's diff", async () => {
   const root = largeRepo();
