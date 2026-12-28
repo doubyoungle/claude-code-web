@@ -64,6 +64,26 @@ npm run test:browser   # 需要本机 Chrome 与已启动的 dev server
    - 测试继续使用 `HOME` 隔离，并额外设置 `USERPROFILE`（macOS 上不生效但也无副作用）。
 4. 若 macOS 侧确认无误并合并到 `main`，再把合并结果同步回 Windows；在此之前 Windows 侧继续以 `fix/windows-baseline` 为工作分支。
 
+## 第二批修复记录（2026-12-28 下午）
+
+按审计报告 #7、#8、#12、#13、#14、#18 逐项修复，每个问题单独提交：
+
+| 提交 | 编号 | 说明 |
+| --- | --- | --- |
+| `b6a28d0f` | #7 | 主聊天 Markdown 本地文件链接/相对图片接入 `cwd`/`onOpenFile`：`MessageView`、`CommandOutput` 透传，`app/claude/page.tsx` 通过 `fileRequest` 让右侧文件面板打开文件（含行号/页目标）；新增 `scripts/claude-batch2-check.mjs` 浏览器回归并纳入 `npm run test:browser` |
+| `cb2e2369` | #8 | `lib/markdown.ts` 的 `normalizeMarkdownFileLink()` 把 `C:\...`、UNC `\\server\share\...`、`%5C` 编码路径及 `/C:/...` 归一化为 `file:///...`，在 rehype/sanitize 之前执行；新增 `app/claude/markdown-links.test.mjs` |
+| `bd3917c8` | #12 | 权限规则 textarea 增加本地原始文本状态：输入换行不再被立即吞掉，失焦/保存时按行 trim 过滤；新增 `lib/permission-rules.ts` 与 `app/claude/permission-rules.test.mjs`，并扩展 `scripts/claude-search-settings-check.mjs` 实际键入换行验证 |
+| `6b6ba07b` | #13 | `lib/shell-words.ts` 新增 `resumeCommand()`：浏览器在 Windows 生成 `Set-Location -LiteralPath '...'; claude --resume '...'`（PowerShell 5.1/7 兼容，单引号转义），macOS/Linux 保持原 `cd -- ... && claude --resume ...`；新增 `app/claude/resume-command.test.mjs` |
+| `28c0cb6e` | #14 | Windows `@` 提及：路径引用改用普通双引号包裹（不再用 `JSON.stringify` 导致反斜杠翻倍）；`lib/at-path.ts` / `lib/path-listing.ts` 支持 Windows 相对反斜杠 `~\`、`.\`、`..\` 与反斜杠目录浏览，POSIX 反斜杠仍按字面量；文件树一次性引用文件夹（`insertMention`）会关闭菜单并补尾部空格；新增 `app/claude/at-path.test.mjs` |
+| `3bdd5c96` | #18 | 侧边栏项目分组和欢迎卡片“当前项目”使用 `projectNameOf()` 显示文件夹名；`lib/display-path.ts` 的 `shortenPath()` 支持 `C:\Users\<user>` → `~`，`displayPathWithin()` 在 Windows 下忽略分隔符和大小写；新增 `app/claude/display-path.test.mjs` |
+
+第二批本机验证（Windows，2026-12-28）：
+
+- `npm run typecheck`、`npm run lint`、`npm run build`：通过
+- `npm test`：221 个测试，209 通过，0 失败，12 跳过（新增 10 个单测）
+- `npm run test:browser`：7 个浏览器脚本全部通过（新增 `claude-batch2-check.mjs`，覆盖聊天本地/反斜杠链接、相对图片、续聊命令、Windows `@` 反斜杠路径与引号插入、项目分组名称；`claude-search-settings-check.mjs` 覆盖权限规则换行输入）
+- Windows CI job 仍为 typecheck + lint + 全量测试 + build；macOS/Ubuntu job 不变
+
 ## 范围说明
 
 - 当前范围是 Windows 上运行 Web 版（`npm run dev` / `npm start` + 浏览器访问）；仓库目前只有 `packaging/macos/` 桌面壳，Windows 桌面打包不在本次范围内。若后续需要 Windows 桌面应用，另开一轮设计。
