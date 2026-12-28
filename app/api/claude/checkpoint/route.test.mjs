@@ -13,8 +13,8 @@ test("isolated native checkpoint rewind", async (t) => {
     USERPROFILE: root,
     CLAUDE_CONFIG_DIR: join(root, ".claude"),
   };
-  // A clean Linux or Windows runner has the SDK platform dependency but no global Claude CLI.
-  if ((process.platform === "linux" || process.platform === "win32") && !process.env.CLAUDE_WEB_CLI) {
+  // A clean CI runner has the SDK platform dependency but no global Claude CLI.
+  if (!process.env.CLAUDE_WEB_CLI) {
     const binary = process.platform === "win32" ? "claude.exe" : "claude";
     const bundled = join(
       process.cwd(),
