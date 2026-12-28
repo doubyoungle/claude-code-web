@@ -1,4 +1,5 @@
 import { probeVersion } from "@/lib/claude-probe.mjs";
+import { spawnClaudeCodeProcess } from "@/lib/claude-spawn.mjs";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import {
@@ -44,6 +45,7 @@ async function probe(cwd: string, executable: string) {
       cwd,
       abortController,
       pathToClaudeCodeExecutable: executable,
+      spawnClaudeCodeProcess,
       env: { ...claudeEnvironment(), CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" },
       tools: [],
       plugins: [],

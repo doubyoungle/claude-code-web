@@ -27,6 +27,7 @@ import {
   query,
 } from "@anthropic-ai/claude-agent-sdk";
 import { probeVersion } from "@/lib/claude-probe.mjs";
+import { spawnClaudeCodeProcess } from "@/lib/claude-spawn.mjs";
 import { isAbsolute } from "node:path";
 import { stat, realpath } from "node:fs/promises";
 
@@ -235,6 +236,7 @@ export async function POST(req: Request) {
             model,
             effort,
             pathToClaudeCodeExecutable: executable,
+            spawnClaudeCodeProcess,
             settingSources: trusted === true ? ["user", "project", "local"] : ["user"],
             systemPrompt: { type: "preset", preset: "claude_code" },
             tools: toolSet,

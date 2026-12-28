@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { lstat, mkdir, readdir, readFile, rename } from "node:fs/promises";
 import { claudeDir, claudeExecutable, claudeEnvironment } from "./claude-env.mjs";
+import { cliInvocation } from "./claude-probe.mjs";
 import { layer, layerFields, projectPath, type Scope } from "./claude-layers";
 import { serverSources, validName as valid } from "./claude-mcp-sources";
 import {
@@ -99,10 +100,17 @@ function cli(args: string[], input = "") {
   const env = claudeEnvironment({ requireCredentials: false });
 
   return new Promise<string>((resolve, reject) => {
+    const call = cliInvocation(claudeExecutable(), args);
     const child = execFile(
-      claudeExecutable(),
-      args,
-      { cwd: home(), env, timeout: 60000, maxBuffer: 4 * 1024 * 1024 },
+      call.file,
+      call.args,
+      {
+        cwd: home(),
+        env,
+        timeout: 60000,
+        maxBuffer: 4 * 1024 * 1024,
+        windowsVerbatimArguments: call.verbatim,
+      },
       (e, out) => {
         if (e) reject(new ClaudeSettingsError(422, "Claude CLI 未完成操作，请检查名称、配置和本机网络"));
         else resolve(out);

@@ -4,12 +4,20 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import assert from "node:assert/strict";
 import { createJiti } from "jiti";
+const win = process.platform === "win32";
 const home = await realpath(await mkdtemp(join(tmpdir(), "cc-runtime-")));
 const config = join(home, "config"),
   cwd = join(home, "project"),
-  cli = join(home, "fixture"),
+  cliScript = join(home, "fixture.cjs"),
+  cli = join(home, win ? "fixture.cmd" : "fixture"),
   log = join(home, "log");
-const env = { HOME: home, CLAUDE_CONFIG_DIR: config, CLAUDE_WEB_CLI: cli, CLAUDE_WEB_AUTH: "gateway" };
+const env = {
+  HOME: home,
+  USERPROFILE: home,
+  CLAUDE_CONFIG_DIR: config,
+  CLAUDE_WEB_CLI: cli,
+  CLAUDE_WEB_AUTH: "gateway",
+};
 const old = { ...process.env };
 Object.assign(process.env, env);
 after(async () => {
@@ -39,10 +47,7 @@ await writeFile(
   JSON.stringify({ model: "sonnet", permissions: { defaultMode: "bypassPermissions" } }),
 );
 await writeFile(join(cwd, ".claude", "settings.local.json"), JSON.stringify({ effortLevel: "high" }));
-await writeFile(
-  cli,
-  `#!/usr/bin/env node
-const fs=require('node:fs'),log=${JSON.stringify(log)};
+const fixtureSource = `const fs=require('node:fs'),log=${JSON.stringify(log)};
 if(process.argv.includes("--version")){console.log("2.1.100 (Claude Code)");process.exit(0)}
 fs.appendFileSync(log,JSON.stringify(process.argv)+"\\n")
 require('node:readline').createInterface({input:process.stdin}).on("line",line=>{
@@ -50,9 +55,13 @@ const msg=JSON.parse(line)
 fs.appendFileSync(log,msg.type+"\\n")
 if(msg.type==="control_request") console.log(JSON.stringify({type:"control_response",response:{subtype:"success",request_id:msg.request_id,response:{models:[{value:"sonnet",displayName:"Sonnet",description:"fixture-secret",supportsEffort:true,supportedEffortLevels:["high"]}]}}}))
 })
-`,
-  { mode: 0o700 },
-);
+`;
+if (win) {
+  await writeFile(cliScript, fixtureSource);
+  await writeFile(cli, `@echo off\r\nnode "${cliScript}" %*\r\n`);
+} else {
+  await writeFile(cli, `#!/usr/bin/env node\n${fixtureSource}`, { mode: 0o700 });
+}
 const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() } });
 const { GET } = await jiti.import("./route.ts");
 const { allowFileRoot } = await jiti.import("@/lib/file-access");
@@ -96,12 +105,19 @@ test("runtime gates capability discovery and redacts settings", async () => {
 
 test("empty and failed version probes report distinct safe diagnostics", async () => {
   for (const [code, warning] of [[0, /版本返回为空/], [23, /版本探测失败.*23/]]) {
-    const binary = join(home, "probe-" + code);
-    await writeFile(binary, `#!/bin/sh
+    const binary = join(home, win ? `probe-${code}.cmd` : "probe-" + code);
+    if (win) {
+      await writeFile(
+        binary,
+        `@echo off\r\necho fixture-secret 1>&2\r\nif "%~1"=="--version" exit /b ${code}\r\nexit /b 1\r\n`,
+      );
+    } else {
+      await writeFile(binary, `#!/bin/sh
 echo fixture-secret >&2
 if [ "$1" = "--version" ]; then exit ${code}; fi
 exit 1
 `, { mode: 0o700 });
+    }
     process.env.CLAUDE_WEB_CLI = binary;
     try {
       const data = await (await GET(req("1"))).json();

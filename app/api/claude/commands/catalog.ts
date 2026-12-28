@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { SlashCommandInfo } from "../../../../lib/composer-slash-commands";
 import { claudeExecutable } from "../../../../lib/claude-env.mjs";
+import { spawnClaudeCodeProcess } from "../../../../lib/claude-spawn.mjs";
 
 function validName(name: string) {
   return name && !name.startsWith("__") && !/[\s/\\\0]/.test(name);
@@ -105,6 +106,7 @@ export async function commandCatalog(cwd: string, env: NodeJS.ProcessEnv, signal
         env: { ...env, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" },
         abortController,
         pathToClaudeCodeExecutable: executable,
+        spawnClaudeCodeProcess,
         tools: [],
         settingSources: ["user", "project", "local"],
         strictMcpConfig: true,

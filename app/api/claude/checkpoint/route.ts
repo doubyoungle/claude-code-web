@@ -2,6 +2,7 @@ import { cwdAccessRefusal } from "@/lib/file-access";
 import { stripTaskNotifications } from "@/lib/claude-command.mjs";
 import { getSessionInfo, getSessionMessages, query } from "@anthropic-ai/claude-agent-sdk";
 import { claudeExecutable } from "../../../../lib/claude-env.mjs";
+import { spawnClaudeCodeProcess } from "@/lib/claude-spawn.mjs";
 import { createHash } from "node:crypto";
 import { isAbsolute, resolve } from "node:path";
 import { lstat } from "node:fs/promises";
@@ -141,6 +142,7 @@ export async function POST(request: Request) {
         settingsDelivery: "initialize",
         permissionMode: "dontAsk",
         pathToClaudeCodeExecutable: claudeExecutable(),
+        spawnClaudeCodeProcess,
         abortController,
       },
     });
