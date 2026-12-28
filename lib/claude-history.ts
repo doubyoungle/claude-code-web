@@ -5,6 +5,9 @@ import { createInterface } from "node:readline";
 import { getSessionMessages, type SessionMessage } from "@anthropic-ai/claude-agent-sdk";
 import { claudeDir } from "./claude-env.mjs";
 import { commandText, commandParts } from "./claude-command.mjs";
+import { claudeProjectDirName, canonicalClaudeDir } from "./claude-transcript.mjs";
+import { samePath } from "./paths";
+import { sameCwd } from "./cwd-match";
 
 type Command = { text: string; name: string };
 type NativeRows = {
@@ -44,8 +47,9 @@ async function nativeRows(
   const outputs: NativeRows["outputs"] = new Map();
   const roots = new Map([...commands].map(([uuid, command]) => [uuid, { uuid, name: command.name }]));
   try {
-    const path = join(claudeDir(), "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"), id + ".jsonl");
-    if ((await realpath(path)) !== path) return;
+    const path = join(await canonicalClaudeDir(claudeDir()), "projects", claudeProjectDirName(cwd), id + ".jsonl");
+    const actual = await realpath(path).catch(() => null);
+    if (!actual || !samePath(actual, path)) return;
     const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const stat = await file.stat();
@@ -73,7 +77,7 @@ async function nativeRows(
         if (
           record?.isSidechain ||
           record?.sessionId !== id ||
-          record.cwd !== cwd ||
+          !(await sameCwd(record.cwd, cwd)) ||
           typeof record.uuid !== "string"
         )
           continue;

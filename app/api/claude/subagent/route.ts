@@ -5,6 +5,7 @@ import { sessionIdPattern } from "../watch/observer";
 import { currentJob } from "../tasks/store";
 import { Transcript } from "../messages";
 import type { ClaudeTool } from "@/app/claude/types";
+import { sameCwd } from "@/lib/cwd-match";
 
 export const runtime = "nodejs";
 
@@ -39,7 +40,12 @@ export async function POST(request: Request) {
     if (action === "history") {
       const opts = { dir: cwd };
       const info = await getSessionInfo(id, opts);
-      if (info?.cwd !== cwd || info.sessionId !== id || !(await listSubagents(id, opts)).includes(agentId))
+      if (
+        !info ||
+        !(await sameCwd(info.cwd, cwd)) ||
+        info.sessionId !== id ||
+        !(await listSubagents(id, opts)).includes(agentId)
+      )
         return fail("尚无可读取的子代理记录", 404);
       const rows = await getSubagentMessages(id, agentId, opts);
       const history = new Transcript();
@@ -51,7 +57,7 @@ export async function POST(request: Request) {
       !toolId ||
       !job?.controls ||
       job.info.runId !== runId ||
-      job.info.cwd !== cwd ||
+      !(await sameCwd(job.info.cwd, cwd)) ||
       job.controller.signal.aborted
     )
       return fail("此轮任务已结束或已更换", 409);

@@ -30,6 +30,7 @@ import { probeVersion } from "@/lib/claude-probe.mjs";
 import { spawnClaudeCodeProcess } from "@/lib/claude-spawn.mjs";
 import { isAbsolute } from "node:path";
 import { stat, realpath } from "node:fs/promises";
+import { sameCwd } from "@/lib/cwd-match";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -57,11 +58,9 @@ function catalogVersion() {
 }
 
 async function valid(id: string, cwd: string) {
-  return (
-    /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id) &&
-    isAbsolute(cwd) &&
-    (await getSessionInfo(id, { dir: cwd }))?.cwd === cwd
-  );
+  if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id) || !isAbsolute(cwd)) return false;
+  const info = await getSessionInfo(id, { dir: cwd });
+  return !!info && (await sameCwd(info.cwd, cwd));
 }
 export async function GET(req: Request) {
   if (!allowed(req)) return failure("仅限本机工作区", 403);
@@ -71,7 +70,7 @@ export async function GET(req: Request) {
       cwd = params.get("cwd") ?? "";
     if (id !== null) {
       const job = currentJob(id);
-      if (job && job.info.cwd === cwd) return json({ messages: job.base, usage: job.live.usage });
+      if (job && (await sameCwd(job.info.cwd, cwd))) return json({ messages: job.base, usage: job.live.usage });
       if (!(await valid(id, cwd))) return failure("找不到此项目的会话", 404);
       const history = await commandHistory(id, cwd);
       const transcript = new Transcript();

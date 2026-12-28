@@ -18,6 +18,7 @@ import { currentJob, dismiss } from "../tasks/store";
 import { sessionIdPattern } from "../watch/observer";
 import { contentDisposition } from "@/lib/content-disposition";
 import { removeClaudeUiState } from "@/lib/claude-ui-state";
+import { sameCwd } from "@/lib/cwd-match";
 
 export const runtime = "nodejs";
 
@@ -128,7 +129,8 @@ export async function POST(request: Request) {
   try {
     const options = { dir: cwd };
     const info = await getSessionInfo(id, options);
-    if (!info || info.sessionId !== id || info.cwd !== cwd) return failure("找不到该项目的会话", 404);
+    if (!info || info.sessionId !== id || !(await sameCwd(info.cwd, cwd)))
+      return failure("找不到该项目的会话", 404);
     if (action === "export") return await exportSession(info, format);
     if (action === "fork") {
       let upToMessageId: string | undefined;

@@ -1,6 +1,9 @@
 import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
 import { claudeDir } from "../../../../lib/claude-env.mjs";
+import { claudeProjectDirName, canonicalClaudeDir } from "../../../../lib/claude-transcript.mjs";
+import { samePath } from "../../../../lib/paths";
+import { canonicalizePath } from "../../../../lib/cwd-match";
 import { join, resolve, relative, isAbsolute, sep } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -10,14 +13,14 @@ type Snapshot = { timestamp?: string; trackedFileBackups: Record<string, Backup>
 // SDK dry runs report the exact changed files but not the line contents.
 // Native metadata is advisory only. Never write to either history store.
 export async function snapshots(id: string, cwd: string, uuid: string) {
-  const projects = join(claudeDir(), "projects");
+  const projects = join(await canonicalClaudeDir(claudeDir()), "projects");
   const name = id + ".jsonl";
   const points = new Map<string, { timestamp?: string; tracked: number }>();
   let backups: Snapshot["trackedFileBackups"] = {};
   try {
-    const folder = cwd.replace(/[^a-zA-Z0-9]/g, "-");
-    const path = join(projects, folder, name);
-    if ((await realpath(path)) !== path) return { points, backups };
+    const path = join(projects, claudeProjectDirName(cwd), name);
+    const actual = await realpath(path).catch(() => null);
+    if (!actual || !samePath(actual, path)) return { points, backups };
     const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
       if (!(await handle.stat()).isFile()) return { points, backups };
@@ -56,7 +59,7 @@ async function readText(path: string, missing = false) {
     throw e;
   });
   if (actual === null) return "";
-  if (actual !== path) throw Error();
+  if (!samePath(actual, path)) throw Error();
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = await handle.stat();
@@ -77,13 +80,14 @@ export async function previewFiles(
   files: string[],
   backups: Snapshot["trackedFileBackups"],
 ) {
+  const base = await canonicalizePath(cwd);
   const targets = new Map(
-    Object.entries(backups).map(([path, backup]) => [resolve(cwd, path), backup?.backupFileName]),
+    Object.entries(backups).map(([path, backup]) => [resolve(base, path), backup?.backupFileName]),
   );
   return Promise.all(
     files.slice(0, 12).map(async (path) => {
-      const absolute = resolve(cwd, path);
-      const local = relative(cwd, absolute);
+      const absolute = resolve(base, path);
+      const local = relative(base, absolute);
       const backup = targets.get(absolute);
       if (
         !local ||
@@ -99,7 +103,10 @@ export async function previewFiles(
         return null;
       try {
         const oldText = await readText(absolute, true);
-        const newText = backup === null ? "" : await readText(join(claudeDir(), "file-history", id, backup));
+        const newText =
+          backup === null
+            ? ""
+            : await readText(join(await canonicalClaudeDir(claudeDir()), "file-history", id, backup));
         return { path, oldText, newText, remove: backup === null };
       } catch {
         return null;

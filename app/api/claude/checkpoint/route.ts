@@ -12,6 +12,7 @@ import { registry } from "../permissions";
 import { sessionIdPattern } from "../watch/observer";
 import { snapshots, previewFiles } from "./history";
 import { currentJob } from "../tasks/store";
+import { sameCwd } from "@/lib/cwd-match";
 
 export const runtime = "nodejs";
 
@@ -96,10 +97,11 @@ export async function POST(request: Request) {
     if (action !== "restore") request.signal.throwIfAborted();
     const options = { dir: cwd };
     const info = await getSessionInfo(id, options);
-    const history = info?.cwd === cwd ? await getSessionMessages(id, options) : [];
+    const matches = !!info && info.sessionId === id && (await sameCwd(info.cwd, cwd));
+    const history = matches ? await getSessionMessages(id, options) : [];
     if (action !== "restore") request.signal.throwIfAborted();
     const message = history.find((row) => row.uuid === uuid && row.type === "user");
-    if (!info || info.sessionId !== id || info.cwd !== cwd || !message || !isUserPrompt(message.message))
+    if (!matches || !message || !isUserPrompt(message.message))
       return fail("找不到该项目中的真实用户消息", 404);
     if (action === "timeline") {
       const { points } = await snapshots(id, cwd, uuid);
