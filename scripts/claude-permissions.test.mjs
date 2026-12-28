@@ -98,3 +98,71 @@ test("native modes defer Bash to CLI, dontAsk rejects unresolved requests", asyn
     gate.close();
   }
 });
+
+test("dontAsk MCP tools do not prompt; unresolved calls are denied and AskUserQuestion still asks", async () => {
+  const { gate, events, opts } = setup("dontAsk");
+  const input = { query: "status" };
+  const preflightMcp = (id) =>
+    gate.hooks.PreToolUse[0].hooks[0](
+      {
+        hook_event_name: "PreToolUse",
+        tool_name: "mcp__demo__search",
+        tool_use_id: id,
+        tool_input: input,
+      },
+      id,
+      opts(id),
+    );
+  assert.deepEqual(await preflightMcp("m1"), {});
+  assert.equal(events.length, 0);
+  const denied = await gate.canUseTool("mcp__demo__search", input, opts("m1"));
+  assert.equal(denied.behavior, "deny");
+  assert.equal(events.length, 0);
+  assert.equal(registry.pending.size, 0);
+
+  const questions = {
+    questions: [
+      {
+        question: "Continue?",
+        header: "Confirm",
+        options: [
+          { label: "Yes", description: "Continue" },
+          { label: "No", description: "Stop" },
+        ],
+        multiSelect: false,
+      },
+    ],
+  };
+  const pendingQuestion = gate.canUseTool("AskUserQuestion", questions, opts("q1"));
+  assert.equal(events.length, 1);
+  assert.equal(events[0].tool.name, "AskUserQuestion");
+  assert.equal(registry.pending.get(events[0].requestId)({ allow: true, answers: { "Continue?": "Yes" } }), true);
+  assert.deepEqual(await pendingQuestion, {
+    behavior: "allow",
+    updatedInput: { ...questions, answers: { "Continue?": "Yes" } },
+  });
+  gate.close();
+});
+
+test("other permission modes still ask for MCP tool approval", async () => {
+  for (const mode of ["strict", "default", "acceptEdits", "auto", "bypassPermissions"]) {
+    const { gate, events, opts } = setup(mode);
+    const input = { query: mode };
+    const pending = gate.hooks.PreToolUse[0].hooks[0](
+      {
+        hook_event_name: "PreToolUse",
+        tool_name: "mcp__demo__search",
+        tool_use_id: "m",
+        tool_input: input,
+      },
+      "m",
+      opts("m"),
+    );
+    assert.equal(events.length, 1, mode);
+    assert.equal(events[0].tool.name, "mcp__demo__search", mode);
+    registry.pending.get(events[0].requestId)({ allow: true });
+    assert.deepEqual(await pending, {}, mode);
+    assert.equal((await gate.canUseTool("mcp__demo__search", input, opts("m"))).behavior, "allow", mode);
+    gate.close();
+  }
+});

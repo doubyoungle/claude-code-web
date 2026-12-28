@@ -77,11 +77,12 @@ export function createPermissions(
     });
   }
   const preflight: HookCallback = async (event, _id, options) => {
-    if (
-      event.hook_event_name !== "PreToolUse" ||
-      (!event.tool_name.startsWith("mcp__") &&
-        (mode !== "strict" || !["Bash", "Write", "Edit", "NotebookEdit"].includes(event.tool_name)))
-    )
+    if (event.hook_event_name !== "PreToolUse") return {};
+    const isMcpTool = event.tool_name.startsWith("mcp__");
+    // dontAsk means never prompt: unresolved MCP calls are denied by canUseTool
+    // (or by the CLI's own rules), so do not open a web approval for them.
+    if (isMcpTool && mode === "dontAsk") return {};
+    if (!isMcpTool && (mode !== "strict" || !["Bash", "Write", "Edit", "NotebookEdit"].includes(event.tool_name)))
       return {};
     const tool: ClaudeTool = {
       id: event.tool_use_id,
