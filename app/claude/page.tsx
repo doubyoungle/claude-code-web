@@ -1879,7 +1879,7 @@ function Workspace() {
         fileRequest={fileRequest}
         onMention={(path) => {
           if (mobile) setActivePanel(null);
-          mentions.insert(path);
+          mentions.insertMention(path);
         }}
       />
     </div>

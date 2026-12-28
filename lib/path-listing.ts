@@ -1,7 +1,7 @@
 import { readdir } from "fs/promises";
 import path from "path";
 import { runtimeHome } from "./runtime-home";
-import { splitAtPath, type AtPathPrefix } from "./at-path";
+import { isWindowsProjectPath, splitAtPath, type AtPathPrefix } from "./at-path";
 import { resolveDirentIsDirectory } from "./file-dirent";
 import { filterPathEntries, type FileIndexEntry, type PathListingResponse } from "./file-fuzzy";
 import { isAlwaysHiddenEntry } from "./file-tree-visibility";
@@ -24,11 +24,14 @@ export interface AtPath extends AtPathPrefix {
  * child of the cwd, which is what it is there.
  */
 export function parseAtPath(cwd: string, raw: string): AtPath | null {
-  const prefix = splitAtPath(raw);
+  const windows = isWindowsProjectPath(cwd);
+  const prefix = splitAtPath(raw, windows);
   if (!prefix) return null;
 
   const { displayBase, namePrefix } = prefix;
-  const directory = displayBase.startsWith("~/")
+  const homePrefix =
+    displayBase.startsWith("~/") || (windows && displayBase.startsWith("~\\"));
+  const directory = homePrefix
     ? path.resolve(runtimeHome(), displayBase.slice(2))
     : path.resolve(cwd, displayBase);
   return { displayBase, directory, namePrefix };

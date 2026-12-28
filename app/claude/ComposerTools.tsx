@@ -5,7 +5,12 @@ import { ModelSelector } from "@/components/ModelSelector";
 import { FileIcon, FolderIcon } from "@/components/SidebarIcons";
 import { useTokenMenu } from "@/hooks/useTokenMenu";
 import { useDebouncedQuery } from "@/hooks/useDebouncedQuery";
-import { isAbsoluteProjectPath, isOutsideCwdPathQuery, lastPathSeparator } from "@/lib/at-path";
+import {
+  isAbsoluteProjectPath,
+  isOutsideCwdPathQuery,
+  isWindowsProjectPath,
+  lastPathSeparator,
+} from "@/lib/at-path";
 import { replaceTextareaRange } from "@/lib/composer-textarea";
 import {
   AT_RESULT_LIMIT,
@@ -187,7 +192,9 @@ export function useMentions(
   const token =
     !disabled && cwd && caret.start === caret.end ? extractAtQuery(draft.slice(0, caret.start)) : null;
   const query = token?.query ?? "";
-  const browsing = isOutsideCwdPathQuery(query);
+  const windowsCwd = isWindowsProjectPath(cwd);
+  const indexQuery = windowsCwd ? query.replace(/\\/g, "/") : query;
+  const browsing = isOutsideCwdPathQuery(query, windowsCwd);
   const active = !!token && isAbsoluteProjectPath(cwd);
 
   useEffect(() => {
@@ -220,16 +227,16 @@ export function useMentions(
       ? null
       : browsing
         ? "/api/file-index/browse?" + new URLSearchParams({ cwd, path: query })
-        : query && local?.truncated && !local.failed
-          ? "/api/file-index?" + new URLSearchParams({ cwd, q: query })
+        : indexQuery && local?.truncated && !local.failed
+          ? "/api/file-index?" + new URLSearchParams({ cwd, q: indexQuery })
           : null,
   );
   const matches = useMemo(() => {
     if (!active) return [];
     if (browsing) return (remote.data?.entries ?? []).slice(0, AT_RESULT_LIMIT);
     if (!local) return [];
-    return remote.data?.matches ?? filterFileEntries(local.entries, query);
-  }, [active, local, query, browsing, remote.data]);
+    return remote.data?.matches ?? filterFileEntries(local.entries, indexQuery);
+  }, [active, local, indexQuery, browsing, remote.data]);
   const {
     open,
     index: row,
@@ -253,19 +260,22 @@ export function useMentions(
     const el = input.current;
     if (el) setSelection({ value: el.value, start: el.selectionStart, end: el.selectionEnd });
   }
-  function insert(path: string, folder = false) {
+  function insert(path: string, folder = false, closeMention = !folder) {
     const el = input.current;
     if (!el || disabled || !path) return;
     const start = token?.start ?? el.selectionStart;
     const end = el.selectionEnd + (token?.quoted && draft[el.selectionEnd] === '"' ? 1 : 0);
     const prefix = start && !/\s/.test(draft[start - 1]) ? " " : "";
-    const name = path + (folder && !path.endsWith("/") ? "/" : "");
+    const hasTrailing = path.endsWith("/") || (windowsCwd && path.endsWith("\\"));
+    const name = path + (folder && !hasTrailing ? "/" : "");
     const quoted = !!token?.quoted || /\s/.test(name);
-    const mention = prefix + "@" + (quoted ? JSON.stringify(name) : name) + (folder ? "" : " ");
-    replaceTextareaRange(el, start, end, mention, mention.length - (folder && quoted ? 1 : 0));
+    const text = quoted ? `"${name}"` : name;
+    const mention = prefix + "@" + text + (closeMention ? " " : "");
+    const cursor = closeMention ? mention.length : mention.length - (folder && quoted ? 1 : 0);
+    replaceTextareaRange(el, start, end, mention, cursor);
     setDraft(el.value);
     onSelect();
-    if (!folder) close();
+    if (closeMention) close();
   }
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (
@@ -312,7 +322,7 @@ export function useMentions(
           </div>
         )}
         {matches.map((entry, i) => {
-          const split = lastPathSeparator(entry.path) + 1;
+          const split = lastPathSeparator(entry.path, windowsCwd) + 1;
           return (
             <button
               key={entry.path}
@@ -335,5 +345,11 @@ export function useMentions(
       </div>
     </div>
   );
-  return { menu, onKeyDown, onSelect, insert: (path: string) => insert(path, path.endsWith("/")) };
+  return {
+    menu,
+    onKeyDown,
+    onSelect,
+    insert: (path: string) => insert(path, path.endsWith("/") || path.endsWith("\\")),
+    insertMention: (path: string) => insert(path, path.endsWith("/") || path.endsWith("\\"), true),
+  };
 }
