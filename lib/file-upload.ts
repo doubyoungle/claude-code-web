@@ -47,7 +47,7 @@ export function validateUploadFileNames(fileNames: string[]): string | null {
   for (const fileName of fileNames) {
     const invalid = invalidNameError(fileName);
     if (invalid) return invalid;
-    if (fileName.includes("/") || fileName.includes("\\") || path.basename(fileName) !== fileName) {
+    if (fileName.includes("/") || path.basename(fileName) !== fileName) {
       return `File names must not contain a path: ${fileName}`;
     }
     if (process.platform === "win32" && fileName.includes(":")) {
@@ -71,7 +71,12 @@ export function validateUploadPaths(paths: string[]): string | null {
   const seen = new Set<string>();
   const folders = new Set<string>();
   for (const uploadPath of paths) {
-    if (uploadPath.startsWith("/") || uploadPath.includes("\\") || path.win32.isAbsolute(uploadPath)) {
+    const windows = process.platform === "win32";
+    if (
+      uploadPath.startsWith("/") ||
+      /^[a-z]:[\\/]/i.test(uploadPath) ||
+      (windows && (uploadPath.includes("\\") || path.win32.isAbsolute(uploadPath)))
+    ) {
       return `Upload paths must be relative: ${uploadPath}`;
     }
     const segments = uploadPath.split("/");
@@ -80,7 +85,7 @@ export function validateUploadPaths(paths: string[]): string | null {
       if (invalid) return `${invalid} in ${uploadPath || "(empty)"}`;
       if (isGitName(segment)) return `Cannot upload into .git: ${uploadPath}`;
       // A drive (`C:`), NTFS stream (`name:stream`), or anything else the platform reads as more than a name.
-      if (path.basename(segment) !== segment || (process.platform === "win32" && segment.includes(":"))) {
+      if (path.basename(segment) !== segment || (windows && segment.includes(":"))) {
         return `Invalid file name: ${segment} in ${uploadPath}`;
       }
     }

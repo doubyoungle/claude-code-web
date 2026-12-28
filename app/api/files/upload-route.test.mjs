@@ -449,3 +449,16 @@ test(
     assert.deepEqual(fs.readdirSync(directory), ["important.txt"]);
   },
 );
+
+test("POSIX uploads preserve literal backslashes in files and nested paths", {
+  skip: process.platform === "win32",
+}, async () => {
+  const { directory } = fixture();
+  const name = "design\\v1.txt";
+  const direct = await upload(directory, "overwrite", [name], "literal");
+  assert.ok(direct.ok, await direct.text());
+  assert.equal(fs.readFileSync(path.join(directory, name), "utf8"), "literal");
+  const nested = await upload(directory, "overwrite", ["report.txt"], "nested", ["drafts\\2026/report.txt"]);
+  assert.ok(nested.ok, await nested.text());
+  assert.equal(fs.readFileSync(path.join(directory, "drafts\\2026", "report.txt"), "utf8"), "nested");
+});

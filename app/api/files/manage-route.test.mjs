@@ -260,3 +260,16 @@ test("a move onto a hard link of the same file is refused, not a silent no-op", 
   assert.equal(status, 409);
   assert.ok(fs.existsSync(path.join(root, "b.txt")));
 });
+
+test("POSIX file operations keep backslashes in native entry names", {
+  skip: process.platform === "win32",
+}, async () => {
+  const root = fixture();
+  const folder = "docs\\archive";
+  const name = "copy\\final.txt";
+  assert.equal((await call(root, "mkdir", { name: folder })).status, 200);
+  const destination = path.join(root, folder);
+  assert.equal((await call(path.join(root, "b.txt"), "move", { destination, name })).status, 200);
+  assert.equal(fs.readFileSync(path.join(destination, name), "utf8"), "b");
+  assert.equal((await call(path.join(destination, name), "delete")).status, 200);
+});
