@@ -109,6 +109,7 @@ export function useAttachments(draftKey: string, busy = false) {
     files,
     loading,
     clear: () => update(),
+    replace: (files: ClaudeAttachment[]) => update({ files }),
     onPaste(event: ClipboardEvent) {
       const pasted = fileList(event.clipboardData);
       if (!pasted.length) return;

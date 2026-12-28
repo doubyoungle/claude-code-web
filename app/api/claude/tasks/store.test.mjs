@@ -88,3 +88,20 @@ test("cancelling preparation aborts only its owner and a late stop cannot affect
   completeJob(next);
   dismiss(job.info.id);
 });
+
+test("submission receipts survive job completion and dismissal without keeping prompt data", async () => {
+  const { prepareSubmission, releaseSubmission, submissionStatus } = await import("./store.ts");
+  const controller = new AbortController();
+  const key = "receipt-test";
+  assert.deepEqual(submissionStatus(key), { status: "unknown" });
+  assert.equal(prepareSubmission(key, controller), true);
+  assert.deepEqual(submissionStatus(key), { status: "pending" });
+  const job = startJob("receipt-session", "/tmp", [], "private prompt", controller, key);
+  const expected = { status: "accepted", task: { id: job.info.id, cwd: job.info.cwd, runId: job.info.runId } };
+  assert.deepEqual(submissionStatus(key), expected);
+  releaseSubmission(key, controller);
+  completeJob(job);
+  dismiss(job.info.id);
+  assert.deepEqual(submissionStatus(key), expected);
+  assert.deepEqual(submissionStatus("another-request"), { status: "unknown" });
+});

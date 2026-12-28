@@ -18,6 +18,7 @@ import { SessionActions, type SessionUiAction } from "./SessionActions";
 import { Runtime, useRuntime, availableLevels } from "./Runtime";
 import { Settings } from "./Settings";
 import { useAttachments, MessageAttachments } from "./Attachments";
+import { SubmissionRecovery, mergeSubmission, useSubmissionRecovery } from "./SubmissionRecovery";
 import { useSlashCommands } from "./SlashCommands";
 import { pendingTask, type TaskInfo, type TaskSnapshot } from "./task-types";
 const labels = {
@@ -197,11 +198,20 @@ function TrustProject({ cwd, close }: { cwd: string; close: (accept: boolean) =>
   );
 }
 
+class ClaudeRequestError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
 async function request(path = "", options?: RequestInit) {
   const res = await fetch("/api/claude" + path, { cache: "no-store", headers, ...options });
   if (!res.ok) {
     const data = await res.json().catch(() => null);
-    throw Error(typeof data?.error === "string" ? data.error : "本地服务请求失败 (HTTP " + res.status + ")");
+    throw new ClaudeRequestError(
+      typeof data?.error === "string" ? data.error : "本地服务请求失败 (HTTP " + res.status + ")",
+      res.status,
+    );
   }
   return res;
 }
@@ -582,6 +592,18 @@ function Workspace() {
   const busy = running || reading;
   const navigating = submitting || reading;
   const attachments = useAttachments(draftKey, busy);
+  const recovery = useSubmissionRecovery(draftKey, async (key) => {
+    const response = await request("/tasks", {
+      method: "POST",
+      signal: AbortSignal.timeout(5000),
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "status", requestId: key }),
+    });
+    const { status } = await response.json();
+    if (status !== "accepted") return false;
+    void refresh().catch(() => setSyncIssue(true));
+    return true;
+  });
   async function taskAction(task: TaskInfo) {
     const version = navigationVersion.current;
     const key = task.runId;
@@ -829,7 +851,7 @@ function Workspace() {
 
   async function open(nextId: string, path: string, force = false, locate?: string) {
     if (submitting) return;
-    if (!force && !nextId && !id && draft.trim() && !window.confirm("清空当前草稿并新建会话？")) return;
+    if (!force && !nextId && !id && path === cwd && draft.trim() && !window.confirm("清空当前草稿并新建会话？")) return;
     const version = ++navigationVersion.current;
     setReading(true);
     setError("");
@@ -838,10 +860,11 @@ function Workspace() {
         ? await (await request("?" + new URLSearchParams({ id: nextId, cwd: path }))).json()
         : { messages: [] };
       if (version !== navigationVersion.current) return;
-      if (nextId !== id) {
+      const nextDraftKey = nextId || "new:" + path;
+      if (nextDraftKey !== draftKey) {
         if (force) drafts.current.delete(draftKey);
         else drafts.current.set(draftKey, draft);
-        setDraft(drafts.current.get(nextId || "new:" + path) || "");
+        setDraft(drafts.current.get(nextDraftKey) || "");
       } else if (!nextId) setDraft("");
       if (nextId !== id || !nextId) {
         beforePlan.current = "strict";
@@ -869,6 +892,14 @@ function Workspace() {
     } finally {
       if (version === navigationVersion.current) setReading(false);
     }
+  }
+
+  function changeNewProject(path: string) {
+    if (path !== cwd) {
+      drafts.current.set(draftKey, draft);
+      setDraft(drafts.current.get("new:" + path) || "");
+    }
+    setCwd(path);
   }
 
   async function openSearchResult(result: SearchResult) {
@@ -906,6 +937,8 @@ function Workspace() {
     setMessages(history);
     const turn: Message[] = [];
     let started = false;
+    let accepted = false;
+    const original = { key: pending.key, draftKey, text: draft, files };
     try {
       const res = await request("", {
         method: "POST",
@@ -926,6 +959,8 @@ function Workspace() {
       });
       if (res.status === 202) {
         const { task }: { task: TaskInfo } = await res.json();
+        if (!task?.runId || !task.id || !task.cwd) throw Error("无法确认提交状态");
+        accepted = true;
         const requested = !!pending.cancel || unconfirmed.current.has(pending.key);
         if (pending.cancel && await pending.cancel) throw new DOMException("已取消", "AbortError");
         submission.current = null;
@@ -937,7 +972,6 @@ function Workspace() {
         attachments.clear();
         return;
       }
-      attachments.clear();
       submission.current = null;
       if (pending.cancel || unconfirmed.current.has(pending.key)) ctrl.abort();
       await receive(res, (event) => {
@@ -948,6 +982,7 @@ function Workspace() {
         }
         if (event.id) {
           started = true;
+          accepted = true;
           setId(event.id);
           rememberSession(event.id);
         }
@@ -960,11 +995,21 @@ function Workspace() {
         appendDelta(turn, event);
         if (event.tool || event.delta) setMessages([...history, ...turn]);
       });
+      accepted = true;
+      attachments.clear();
     } catch (e) {
+      const cancelled = !!pending.cancel && (await pending.cancel || (e as Error).message === "提交已取消");
       if (!started) {
         setMessages(messages);
-        setDraft(prompt);
+        const refused = e instanceof ClaudeRequestError && e.status < 500 && e.message !== "重复提交";
+        if (cancelled || (refused && !accepted)) {
+          setDraft(draft);
+        } else {
+          if (!accepted) recovery.add({ ...original, uncertain: true });
+          attachments.clear();
+        }
       } else {
+        attachments.clear();
         setMessages([
           ...history,
           ...turn.map((row): Message => {
@@ -978,7 +1023,6 @@ function Workspace() {
           }),
         ]);
       }
-      const cancelled = !!pending.cancel && (await pending.cancel || (e as Error).message === "提交已取消");
       if (cancelled) unconfirmed.current.delete(pending.key);
       setError(cancelled ? "" : ctrl.signal.aborted ? "连接已中断，请核对后台任务状态。" : (e as Error).message);
       ctrl.abort();
@@ -1197,7 +1241,7 @@ function Workspace() {
               void open(id, path, true);
               return;
             }
-            setCwd(path);
+            changeNewProject(path);
             setActivePanel(null);
             switchChoices("");
             setTrustedPath(undefined);
@@ -1702,7 +1746,7 @@ function Workspace() {
                   title={cwd}
                   readOnly={!!id || busy || !!activePanel}
                   onChange={(e) => {
-                    setCwd(e.target.value);
+                    changeNewProject(e.target.value);
                     switchChoices("");
                     setTrustedPath(undefined);
                   }}
@@ -1743,6 +1787,28 @@ function Workspace() {
                   ))}
                 </div>
               )}
+              {recovery.records.map((record) => (
+                <SubmissionRecovery
+                  key={record.key}
+                  record={record}
+                  busy={busy || attachments.loading}
+                  checking={recovery.checking.has(record.key)}
+                  check={() => void recovery.recheck(record.key)}
+                  discard={() => recovery.remove(record.key)}
+                  restore={(append) => {
+                    const restored = mergeSubmission(record, draft, attachments.files, append);
+                    if (!restored) {
+                      setError(append ? "追加后的附件超出限制，请先调整当前附件" : "输入框已有草稿，请选择追加");
+                      return;
+                    }
+                    setDraft(restored.text);
+                    attachments.replace(restored.files);
+                    recovery.remove(record.key);
+                    setError("");
+                    input.current?.focus();
+                  }}
+                />
+              ))}
               {attachments.preview}
               <form
                 className={"chat-composer-row " + styles.composer}

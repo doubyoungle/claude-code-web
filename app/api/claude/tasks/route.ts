@@ -1,5 +1,5 @@
 import { allowed } from "../access";
-import { cancelSubmission, currentJob, dismiss, stopJob, taskList } from "./store";
+import { cancelSubmission, currentJob, dismiss, stopJob, submissionStatus, taskList } from "./store";
 import { sessionIdPattern } from "../watch/observer";
 export const runtime = "nodejs";
 export function GET(req: Request) {
@@ -20,6 +20,12 @@ export async function POST(req: Request) {
     cancelSubmission(body.requestId)
   )
     return Response.json({ accepted: true });
+  if (body?.action === "status") {
+    if (typeof body.requestId !== "string" || !/^[0-9a-f-]{36}$/i.test(body.requestId)) {
+      return Response.json({ error: "提交编号无效" }, { status: 400 });
+    }
+    return Response.json(submissionStatus(body.requestId), { headers: { "Cache-Control": "no-store" } });
+  }
   if (body?.action === "dismiss" && typeof body.id === "string") dismiss(body.id);
   else if (body?.action !== "stop" || !stopJob(body.id, body.runId))
     return Response.json({ error: "该任务已结束或已更换" }, { status: 409 });

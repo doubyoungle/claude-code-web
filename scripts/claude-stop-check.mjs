@@ -32,6 +32,7 @@ try {
       }
       if (url.pathname === "/api/claude/tasks") {
         const body = JSON.parse(options.body);
+        if (body.action === "status") return Response.json({ status: "unknown" });
         fixture.actions.push(body);
         if (body.action === "cancel") {
           if (fixture.fail) throw Error("offline");
