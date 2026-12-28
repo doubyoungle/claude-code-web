@@ -1,3 +1,5 @@
+import { filePathKey, normalizeFilePathSlashes } from "@/lib/file-paths";
+
 export interface TerminalTab {
   id: string;
   cwd: string;
@@ -9,17 +11,31 @@ export interface TerminalTab {
 
 export const TERMINAL_TABS_KEY = "claude-web:terminal-tabs";
 
+export function terminalCwdKey(cwd: string): string {
+  return filePathKey(cwd);
+}
+
+export function terminalStorageKey(cwd: string): string {
+  return "claude:terminals:" + terminalCwdKey(cwd);
+}
+
+/** A restored tab first asks for its old shell; reconnecting after an error recreates it instead. */
+export function terminalStartMode(restored: boolean | undefined, reconnectKey: number): "restore" | "create" {
+  return restored && reconnectKey === 0 ? "restore" : "create";
+}
+
 export function newTerminalTab(cwd: string, n = 1): TerminalTab {
   const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
     byte.toString(16).padStart(2, "0"),
   ).join("");
-  return { id, cwd, n };
+  return { id, cwd: normalizeFilePathSlashes(cwd), n };
 }
 
 /** The lowest number no open terminal of `cwd` has, so a closed terminal's number is used again. */
 export function nextTerminalNumber(tabs: readonly TerminalTab[], cwd: string): number {
+  const key = terminalCwdKey(cwd);
   let n = 1;
-  while (tabs.some((tab) => tab.cwd === cwd && tab.n === n)) n += 1;
+  while (tabs.some((tab) => terminalCwdKey(tab.cwd) === key && tab.n === n)) n += 1;
   return n;
 }
 
@@ -47,7 +63,7 @@ export function restoreTerminalTabs(raw: string | null): {
         // Tabs saved before a folder could have several terminals have no number: each was its folder's only one.
         tabs.push({
           id: tab.id,
-          cwd: tab.cwd,
+          cwd: normalizeFilePathSlashes(tab.cwd),
           n: Number.isSafeInteger(tab.n) && tab.n > 0 ? tab.n : 1,
           restored: true,
         });

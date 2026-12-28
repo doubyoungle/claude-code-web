@@ -30,6 +30,7 @@ import {
   newTerminalTab,
   nextTerminalNumber,
   restoreTerminalTabs,
+  terminalStorageKey,
   terminalTabLabel,
   type TerminalTab,
 } from "@/components/terminal-tab-state";
@@ -422,7 +423,7 @@ function Files({ active, cwd, onChange, onMention, refreshKey = 0, fileRequest }
 }
 
 function Terminals({ cwd, active, onChange }: Props) {
-  const storage = "claude:terminals:" + cwd;
+  const storage = terminalStorageKey(cwd);
   const [initial] = useState(() => {
     try {
       return restoreTerminalTabs(sessionStorage.getItem(storage));

@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 const cwd = realpathSync(mkdtempSync(join(tmpdir(), "claude-workspace-")));
+const terminalKey =
+  "claude:terminals:" + (process.platform === "win32" ? cwd.replace(/\\/g, "/").toLowerCase() : cwd);
 process.once("exit", () => rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }));
 const git = (...args) => execFileSync("git", ["-c", "core.hooksPath=/dev/null", ...args], { cwd });
 git("init", "-q");
@@ -33,6 +35,7 @@ const page = await browser.newPage({
 const errors = [];
 page.on("console", (m) => {
   if (m.location().url.includes("type=html-preview") && m.text().includes("403")) return;
+  if (m.location().url.includes("/api/terminal/") && m.text().includes("404")) return;
   if (m.type() === "error") errors.push(m.text().slice(0, 80));
 });
 page.on("pageerror", (e) => {
@@ -167,6 +170,33 @@ try {
   await panel.locator(".terminal-status-dot.is-exited").waitFor();
   await panel.getByTitle("重启终端").click();
   await panel.locator(".terminal-status-dot.is-ready").waitFor();
+  const activeTerminalId = await page.evaluate(
+    (key) => JSON.parse(sessionStorage.getItem(key)).tabs[0].id,
+    terminalKey,
+  );
+  let reconnectGets = 0;
+  const reconnectRoute = `**/api/terminal/${activeTerminalId}`;
+  const reconnectHandler = (route) => {
+    const method = route.request().method();
+    if (method === "POST" && route.request().postDataJSON()?.type === "input") {
+      return route.fulfill({ status: 404, json: { error: "Terminal expired or closed" } });
+    }
+    if (method === "GET") {
+      reconnectGets += 1;
+      return route.fulfill({ status: 404, json: { error: "Terminal expired or closed" } });
+    }
+    return route.continue();
+  };
+  await page.route(reconnectRoute, reconnectHandler);
+  await term.focus();
+  await page.keyboard.type("reconnect-check");
+  await page.keyboard.press("Enter");
+  await panel.locator(".terminal-status-dot.is-error").waitFor();
+  await panel.getByRole("button", { name: "重新连接终端" }).click();
+  await panel.locator(".terminal-status-dot.is-ready").waitFor({ timeout: 30000 });
+  assert.equal(reconnectGets, 0);
+  await page.unroute(reconnectRoute, reconnectHandler);
+  console.log("Terminal reconnect recreated through POST, not a GET 404 loop");
   for (const count of [2, 3]) {
     await panel.getByRole("button", { name: "在此文件夹中新建终端" }).click();
     await page.waitForFunction((n) => document.querySelectorAll(".terminal-status-dot.is-ready").length === n, count);
@@ -175,7 +205,7 @@ try {
   assert.equal(await closeTabs.count(), 3);
   await closeTabs.evaluateAll((buttons) => buttons.forEach((button) => button.click()));
   await panel.waitFor({ state: "hidden" });
-  await page.waitForFunction((key) => JSON.parse(sessionStorage.getItem(key))?.tabs.length === 0, "claude:terminals:" + cwd);
+  await page.waitForFunction((key) => JSON.parse(sessionStorage.getItem(key))?.tabs.length === 0, terminalKey);
   console.log("PTY restart, multi-close and last-tab dismissal passed");
   assert.equal(await input.isEditable(), true);
   await modes.selectOption("acceptEdits");

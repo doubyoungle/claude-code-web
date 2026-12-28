@@ -20,7 +20,7 @@ import {
 import { TERMINAL_XTERM_THEMES } from "@/lib/terminal-theme";
 import { attachTouchPaste, canReadClipboard, keepPasteOutOfTextarea } from "@/lib/terminal-touch-paste";
 import { TerminalExtraKeys, useTerminalExtraKeysVisible, useTerminalModifiers } from "./TerminalExtraKeys";
-import type { TerminalTab } from "./terminal-tab-state";
+import { terminalStartMode, type TerminalTab } from "./terminal-tab-state";
 
 interface Props {
   tab: TerminalTab;
@@ -235,10 +235,12 @@ export function TerminalPanel({ tab, active, onNew, onRestart, onClosed, onClose
 
     startRef.current = (async () => {
       fitAndResize();
-      if (restored || reconnectKey > 0) {
+      if (terminalStartMode(restored, reconnectKey) === "restore") {
         // Restoring a tab must never silently launch a replacement shell.
         await terminalRequest(`/api/terminal/${encodeURIComponent(id)}`);
       } else {
+        // Creating with an existing id reattaches to that live terminal, or starts
+        // a replacement after expiry/missing instead of looping on GET 404.
         await terminalRequest("/api/terminal", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
