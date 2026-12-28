@@ -102,6 +102,16 @@ npm run test:browser   # 需要本机 Chrome 与已启动的 dev server
 - `npm run test:browser`：7 个浏览器脚本全部通过（含 `claude-workspace-check.mjs` 新增的真实终端重连 POST 回归）
 - 本批未重复发起真实模型调用；未修改真实 `~/.claude/settings.json` / `~/.claude-web/ui-state.json`；macOS 的 #16（大小写不敏感卷）与 #17（POSIX 反斜杠文件名）仍按约定留待 macOS 侧验证，未在本批改变 macOS 现有行为
 
+## Windows 桌面包与安装器（2026-12-28 晚）
+
+在 `packaging/windows/` 新增与 macOS 托盘版对等的 Windows 打包方案（`npm run package:win`）：
+
+- 自带 Node.js 24.24.0（x64 / arm64 固定 SHA-256）、Next.js standalone 生产运行时代码、`@anthropic-ai/claude-agent-sdk` JS 包与 `node-pty` 对应 Windows 架构的 prebuild；不内置 Claude Code CLI，也不打包任何用户 Claude 配置、认证、会话或 `.env`。
+- 托盘启动器 `Claude Code Web.exe` 用 Windows 自带的 .NET Framework 4.8 `csc.exe` 编译（WinForms，无额外运行时依赖），负责单实例、端口检测、启动内置 `node.exe server.js`、打开 `http://127.0.0.1:30142/`、托盘菜单（打开/复制地址/日志/启停/登录启动/退出）、日志写入 `%LOCALAPPDATA%\Claude Code Web\Logs\server.log`，并用 Job Object 在启动器退出或被结束时杀掉内置 Node 及其子进程。
+- 使用 Inno Setup 7 生成安装包（默认安装到 `%LOCALAPPDATA%\Programs\Claude Code Web`，无需管理员权限，开始菜单/可选桌面快捷方式/卸载程序），同时用 7z 生成便携 zip。脚本会先构建 `CLAUDE_DESKTOP_BUILD=1` 的 standalone 输出，并自动运行 `packaging/windows/smoke.mjs`。
+- 本机验证：`npm run package:win` 成功；产物为 `build/windows/Claude-Code-Web-Setup-0.1.4-x64.exe`（约 38.5 MB）和 `Claude-Code-Web-0.1.4-x64-portable.zip`（约 54.8 MB）；`smoke.mjs` 验证打包运行时首页、静态资源、`/claude` 路由与 API 访问边界；`lifecycle.mjs`（对 staged 与静默安装后的目录各跑一次）验证托盘启动器能启动内置服务、以及强杀启动器后内置 Node 随 Job Object 退出；静默安装/卸载流程通过（安装到临时目录后卸载可完全清理目录）；隔离 profile 下 `GET /api/claude` 返回 200 且默认 cwd 指向隔离用户目录。
+- 使用说明与构建步骤见 `packaging/windows/README.md`。安装包未做代码签名，仅用于本机实机测试；使用者需自行准备可用的 Claude Code CLI（PATH / `%APPDATA%\npm` / scoop shims）和 `~/.claude/settings.json`。
+
 ## 范围说明
 
-- 当前范围是 Windows 上运行 Web 版（`npm run dev` / `npm start` + 浏览器访问）；仓库目前只有 `packaging/macos/` 桌面壳，Windows 桌面打包不在本次范围内。若后续需要 Windows 桌面应用，另开一轮设计。
+- 当前范围是 Windows 上运行 Web 版（`npm run dev` / `npm start` + 浏览器访问）以及 `packaging/windows/` 的桌面安装包；macOS 桌面壳仍在 `packaging/macos/`。两个平台的打包互不影响，Windows 打包不改变现有开发/生产启动方式。

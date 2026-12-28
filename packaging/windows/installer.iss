@@ -1,0 +1,45 @@
+; Inno Setup script for Claude Code Web for Windows.
+; build.mjs replaces the __PLACEHOLDER__ values and runs ISCC.exe.
+
+[Setup]
+AppId={{9F5F2B7C-4D6B-4B8D-9C31-6E0C2F5E8A41}
+AppName=Claude Code Web
+AppVersion=__VERSION__
+AppVerName=Claude Code Web __VERSION__
+AppPublisher=Claude Code Web
+AppPublisherURL=https://github.com/doubyoungle/claude-code-web
+DefaultDirName={localappdata}\Programs\Claude Code Web
+DefaultGroupName=Claude Code Web
+DisableProgramGroupPage=yes
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog
+ArchitecturesAllowed=__ARCH_ALLOWED__
+ArchitecturesInstallIn64BitMode=__ARCH_MODE__
+OutputDir=__OUTPUT_DIR__
+OutputBaseFilename=Claude-Code-Web-Setup-__VERSION__-__ARCH__
+SetupIconFile=__ICON_FILE__
+UninstallDisplayIcon={app}\Claude Code Web.exe
+Compression=lzma2/max
+SolidCompression=yes
+WizardStyle=modern
+CloseApplications=yes
+RestartApplications=no
+AllowNoIcons=yes
+
+[Languages]
+Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务："; Flags: unchecked
+
+[Files]
+Source: "__STAGE_DIR__\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+Name: "{group}\Claude Code Web"; Filename: "{app}\Claude Code Web.exe"; WorkingDir: "{app}"
+Name: "{group}\卸载 Claude Code Web"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\Claude Code Web"; Filename: "{app}\Claude Code Web.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\Claude Code Web.exe"; Description: "启动 Claude Code Web"; Flags: nowait postinstall skipifsilent

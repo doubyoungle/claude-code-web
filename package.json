@@ -18,6 +18,7 @@
     "dev": "next dev -H 127.0.0.1 -p 30142",
     "dev:claude": "next dev -H 127.0.0.1 -p 30142",
     "package:mac": "CLAUDE_DESKTOP_BUILD=1 npm run build && bash packaging/macos/build.sh",
+    "package:win": "node packaging/windows/build.mjs",
     "build": "next build --webpack",
     "start": "next start -H 127.0.0.1 -p 30142",
     "lint": "eslint .",
