@@ -75,7 +75,7 @@ try {
   await page.locator('button[title="Alpha"]').click();
   await page.waitForFunction(() => !!window.fixture.failAlpha);
   await page.locator('button[title="Beta"]').click();
-  await page.getByText("history-1", { exact: true }).first().waitFor();
+  await page.getByText("history-2", { exact: true }).first().waitFor(); // initial load and watch reconciliation
   await page.evaluate(() => window.fixture.failAlpha());
   await input.fill("CLI draft");
   await page.evaluate(() => window.fixture.send({ cliBusy: true }));
@@ -103,12 +103,12 @@ try {
     window.fixture.accept();
   });
   await send.waitFor();
-  await page.getByText("history-3", { exact: true }).first().waitFor();
+  await page.getByText("history-4", { exact: true }).first().waitFor();
   const { actions, key, reads } = await page.evaluate(() => {
     const { actions, key, reads } = window.fixture;
     return { actions, key, reads };
   });
-  assert.equal(reads, 3);
+  assert.equal(reads, 4);
   assert.deepEqual(actions, [{ action: "cancel", requestId: key }]);
   assert.equal(await input.inputValue(), "test pending");
   assert.doesNotMatch(await page.locator("body").innerText(), /STALE_|已结束或已更换/);

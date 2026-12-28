@@ -43,3 +43,26 @@ test(
     assert.deepEqual(await added, new Set([another]));
   },
 );
+test('a broken subscriber cannot prevent another from receiving initial readiness or changes', async () => {
+  const root = await mkdtemp(join(tmpdir(), "claude-watch-isolation-"));
+  const project = join(root, 'project');
+  const id = randomUUID();
+  const file = join(project, id + '.jsonl');
+  await mkdir(project);
+  await writeFile(file, 'initial');
+  const observe = observeSessions(root, 50);
+  const events = [];
+  const bad = observe(() => { throw new Error('simulated disconnected client'); });
+  const good = observe(ids => events.push(ids));
+  try {
+    await new Promise(resolve => setTimeout(resolve, 250));
+    assert.deepEqual(events, [null]);
+    await writeFile(file, 'changed content');
+    await new Promise(resolve => setTimeout(resolve, 500));
+    assert.deepEqual(events, [null, new Set([id])]);
+  } finally {
+    good();
+    bad();
+    await rm(root, {recursive: true, force: true});
+  }
+});

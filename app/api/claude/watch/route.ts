@@ -19,31 +19,13 @@ export function GET(request: Request) {
     start(controller) {
       const encoder = new TextEncoder();
       let closed = false;
-      const send = (event: object) => {
-        if (!closed) controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
-      };
-      const unsubscribe = subscribe((changed) =>
-        send(changed ? { list: true, history: !!id && changed.has(id) } : { ready: true }),
-      );
-      const encode = taskEncoder();
-      const delta = new URL(request.url).searchParams.get("delta") === "1";
-      const detachTasks = subscribeTasks(id, (update) => send(delta ? encode(update) : update));
-      let last: boolean | undefined;
+      let unsubscribe = () => {};
+      let detachTasks = () => {};
       let poll: ReturnType<typeof setTimeout> | undefined;
-      const check = async () => {
-        if (!id || closed) return;
-        const running = await cliBusy(id);
-        if (closed) return;
-        if (last !== running) send({ cliBusy: running });
-        last = running;
-        poll = setTimeout(check, 1500);
-      };
-      void check();
-      const heartbeat = setInterval(() => send({ ping: true }), 12000);
       const close = () => {
         if (closed) return;
         cleanup();
-        controller.close();
+        try { controller.close(); } catch { /* Reader already closed. */ }
       };
       cleanup = () => {
         if (closed) return;
@@ -54,13 +36,46 @@ export function GET(request: Request) {
         detachTasks();
         request.signal.removeEventListener("abort", close);
       };
+      const send = (event: object) => {
+        if (closed) return;
+        try {
+          const chunk = encoder.encode(JSON.stringify(event) + "\n");
+          if (chunk.byteLength > (controller.desiredSize ?? 0)) {
+            // A lost patch invalidates later deltas. Reconnect for a whole snapshot.
+            close();
+            return;
+          }
+          controller.enqueue(chunk);
+        } catch {
+          close();
+        }
+      };
+      const heartbeat = setInterval(() => send({ ping: true }), 12000);
+      unsubscribe = subscribe((changed) =>
+        send(changed ? { list: true, history: !!id && changed.has(id) } : { ready: true }),
+      );
+      if (closed) return unsubscribe();
+      const encode = taskEncoder();
+      const delta = new URL(request.url).searchParams.get("delta") === "1";
+      detachTasks = subscribeTasks(id, (update) => send(delta ? encode(update) : update));
+      if (closed) return detachTasks();
+      let last: boolean | undefined;
+      const check = async () => {
+        if (!id || closed) return;
+        const running = await cliBusy(id);
+        if (closed) return;
+        if (last !== running) send({ cliBusy: running });
+        last = running;
+        poll = setTimeout(check, 1500);
+      };
+      void check();
       if (request.signal.aborted) return close();
       request.signal.addEventListener("abort", close, { once: true });
     },
     cancel() {
       cleanup();
     },
-  });
+  }, { highWaterMark: 4 * 1024 * 1024, size: (chunk: Uint8Array) => chunk.byteLength });
   return new Response(stream, {
     headers: {
       "Content-Type": "application/x-ndjson",

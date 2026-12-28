@@ -17,6 +17,14 @@ export function observeSessions(root: string, pollMs = 6000) {
   let queued = false;
   let resumeWatch = 0;
 
+  function deliver(listener: Listener, ids: ReadonlySet<string> | null) {
+    try {
+      listener(ids);
+    } catch {
+      // A disconnected client cannot interrupt the other subscribers.
+    }
+  }
+
   function schedule(delay = 350) {
     if (listeners.size === 0) return;
     if (scanning) {
@@ -91,18 +99,18 @@ export function observeSessions(root: string, pollMs = 6000) {
         for (const [path, version] of next)
           if (previous.get(path) !== version) changed.add(basename(path, ".jsonl"));
         for (const path of previous.keys()) if (!next.has(path)) changed.add(basename(path, ".jsonl"));
-        if (changed.size) for (const listener of listeners) listener(changed);
+        if (changed.size) for (const listener of listeners) deliver(listener, changed);
       }
       if (listeners.size) {
         const ready = !previous;
         previous = next;
-        if (ready) for (const listener of listeners) listener(null);
+        if (ready) for (const listener of listeners) deliver(listener, null);
       }
     } catch {
       // The projects directory may not exist until the first CLI session.
       if (!previous && listeners.size) {
         previous = new Map();
-        for (const listener of listeners) listener(null);
+        for (const listener of listeners) deliver(listener, null);
       }
     } finally {
       scanning = false;
@@ -116,7 +124,7 @@ export function observeSessions(root: string, pollMs = 6000) {
   return (listener: Listener) => {
     listeners.add(listener);
     if (listeners.size === 1) schedule(0);
-    if (previous) listener(null);
+    if (previous) deliver(listener, null);
     return () => {
       listeners.delete(listener);
       if (listeners.size) return;

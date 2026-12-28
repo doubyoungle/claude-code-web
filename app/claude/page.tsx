@@ -753,8 +753,9 @@ function Workspace() {
         .then(() => {
           if (!signal.aborted) setSyncIssue(false);
         })
-        .catch(() => {
+        .catch((reason) => {
           if (!signal.aborted) setSyncIssue(true);
+          throw reason;
         });
     },
     onHistory(signal) {
@@ -769,8 +770,9 @@ function Workspace() {
           setUsage(data.usage);
           setRefreshKey((v) => v + 1);
         })
-        .catch(() => {
+        .catch((reason) => {
           if (!signal.aborted) setSyncIssue(true);
+          throw reason;
         });
     },
   });

@@ -1,6 +1,15 @@
 import { allowed } from "../access";
-import { cancelSubmission, dismiss, stopJob, taskList } from "./store";
+import { cancelSubmission, currentJob, dismiss, stopJob, taskList } from "./store";
+import { sessionIdPattern } from "../watch/observer";
 export const runtime = "nodejs";
+export function GET(req: Request) {
+  if (!allowed(req)) return Response.json({ error: "仅限本机工作区" }, { status: 403 });
+  const id = new URL(req.url).searchParams.get("id");
+  if (id && !sessionIdPattern.test(id)) return Response.json({ error: "会话 ID 无效" }, { status: 400 });
+  return Response.json({ tasks: taskList(), live: id ? currentJob(id)?.live : undefined }, {
+    headers: { "Cache-Control": "no-store" },
+  });
+}
 export async function POST(req: Request) {
   if (!allowed(req)) return Response.json({ error: "仅限本机工作区" }, { status: 403 });
   const body = await req.json().catch(() => null);
