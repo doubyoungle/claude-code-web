@@ -93,7 +93,10 @@ export function resolveExistingPath(target: string): string {
   let candidate = absolute;
   for (;;) {
     try {
-      return join(realpathSync(candidate), relative(candidate, absolute));
+      // Git for Windows expands 8.3 aliases like RUNNER~1. Use the native
+      // long name for comparisons, including the ancestor of a deleted file.
+      const real = process.platform === "win32" ? realpathSync.native(candidate) : realpathSync(candidate);
+      return join(real, relative(candidate, absolute));
     } catch {
       const parent = dirname(candidate);
       if (parent === candidate) return absolute;

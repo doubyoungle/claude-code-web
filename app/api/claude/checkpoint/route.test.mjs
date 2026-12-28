@@ -9,6 +9,11 @@ import { createJiti } from "jiti";
 test("isolated native checkpoint rewind", async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "claude-session-actions-")));
   const vars = { HOME: root, CLAUDE_CONFIG_DIR: join(root, ".claude") };
+  // A clean Linux runner has the SDK platform dependency but no global Claude CLI.
+  if (process.platform === "linux" && process.arch === "x64" && !process.env.CLAUDE_WEB_CLI) {
+    const bundled = join(process.cwd(), "node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude");
+    if (await realpath(bundled).catch(() => null)) vars.CLAUDE_WEB_CLI = bundled;
+  }
   const old = { ...process.env };
   Object.assign(process.env, vars);
   t.after(async () => {

@@ -94,8 +94,7 @@ test("refuses missing descendants of an outside or dangling junction", async () 
 });
 
 test(
-  "allows a Windows junction after its target is explicitly allowed",
-  { skip: process.platform !== "win32" },
+  "allows a junction to an explicitly authorized Git repository",
   async () => {
     const root = fixture();
     const outside = fs.mkdtempSync(path.join(base, "allowed-outside-"));
@@ -104,6 +103,11 @@ test(
     const filePath = path.join(root, "linked", "notes.txt");
     assert.equal((await request(root, filePath)).status, 403);
     allowFileRoot(outside);
+    // Authorization alone does not put an external file into the parent repository.
+    const external = await request(root, filePath);
+    assert.equal(external.status, 200);
+    assert.deepEqual(await external.json(), { supported: false });
+    git(outside, "init", "--quiet");
     const response = await request(root, filePath);
     assert.equal(response.status, 200);
     const result = await response.json();

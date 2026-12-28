@@ -37,7 +37,9 @@ test("Git view draft follows native rename and confirmed deletion across mixed s
   fs.mkdirSync(folder);
   const file = path.join(folder, "草稿.txt");
   fs.writeFileSync(file, "disk");
-  const [status] = (await getGitStatus(root)).files;
+  const result = await getGitStatus(root);
+  assert.equal(result.files.length, 1, JSON.stringify({ result, root, native: fs.realpathSync.native(root) }));
+  const [status] = result.files;
   assert.equal(status.filePath, file);
   const { fullPath } = changedFileNode(status);
   assert.equal(fullPath, root.replaceAll(path.sep, "/") + "/old/草稿.txt");
