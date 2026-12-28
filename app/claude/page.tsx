@@ -72,7 +72,7 @@ import { I18nProvider } from "@/hooks/useI18n";
 import { useTheme } from "@/hooks/useTheme";
 import { useViewportHeight } from "@/hooks/useViewportHeight";
 import { copyText } from "@/lib/clipboard";
-import { quoteShellWord } from "@/lib/shell-words";
+import { resumeCommand } from "@/lib/shell-words";
 import styles from "./page.module.css";
 
 type Session = { sessionId: string; summary: string; cwd: string; lastModified: number };
@@ -1128,7 +1128,8 @@ function Workspace() {
   ]);
 
   function copyResume() {
-    void copyText("cd -- " + quoteShellWord(cwd) + " && claude --resume " + quoteShellWord(id))
+    const windows = typeof navigator !== "undefined" && /Win/i.test(navigator.platform || navigator.userAgent);
+    void copyText(resumeCommand(cwd, id, windows ? "win32" : "posix"))
       .then(() => {
         setCopied(true);
         setTimeout(() => setCopied(false), 2000);

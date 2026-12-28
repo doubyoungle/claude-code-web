@@ -392,6 +392,18 @@ export function quoteShellWord(word: string): string {
   return `'${word.replace(/'/g, `'\\''`)}'`;
 }
 
+function quotePowerShellWord(word: string): string {
+  return `'${word.replace(/'/g, "''")}'`;
+}
+
+/** The command shown by the copied resume button, matching the shell of that platform. */
+export function resumeCommand(cwd: string, sessionId: string, platform: typeof process.platform | "posix" = "posix"): string {
+  if (platform === "win32") {
+    return `Set-Location -LiteralPath ${quotePowerShellWord(cwd)}; claude --resume ${quotePowerShellWord(sessionId)}`;
+  }
+  return "cd -- " + quoteShellWord(cwd) + " && claude --resume " + quoteShellWord(sessionId);
+}
+
 /** Words joined into one display line that `splitShellWords` splits back into the same words. */
 export function formatShellCommand(words: readonly string[]): string {
   return words.map(quoteShellWord).join(" ");
