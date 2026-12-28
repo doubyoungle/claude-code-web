@@ -43,6 +43,7 @@ import { useResizablePanel } from "@/hooks/useResizablePanel";
 import { useScrollbarVisibility } from "@/hooks/useScrollbarVisibility";
 import { isAbsoluteProjectPath } from "@/lib/at-path";
 import type { FileLinkTarget } from "@/lib/file-links";
+import { projectNameOf } from "@/lib/session-tree";
 import { formatShortRelativeTime } from "@/lib/i18n/format";
 import { revealHiddenCharacters } from "@/lib/mcp-server-display";
 import { getTurnAnchors, hasTurnRef } from "@/lib/message-display";
@@ -1381,7 +1382,7 @@ function Workspace() {
                 <summary className="session-tree-row session-tree-group" title={path}>
                   <span className="session-tree-group-toggle">
                     <ChevronIcon size={12} className="session-tree-chevron" />
-                    <span className="session-tree-group-name">{path.split("/").pop() || path}</span>
+                    <span className="session-tree-group-name">{projectNameOf(path)}</span>
                   </span>
                   <button
                     className="sidebar-tool-button"
@@ -1583,7 +1584,7 @@ function Workspace() {
                     {
                       icon: TerminalIcon,
                       name: "当前项目",
-                      description: cwd.split("/").filter(Boolean).pop() || cwd,
+                      description: projectNameOf(cwd) || cwd,
                       action: () => input.current?.focus(),
                     },
                     {

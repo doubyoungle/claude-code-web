@@ -3,9 +3,15 @@
  * Nothing reads these strings back: authorization and API calls always use the full path.
  */
 
-/** A path with a macOS or Linux home folder shown as `~`. */
+function isWindowsStylePath(value: string): boolean {
+  return /^[A-Za-z]:[\\/]/.test(value) || value.startsWith("\\\\") || value.startsWith("//");
+}
+
+/** A path with a macOS, Linux or Windows home folder shown as `~`. */
 export function shortenPath(path: string): string {
-  return path.replace(/^\/(?:Users|home)\/[^/]+/, "~");
+  return path
+    .replace(/^\/(?:Users|home)\/[^/]+/, "~")
+    .replace(/^[A-Za-z]:[\\/](?:Users|home)[\\/][^\\/]+/i, "~");
 }
 
 /**
@@ -14,7 +20,12 @@ export function shortenPath(path: string): string {
  */
 export function displayPathWithin(path: string, root: string): string {
   const base = root.replace(/[/\\]+$/, "");
-  if (base && (path === base || path.startsWith(`${base}/`) || path.startsWith(`${base}\\`))) {
+  if (!base) return shortenPath(path);
+  const windows = isWindowsStylePath(path) || isWindowsStylePath(root);
+  const comparable = (value: string) => (windows ? value.replace(/\\/g, "/").toLowerCase() : value);
+  const normalizedPath = comparable(path);
+  const normalizedBase = comparable(base);
+  if (normalizedPath === normalizedBase || normalizedPath.startsWith(`${normalizedBase}/`)) {
     return `./${path.slice(base.length).replace(/^[/\\]/, "")}`;
   }
   return shortenPath(path);
