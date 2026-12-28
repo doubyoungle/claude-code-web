@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { FileExplorer, type FileExplorerHandle, type FileExplorerToast } from "@/components/FileExplorer";
 import { SidebarToast } from "@/components/SidebarToast";
 import {
@@ -37,7 +37,7 @@ import {
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useResizablePanel } from "@/hooks/useResizablePanel";
 import { useRecoveryPaths } from "@/lib/file-drafts";
-import { getFileName, normalizeFilePathSlashes } from "@/lib/file-paths";
+import { encodeFilePathForApi, getFileName, normalizeFilePathSlashes } from "@/lib/file-paths";
 import type { FileLinkTarget } from "@/lib/file-links";
 import { movePanelTab, orderPanelTabs } from "@/lib/panel-tab-order";
 import styles from "./Panels.module.css";
@@ -64,6 +64,10 @@ interface Props {
   fileRequest: FileRequest | null;
   onFileHandled: (request: FileRequest) => void;
 }
+interface FileIdentity {
+  fileCwd: string;
+  checkFileSpelling: boolean;
+}
 const maxWidth = () =>
   window.innerWidth - (document.querySelector(".session-sidebar")?.clientWidth || 0) - 360;
 const getDefaultWidth = () => Math.min(640, Math.round(window.innerWidth * 0.42));
@@ -86,24 +90,28 @@ export function Panels(props: Props) {
     widthRef,
   });
   const [full, setFull] = useState(false);
-  const [ready, setReady] = useState("");
+  const [ready, setReady] = useState<(FileIdentity & { cwd: string }) | null>(null);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
   const open = !!active;
   useEffect(() => {
-    if (!open || !cwd || cwd === ready) return;
+    if (!open || !cwd || cwd === ready?.cwd) return;
     const ac = new AbortController();
     setError("");
     void fetch("/api/cwd/validate", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ cwd }),
+      body: JSON.stringify({ cwd, fileIdentity: true }),
       signal: ac.signal,
     })
       .then(async (response) => {
         const data = await response.json();
         if (!response.ok || !data.success) throw Error(data.error || "无法访问项目目录");
-        if (!ac.signal.aborted) setReady(cwd);
+        if (!ac.signal.aborted) setReady({
+          cwd,
+          fileCwd: typeof data.fileCwd === "string" ? data.fileCwd : cwd,
+          checkFileSpelling: data.checkFileSpelling === true,
+        });
       })
       .catch((e) => {
         if (!ac.signal.aborted) setError(e.message);
@@ -181,8 +189,8 @@ export function Panels(props: Props) {
             <CloseIcon />
           </button>
         </header>
-        {cwd && ready === cwd ? (
-          <Project key={cwd} {...props} />
+        {cwd && ready?.cwd === cwd ? (
+          <Project key={cwd} {...props} fileCwd={ready.fileCwd} checkFileSpelling={ready.checkFileSpelling} />
         ) : (
           <div className={styles.message}>
             {!cwd ? "请选择项目目录" : error || "正在打开项目…"}
@@ -194,7 +202,7 @@ export function Panels(props: Props) {
   );
 }
 
-function Project(props: Props) {
+function Project(props: Props & FileIdentity) {
   const { active } = props;
   const [terminalsOpened, setTerminalsOpened] = useState(false);
   const [filesOpened, setFilesOpened] = useState(false);
@@ -211,7 +219,9 @@ function Project(props: Props) {
   );
 }
 
-function Files({ active, cwd, onChange, onMention, refreshKey = 0, fileRequest, onFileHandled }: Props) {
+function Files({
+  active, cwd, sessionId, onChange, onMention, refreshKey = 0, fileRequest, onFileHandled, fileCwd, checkFileSpelling,
+}: Props & FileIdentity) {
   const explorer = useRef<FileExplorerHandle>(null);
   const fileRequestSeen = useRef<FileRequest | null>(null);
   const mobile = useIsMobile();
@@ -230,11 +240,18 @@ function Files({ active, cwd, onChange, onMention, refreshKey = 0, fileRequest, 
   const [kept, setKept] = useState<string[]>([]);
   const viewing = active === "files" || active === "git";
   const git = active === "git";
-  const recovery = useRecoveryPaths(cwd);
+  const recovery = useRecoveryPaths(fileCwd);
   const shown = orderPanelTabs(tabs, order);
   const current = tabs.some((tab) => tab.id === selected) ? selected : shown.at(-1)?.id;
   const collapsed = folded && !!current;
   const refresh = refreshKey + reload;
+  const fileLookup = useRef<AbortController | null>(null);
+  const openCount = useRef(0);
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    fileLookup.current = controller;
+    return () => controller.abort();
+  }, [cwd, sessionId]);
   useEffect(() => {
     if (viewing) {
       setReload((n) => n + 1);
@@ -244,13 +261,28 @@ function Files({ active, cwd, onChange, onMention, refreshKey = 0, fileRequest, 
   useEffect(() => setKept((prev) => updateKeptFileTabIds(prev, tabs, current ?? null)), [tabs, current]);
   const open = useCallback((filePath: string, label: string, opts?: { modeHint?: "diff"; target?: FileLinkTarget }) => {
     filePath = normalizeFilePathSlashes(filePath);
-    const tabId = fileTabId(filePath);
-    setTabs((prev) =>
-      openFileTab(prev, { tabId, filePath, fileName: label, modeHint: opts?.modeHint, ...opts?.target }),
-    );
-    setSelected(tabId);
-    if (mobile) setFolded(true);
-  }, [mobile]);
+    const request = ++openCount.current;
+    const signal = fileLookup.current?.signal;
+    const show = (identity: string) => {
+      if (signal?.aborted) return;
+      const tabId = fileTabId(identity);
+      setTabs((prev) =>
+        openFileTab(prev, { tabId, filePath: identity, fileName: label, modeHint: opts?.modeHint, ...opts?.target }),
+      );
+      if (request === openCount.current) {
+        setSelected(tabId);
+        if (mobile) setFolded(true);
+      }
+    };
+    // On macOS both volume formats are supported. Ask the server for the
+    // real spelling before creating a tab, so its draft uses the same key.
+    if (checkFileSpelling) {
+      const url = "/api/files/" + encodeFilePathForApi(filePath) + "?type=meta&identity=1";
+      void fetch(url, { signal })
+        .then(async (response) => response.ok ? (await response.json()).filePath : null)
+        .then((identity) => show(typeof identity === "string" ? identity : filePath), () => show(filePath));
+    } else show(filePath);
+  }, [checkFileSpelling, mobile]);
   function mention(path: string, dir: boolean) {
     onMention(dir && !path.endsWith("/") ? path + "/" : path);
     if (window.innerWidth < 960) onChange(null);

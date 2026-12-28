@@ -8,6 +8,7 @@ import { errorMessage } from "@/lib/errors";
 import { cwdMissingBody } from "@/lib/missing-cwd";
 import { projectIdentityKey } from "@/lib/project-identity";
 import { resolveProject } from "@/lib/worktree";
+import { macPathSpelling } from "@/lib/paths";
 
 function normalizeCwd(cwd: string): string {
   if (cwd === "~") return runtimeHome();
@@ -19,7 +20,7 @@ function normalizeCwd(cwd: string): string {
 // Validates a candidate workspace before the UI selects it.
 export async function POST(req: Request) {
   try {
-    const body = (await req.json()) as { cwd?: unknown };
+    const body = (await req.json()) as { cwd?: unknown; fileIdentity?: boolean };
     const cwd = typeof body.cwd === "string" ? body.cwd.trim() : "";
 
     if (!cwd) {
@@ -48,6 +49,10 @@ export async function POST(req: Request) {
     return NextResponse.json({
       success: true,
       cwd: normalizedCwd,
+      ...(body.fileIdentity === true && {
+        fileCwd: macPathSpelling(normalizedCwd),
+        checkFileSpelling: process.platform === "darwin",
+      }),
       projectRoot: project.projectRoot,
       projectKey: projectIdentityKey(project.projectRoot),
     });

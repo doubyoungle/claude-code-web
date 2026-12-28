@@ -1,4 +1,4 @@
-import { realpathSync } from "fs";
+import { lstatSync, realpathSync } from "fs";
 import { dirname, join, normalize, parse, relative, resolve, sep } from "path";
 import { isWindowsPathSyntax } from "./at-path";
 
@@ -62,6 +62,34 @@ function normalizeForComparison(p: string): string {
   return normalized.slice(0, end);
 }
 
+/** Compare alternate spellings of one directory entry on the mounted Mac volume.
+ * Matching folded strings alone would conflate separate files on sensitive volumes.
+ * lstat keeps two separate symlinks to the same target from counting as one entry.
+ */
+export function sameMacPathEntry(a: string, b: string): boolean {
+  if (process.platform !== "darwin" || !parse(a).root || !parse(b).root) return false;
+  if (a.normalize("NFC").toLowerCase() !== b.normalize("NFC").toLowerCase()) return false;
+  try {
+    if (realpathSync.native(a) !== realpathSync.native(b)) return false;
+    const left = lstatSync(a, { bigint: true });
+    const right = lstatSync(b, { bigint: true });
+    return left.dev === right.dev && left.ino === right.ino;
+  } catch {
+    return false;
+  }
+}
+
+/** Canonical spelling for a Mac file that can still be addressed at this path. */
+export function macPathSpelling(filePath: string): string {
+  if (process.platform !== "darwin") return filePath;
+  try {
+    const real = realpathSync.native(filePath);
+    return real === filePath || sameMacPathEntry(filePath, real) ? real : filePath;
+  } catch {
+    return filePath;
+  }
+}
+
 /**
  * Whether two paths denote the same location, tolerating separator style and —
  * on Windows, where the filesystem is case-insensitive — case, including the
@@ -77,7 +105,7 @@ export function samePath(a: string, b: string): boolean {
   if (process.platform === "win32") {
     return normalizedA.toLowerCase() === normalizedB.toLowerCase();
   }
-  return normalizedA === normalizedB;
+  return normalizedA === normalizedB || sameMacPathEntry(normalizedA, normalizedB);
 }
 
 /**
@@ -95,7 +123,9 @@ export function resolveExistingPath(target: string): string {
     try {
       // Git for Windows expands 8.3 aliases like RUNNER~1. Use the native
       // long name for comparisons, including the ancestor of a deleted file.
-      const real = process.platform === "win32" ? realpathSync.native(candidate) : realpathSync(candidate);
+      const real = process.platform === "win32" || process.platform === "darwin"
+        ? realpathSync.native(candidate)
+        : realpathSync(candidate);
       return join(real, relative(candidate, absolute));
     } catch {
       const parent = dirname(candidate);
@@ -109,7 +139,7 @@ export function resolveExistingPath(target: string): string {
 export function realPathOrResolved(path: string): string {
   const resolved = resolve(path);
   try {
-    return realpathSync(resolved);
+    return process.platform === "darwin" ? realpathSync.native(resolved) : realpathSync(resolved);
   } catch {
     return resolved;
   }

@@ -34,7 +34,7 @@ import {
   readBodyWithinLimit,
   RequestBodyTooLargeError,
 } from "@/lib/bounded-form-data";
-import { filePathFromApiSegments, samePath } from "@/lib/paths";
+import { filePathFromApiSegments, macPathSpelling, samePath } from "@/lib/paths";
 import { hasParentDirectorySegment } from "@/lib/path-security";
 import { readTextPreviewChunk } from "@/lib/text-preview";
 import { registerFileWatch } from "@/lib/file-watch-registry";
@@ -530,6 +530,11 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     if (type === "meta") {
       if (!stat?.isFile()) {
         return NextResponse.json({ error: "Not a file" }, { status: 400 });
+      }
+      if (request.nextUrl.searchParams.get("identity") === "1") {
+        return NextResponse.json({ filePath: macPathSpelling(filePath) }, {
+          headers: { "Cache-Control": "no-store" },
+        });
       }
       const imageMime = getImageMime(filePath);
       const audioMime = getAudioMime(filePath);

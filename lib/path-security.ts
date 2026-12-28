@@ -1,6 +1,6 @@
 import fs from "fs";
 import path from "path";
-import { isWindowsAbsolutePath } from "./paths";
+import { isWindowsAbsolutePath, sameMacPathEntry } from "./paths";
 
 /**
  * Lexical containment check. Accepts either canonical form on both sides: it
@@ -23,7 +23,13 @@ function isPathWithinRoot(target: string, root: string): boolean {
   const comparable = useWindowsRules ? normalized.toLowerCase() : normalized;
   const comparableRoot = useWindowsRules ? normalizedRoot.toLowerCase() : normalizedRoot;
   const rootWithSep = comparableRoot.endsWith(sep) ? comparableRoot : comparableRoot + sep;
-  return comparable === comparableRoot || comparable.startsWith(rootWithSep);
+  if (comparable === comparableRoot || comparable.startsWith(rootWithSep)) return true;
+  if (useWindowsRules || process.platform !== "darwin") return false;
+  // Prove the spelling of the project root against the actual directory entry.
+  // Do not resolve descendants here: callers separately authorize link targets.
+  const rootDepth = comparableRoot.split("/").filter(Boolean).length;
+  const prefix = "/" + comparable.split("/").filter(Boolean).slice(0, rootDepth).join("/");
+  return sameMacPathEntry(prefix, comparableRoot);
 }
 
 function resolveRealRoot(root: string): string | undefined {

@@ -6,7 +6,7 @@ import { TEXT_PREVIEW_MAX_BYTES } from "./file-types";
 import type { GitFileDiffResponse, GitFileStatus, GitStatusResponse } from "./git-types";
 import { classifyGitStatus, parseGitPorcelainV1, type GitPorcelainEntry } from "./git-status";
 import { readOnlyGitEnvironment } from "./git-environment";
-import { resolveExistingPath } from "./paths";
+import { resolveExistingPath, sameMacPathEntry } from "./paths";
 
 const execFileAsync = promisify(execFile);
 const GIT_TIMEOUT_MS = 10_000;
@@ -91,17 +91,17 @@ function readOnlyGitOption(): string[] {
 
 async function readStatusEntries(
   repositoryRoot: string,
-  { pathspec, signal }: { pathspec?: string; signal?: AbortSignal } = {},
+  { pathspec, signal, ignoreCase = false }: { pathspec?: string; signal?: AbortSignal; ignoreCase?: boolean } = {},
 ): Promise<GitPorcelainEntry[]> {
   const output = await git(
     repositoryRoot,
     [
-      ...(pathspec === undefined ? [] : readOnlyGitOption()),
+      ...(pathspec === undefined || ignoreCase ? [] : readOnlyGitOption()),
       "status",
       "--porcelain=v1",
       "-z",
       "--untracked-files=all",
-      ...(pathspec === undefined ? [] : ["--", gitPathspec(pathspec)]),
+      ...(pathspec === undefined ? [] : ["--", ignoreCase ? `:(literal,icase)${pathspec}` : gitPathspec(pathspec)]),
     ],
     { signal },
   );
@@ -416,6 +416,14 @@ export async function getGitFileDiff(
     (CASE_INSENSITIVE_FILESYSTEM
       ? entries.find((candidate) => sameGitPath(candidate.path, relativePath))
       : undefined);
+  if (!entry && process.platform === "darwin") {
+    // Git may retain the index spelling after a case-only rename. Verify that
+    // any case-insensitive hit is the same disk entry before accepting it.
+    const candidates = await readStatusEntries(repositoryRoot, { pathspec: relativePath, signal, ignoreCase: true });
+    entry = candidates.find((candidate) =>
+      sameMacPathEntry(path.join(realRoot, candidate.path), realFilePath),
+    );
+  }
   if (!entry) return { supported: false };
   if (entry.indexStatus === "A") {
     const originalPath = await readStagedRenameSource(repositoryRoot, relativePath, signal);
@@ -424,7 +432,7 @@ export async function getGitFileDiff(
 
   const { status } = classifyGitStatus(entry);
   if (status === "deleted") {
-    const patch = await createTrackedFilePatch(repositoryRoot, relativePath, entry.originalPath, signal);
+    const patch = await createTrackedFilePatch(repositoryRoot, entry.path, entry.originalPath, signal);
     if (!patch?.includes("\n@@ ")) return { supported: false };
     return { supported: true, status, patch };
   }
@@ -460,7 +468,7 @@ export async function getGitFileDiff(
   } else {
     const trackedPatch = await createTrackedFilePatch(
       repositoryRoot,
-      relativePath,
+      entry.path,
       entry.originalPath,
       signal,
     );
