@@ -691,16 +691,31 @@ const remarkCurrencySafeMath: Plugin = function () {
 };
 
 // Drive letters otherwise look like unknown URL schemes to the sanitizer.
+// Windows paths written with backslashes (or percent-encoded `%5C`) are
+// normalized to file URLs here, before rehype and the protocol filter.
+export function normalizeMarkdownFileLink(url: string): string | null {
+  if (!url) return null;
+  const decoded = url.replace(/%5c/gi, "\\").replace(/%2f/gi, "/");
+  const drive = /^\/?([A-Za-z]):[\\/](.*)$/.exec(decoded);
+  if (drive) {
+    const rest = drive[2].replace(/\\/g, "/");
+    return `file:///${drive[1]}:/${rest}`;
+  }
+  if (decoded.startsWith("\\\\")) {
+    const rest = decoded.slice(2).replace(/\\/g, "/");
+    if (rest) return `file://${rest}`;
+  }
+  return null;
+}
+
 // Rewrite Markdown link, definition and image destinations, before rehype and
 // URL filtering (#1355, #2159).
 function remarkWindowsFileLinks() {
   return (tree: Root): void => {
     const walk = (node: Root | Content): void => {
-      if (
-        (node.type === "link" || node.type === "definition" || node.type === "image") &&
-        /^\/?[A-Za-z]:\//.test(node.url)
-      ) {
-        node.url = `file:///${node.url.replace(/^\//, "")}`;
+      if (node.type === "link" || node.type === "definition" || node.type === "image") {
+        const normalized = normalizeMarkdownFileLink(node.url);
+        if (normalized) node.url = normalized;
       }
       if ("children" in node) node.children.forEach(walk);
     };
