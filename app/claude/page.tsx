@@ -257,6 +257,7 @@ function Workspace() {
   const [catalog, setCatalog] = useState<Catalog>();
   const [cwd, setCwd] = useState("");
   const [id, setId] = useState("");
+  const [readOnlyReason, setReadOnlyReason] = useState("");
   const [baseMessages, setMessages] = useState<Message[]>([]);
   const [activePanel, setActivePanel] = useState<PanelTab | null>(null);
   const [fileRequest, setFileRequest] = useState<FileRequest | null>(null);
@@ -266,9 +267,10 @@ function Workspace() {
     setFileRequest(null);
   }
   const openChatFile = useCallback((path: string, target?: FileLinkTarget) => {
+    if (readOnlyReason) return;
     setActivePanel("files");
     setFileRequest({ cwd, sessionId: id, path, target });
-  }, [cwd, id]);
+  }, [cwd, id, readOnlyReason]);
   const onFileHandled = useCallback((request: FileRequest) => {
     setFileRequest((pending) => pending === request ? null : pending);
   }, []);
@@ -459,6 +461,7 @@ function Workspace() {
         setId(saved.sessionId);
         setCwd(saved.cwd);
         setMessages(history.messages);
+        setReadOnlyReason(history.readOnly ?? "");
         setUsage(history.usage);
       })
       .catch((e) => {
@@ -616,6 +619,7 @@ function Workspace() {
     ]);
     setLive((prev) => prev?.id === task.id ? prev : { id: task.id, runId: task.runId, turn: [] });
     setId(task.id);
+    setReadOnlyReason("");
     rememberSession(task.id);
     setCwd(task.cwd);
     if (trusted) setTrustedPath(task.cwd);
@@ -761,6 +765,7 @@ function Workspace() {
         .then((data) => {
           if (signal.aborted || abort.current || renderVersion !== navigationVersion.current) return;
           setMessages(data.messages);
+          setReadOnlyReason(data.readOnly ?? "");
           setUsage(data.usage);
           setRefreshKey((v) => v + 1);
         })
@@ -853,6 +858,7 @@ function Workspace() {
       follow.current = true;
       setAway(false);
       setMessages(data.messages);
+      setReadOnlyReason("readOnly" in data ? data.readOnly ?? "" : "");
       setUsage(data.usage);
       setLocated(locate ?? "");
       if (matchMedia("(max-width: 720px)").matches) setSidebar(false);
@@ -876,7 +882,7 @@ function Workspace() {
   async function send() {
     const files = attachments.files;
     const prompt = slash.resolvePrompt(draft.trim() || (files.length ? "请查看所附文件。" : ""));
-    if (cliBusy || attachments.loading || busy || abort.current || !prompt || !cwd || !catalog || picker || showTrust)
+    if (readOnlyReason || cliBusy || attachments.loading || busy || abort.current || !prompt || !cwd || !catalog || picker || showTrust)
       return;
     if (slash.handleSubmit(prompt)) return;
     if (effort && !levels.some((l) => l === effort)) {
@@ -1077,7 +1083,7 @@ function Workspace() {
             }
           />
         )}
-        {id && message.uuid && !message.commandOutput && (
+        {id && !readOnlyReason && message.uuid && !message.commandOutput && (
           <MessageActions
             key={message.uuid}
             id={id}
@@ -1126,6 +1132,7 @@ function Workspace() {
     permission,
     located,
     running,
+    readOnlyReason,
     actions,
     messageRefs,
   ]);
@@ -1145,7 +1152,7 @@ function Workspace() {
       ref={panel.panelRef}
       className={styles.shell}
       data-sidebar={sidebar}
-      data-panel={activePanel ?? undefined}
+      data-panel={readOnlyReason ? undefined : activePanel ?? undefined}
       lang="zh-CN"
       style={
         {
@@ -1183,6 +1190,11 @@ function Workspace() {
           initialPath={cwd}
           onCancel={() => setPicker(false)}
           onSelect={(path) => {
+            if (readOnlyReason && id) {
+              setPicker(false);
+              void open(id, path, true);
+              return;
+            }
             setCwd(path);
             setActivePanel(null);
             switchChoices("");
@@ -1437,7 +1449,7 @@ function Workspace() {
                       pinned={pinned.has(item.sessionId)}
                       archived={archived.has(item.sessionId)}
                       onState={changeUiState}
-                      busy={navigating || tasks.some((t) => t.id === item.sessionId && !t.ended)}
+                      busy={navigating || (item.sessionId === id && !!readOnlyReason) || tasks.some((t) => t.id === item.sessionId && !t.ended)}
                       onChange={async (action, key) => {
                         if (action === "delete") {
                           drafts.current.delete(key);
@@ -1517,7 +1529,7 @@ function Workspace() {
               title={label}
               aria-label={label}
               aria-pressed={activePanel === tab}
-              disabled={!isAbsoluteProjectPath(cwd) || reading}
+              disabled={!isAbsoluteProjectPath(cwd) || reading || !!readOnlyReason}
               onClick={() => {
                 setActivePanel((prev) => (prev === tab ? null : tab));
                 if (mobile) setSidebar(false);
@@ -1529,7 +1541,7 @@ function Workspace() {
           ))}
           {id && (
             <button
-              disabled={busy}
+              disabled={busy || !!readOnlyReason}
               className="sidebar-search-toggle"
               onClick={copyResume}
               title="复制 Claude Code 续聊命令。请避免 CLI 与网页同时写入同一会话。"
@@ -1699,6 +1711,14 @@ function Workspace() {
                   </button>
                 )}
               </div>
+              {readOnlyReason && (
+                <div role="status" className="text-xs py-2">
+                  <span>{readOnlyReason}</span>{" "}
+                  <button type="button" className={styles.action} onClick={() => setPicker(true)}>
+                    重新定位项目
+                  </button>
+                </div>
+              )}
               {error && (
                 <p role="alert" className="text-danger text-xs py-2">
                   {error}
@@ -1782,6 +1802,7 @@ function Workspace() {
                     disabled={
                       busy ||
                       cliBusy ||
+                      !!readOnlyReason ||
                       attachments.loading ||
                       (!draft.trim() && !attachments.files.length) ||
                       !cwd ||
@@ -1873,7 +1894,7 @@ function Workspace() {
           </div>
         </div>
       </main>
-      <Panels
+      {!readOnlyReason && <Panels
         cwd={cwd}
         sessionId={id}
         active={activePanel}
@@ -1885,7 +1906,7 @@ function Workspace() {
           if (mobile) setActivePanel(null);
           mentions.insertMention(path);
         }}
-      />
+      />}
     </div>
   );
 }

@@ -6,7 +6,6 @@ import { isAbsolute } from "node:path";
 import {
   deleteSession,
   forkSession,
-  getSessionInfo,
   getSessionMessages,
   renameSession,
   type SDKSessionInfo,
@@ -18,7 +17,8 @@ import { currentJob, dismiss } from "../tasks/store";
 import { sessionIdPattern } from "../watch/observer";
 import { contentDisposition } from "@/lib/content-disposition";
 import { removeClaudeUiState } from "@/lib/claude-ui-state";
-import { sameCwd } from "@/lib/cwd-match";
+import { ambiguousSessionMessage, resolveClaudeSession } from "@/lib/claude-session-location";
+import { cwdAccessRefusal } from "@/lib/file-access";
 
 export const runtime = "nodejs";
 
@@ -127,10 +127,16 @@ export async function POST(request: Request) {
   // Reserve before the first await so a second operation cannot start between lookup and mutation.
   if (mutate) registry.active.add(id);
   try {
-    const options = { dir: cwd };
-    const info = await getSessionInfo(id, options);
-    if (!info || info.sessionId !== id || !(await sameCwd(info.cwd, cwd)))
+    const location = await resolveClaudeSession(id, cwd);
+    if (!location)
       return failure("找不到该项目的会话", 404);
+    const { info, ambiguous } = location;
+    if (ambiguous) {
+      if (mutate) return failure(ambiguousSessionMessage, 409);
+      const denied = await cwdAccessRefusal(location.cwd);
+      if (denied) return denied;
+    }
+    const options = { dir: location.cwd };
     if (action === "export") return await exportSession(info, format);
     if (action === "fork") {
       let upToMessageId: string | undefined;

@@ -1,6 +1,6 @@
 import { cwdAccessRefusal } from "@/lib/file-access";
 import { stripTaskNotifications } from "@/lib/claude-command.mjs";
-import { getSessionInfo, getSessionMessages, query } from "@anthropic-ai/claude-agent-sdk";
+import { getSessionMessages, query } from "@anthropic-ai/claude-agent-sdk";
 import { claudeExecutable } from "../../../../lib/claude-env.mjs";
 import { spawnClaudeCodeProcess } from "@/lib/claude-spawn.mjs";
 import { createHash } from "node:crypto";
@@ -12,7 +12,7 @@ import { registry } from "../permissions";
 import { sessionIdPattern } from "../watch/observer";
 import { snapshots, previewFiles } from "./history";
 import { currentJob } from "../tasks/store";
-import { sameCwd } from "@/lib/cwd-match";
+import { ambiguousSessionMessage, resolveClaudeSession } from "@/lib/claude-session-location";
 import { checkpointTimeouts } from "./timeouts";
 
 export const runtime = "nodejs";
@@ -70,19 +70,19 @@ async function inspect(run: ReturnType<typeof query>, id: string, cwd: string, u
 
 export async function POST(request: Request) {
   if (!allowed(request)) return fail("仅限本机工作区", 403);
-  const { id, cwd, uuid, action, confirm } = (await request.json().catch(() => null)) ?? {};
+  const { id, cwd: requestedCwd, uuid, action, confirm } = (await request.json().catch(() => null)) ?? {};
   if (
     typeof id !== "string" ||
     !sessionIdPattern.test(id) ||
     typeof uuid !== "string" ||
     !sessionIdPattern.test(uuid) ||
-    typeof cwd !== "string" ||
-    !isAbsolute(cwd) ||
+    typeof requestedCwd !== "string" ||
+    !isAbsolute(requestedCwd) ||
     !(action === "timeline" || action === "preview" || action === "restore") ||
     (action === "restore" && (typeof confirm !== "string" || !/^[a-f0-9]{64}$/.test(confirm)))
   )
     return fail("检查点参数无效");
-  const denied = await cwdAccessRefusal(cwd);
+  const denied = await cwdAccessRefusal(requestedCwd);
   if (denied) return denied;
   if (registry.active.has(id) || currentJob(id)) return fail("会话正在运行，请稍后重试", 409);
   registry.active.add(id);
@@ -100,13 +100,14 @@ export async function POST(request: Request) {
   if (action !== "restore") request.signal.addEventListener("abort", cancelRead, { once: true });
   try {
     if (action !== "restore") request.signal.throwIfAborted();
-    const options = { dir: cwd };
-    const info = await getSessionInfo(id, options);
-    const matches = !!info && info.sessionId === id && (await sameCwd(info.cwd, cwd));
-    const history = matches ? await getSessionMessages(id, options) : [];
+    const location = await resolveClaudeSession(id, requestedCwd);
+    if (!location) return fail("找不到该项目中的真实用户消息", 404);
+    if (location.ambiguous && action !== "timeline") return fail(ambiguousSessionMessage, 409);
+    const { cwd } = location;
+    const history = await getSessionMessages(id, { dir: cwd });
     if (action !== "restore") request.signal.throwIfAborted();
     const message = history.find((row) => row.uuid === uuid && row.type === "user");
-    if (!matches || !message || !isUserPrompt(message.message))
+    if (!message || !isUserPrompt(message.message))
       return fail("找不到该项目中的真实用户消息", 404);
     if (action === "timeline") {
       const { points } = await snapshots(id, cwd, uuid);

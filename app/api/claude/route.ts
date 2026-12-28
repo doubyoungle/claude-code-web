@@ -4,6 +4,7 @@ import { cwdAccessRefusal } from "@/lib/file-access";
 import { commandCatalog } from "./commands/catalog";
 import { normalizeCommandAlias } from "@/app/claude/command-alias.mjs";
 import { commandHistory } from "@/lib/claude-history";
+import { ambiguousSessionMessage, resolveClaudeSession } from "@/lib/claude-session-location";
 import { sessionTitle, commandEvents } from "@/lib/claude-command.mjs";
 import { validMode, resolveTools } from "@/app/claude/permission-mode";
 import { homedir } from "node:os";
@@ -21,7 +22,6 @@ import { getClaudeUiState } from "@/lib/claude-ui-state";
 import {
   resolveSettings,
   filterEscalatingDefaultMode,
-  getSessionInfo,
   getSessionMessages,
   listSessions,
   query,
@@ -57,11 +57,6 @@ function catalogVersion() {
   return versionCache.result;
 }
 
-async function valid(id: string, cwd: string) {
-  if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id) || !isAbsolute(cwd)) return false;
-  const info = await getSessionInfo(id, { dir: cwd });
-  return !!info && (await sameCwd(info.cwd, cwd));
-}
 export async function GET(req: Request) {
   if (!allowed(req)) return failure("仅限本机工作区", 403);
   try {
@@ -71,17 +66,22 @@ export async function GET(req: Request) {
     if (id !== null) {
       const job = currentJob(id);
       if (job && (await sameCwd(job.info.cwd, cwd))) return json({ messages: job.base, usage: job.live.usage });
-      if (!(await valid(id, cwd))) return failure("找不到此项目的会话", 404);
-      const history = await commandHistory(id, cwd);
+      const session = await resolveClaudeSession(id, cwd);
+      if (!session) return failure("找不到此项目的会话", 404);
+      if (session.ambiguous) {
+        const denied = await cwdAccessRefusal(session.cwd);
+        if (denied) return denied;
+      }
+      const history = await commandHistory(id, session.cwd);
       const transcript = new Transcript();
       let usage;
       for (const m of history) {
         transcript.accept(m.type, m.message, m.uuid, m.parent_tool_use_id);
         if (m.type === "assistant") usage = messageUsage(m.message) ?? usage;
       }
-      await transcript.restoreSubagents(id, cwd);
+      await transcript.restoreSubagents(id, session.cwd);
       if (usage?.model) usage.total = windows.get(id + "|" + usage.model);
-      return json({ messages: transcript.finish(), usage });
+      return json({ messages: transcript.finish(), usage, ...(session.ambiguous && { readOnly: ambiguousSessionMessage }) });
     }
     const sessions = (await listSessions())
       .filter((s) => s.cwd)
@@ -152,7 +152,7 @@ export async function POST(req: Request) {
       return failure("跳过权限检查需要明确确认");
     if (plan && trusted !== true) return failure("请先确认项目信任再使用计划模式");
     if (typeof rawPath !== "string" || !isAbsolute(rawPath)) return failure("请输入绝对路径");
-    const cwd = await realpath(rawPath);
+    let cwd = await realpath(rawPath);
     if (
       typeof cwd !== "string" ||
       !isAbsolute(cwd) ||
@@ -172,7 +172,12 @@ export async function POST(req: Request) {
       if (cancelled()) return cancellation();
       if (denied) return denied;
     }
-    if (id && !(await valid(id, cwd).catch(() => false))) return failure("会话与项目不匹配", 404);
+    if (id) {
+      const session = await resolveClaudeSession(id, cwd).catch(() => undefined);
+      if (!session) return failure("会话与项目不匹配", 404);
+      if (session.ambiguous) return failure(ambiguousSessionMessage, 409);
+      cwd = session.cwd;
+    }
     if (cancelled()) return cancellation();
     if (mode === "inherit" && !plan) {
       const resolved = await resolveSettings({ cwd, settingSources: ["user", "project", "local"] });

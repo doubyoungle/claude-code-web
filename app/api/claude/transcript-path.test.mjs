@@ -173,3 +173,69 @@ test("sameCwd treats symlinks, Windows casing and separator variants as the same
     assert.equal(await sameCwd(project, project.replaceAll("\\", "/")), true);
   }
 });
+
+test("SDK cwd aliases preserve command output and checkpoint rows on macOS", { skip: process.platform !== "darwin" }, async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "claude-case-alias-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const cwd = join(root, "Project");
+  const alias = join(root, "project");
+  const config = join(root, "config");
+  await mkdir(cwd);
+  if (!(await realpath(alias).catch(() => null))) return t.skip("case-sensitive fixture volume");
+  await withConfig(t, config);
+  const id = randomUUID();
+  const { command, output } = rowsFor(cwd, id);
+  const snapshot = {
+    type: "file-history-snapshot",
+    messageId: command.uuid,
+    snapshot: { trackedFileBackups: { "demo.txt": { backupFileName: null } } },
+  };
+  const dir = join(config, "projects", claudeProjectDirName(cwd));
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, id + ".jsonl"), [command, output, snapshot].map(row => JSON.stringify(row)).join("\n") + "\n");
+  const { commandHistory } = await jiti.import("@/lib/claude-history.ts");
+  const { snapshots } = await jiti.import("./checkpoint/history.ts");
+  assert.ok(JSON.stringify(await commandHistory(id, alias)).includes("COST_OK"));
+  assert.equal((await snapshots(id, alias, command.uuid)).points.get(command.uuid)?.tracked, 1);
+});
+
+test("duplicate CLI transcript IDs allow only scoped history and refuse all mutations", async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "claude-duplicate-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const config = join(root, "config");
+  const id = randomUUID();
+  let firstUuid;
+  for (const name of ["First", "Second"]) {
+    const cwd = join(root, name);
+    await mkdir(cwd);
+    const dir = join(config, "projects", claudeProjectDirName(cwd));
+    await mkdir(dir, { recursive: true });
+    const { command } = rowsFor(cwd, id);
+    command.message.content = name + " project history";
+    if (name === "First") firstUuid = command.uuid;
+    await writeFile(join(dir, id + ".jsonl"), JSON.stringify(command) + "\n");
+  }
+  await withConfig(t, config);
+  const cwd = join(root, "First");
+  const route = await jiti.import("./route.ts");
+  const session = await jiti.import("./session/route.ts");
+  const checkpoint = await jiti.import("./checkpoint/route.ts");
+  const { allowFileRoot } = await jiti.import("@/lib/file-access");
+  allowFileRoot(cwd);
+  const headers = { host: "localhost:30142", "x-claude-web": "1" };
+  const url = "http://localhost:30142/api/claude";
+  const response = await route.GET(new Request(url + "?" + new URLSearchParams({ id, cwd }), { headers }));
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.match(body.readOnly, /仅供查看/);
+  assert.match(JSON.stringify(body.messages), /First project history/);
+  assert.doesNotMatch(JSON.stringify(body.messages), /Second project history/);
+  function post(handler, fields) {
+    return handler(new Request(url, { method: "POST", headers, body: JSON.stringify({ id, cwd, ...fields }) }));
+  }
+  assert.equal((await post(route.POST, { prompt: "test", permissionMode: "strict" })).status, 409);
+  for (const action of ["rename", "fork", "delete"])
+    assert.equal((await post(session.POST, { action, title: "test", confirmId: id })).status, 409);
+  assert.equal((await post(checkpoint.POST, { action: "preview", uuid: firstUuid })).status, 409);
+  assert.equal((await post(checkpoint.POST, { action: "restore", uuid: firstUuid, confirm: "0".repeat(64) })).status, 409);
+});

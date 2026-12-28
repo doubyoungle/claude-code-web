@@ -2,7 +2,7 @@ import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
 import { join, isAbsolute } from "node:path";
 import { createInterface } from "node:readline";
-import { getSessionMessages, type SessionMessage } from "@anthropic-ai/claude-agent-sdk";
+import { getSessionInfo, getSessionMessages, type SessionMessage } from "@anthropic-ai/claude-agent-sdk";
 import { claudeDir } from "./claude-env.mjs";
 import { commandText, commandParts } from "./claude-command.mjs";
 import { claudeProjectDirName, canonicalClaudeDir } from "./claude-transcript.mjs";
@@ -166,7 +166,9 @@ export async function commandHistory(id: string, cwd: string, json = false) {
     if (text !== raw) commands.set(row.uuid, { text, name: text.slice(1).split(/\s/, 1)[0] });
   }
   if (!candidates.size && !hasProtocol) return json ? rows : rows.filter((row) => row.type !== "system");
-  const native = await nativeRows(id, cwd, new Set(rows.map((row) => row.uuid)), commands);
+  const info = await getSessionInfo(id, { dir: cwd });
+  const transcriptCwd = info?.cwd && info.sessionId === id && (await sameCwd(info.cwd, cwd)) ? info.cwd : cwd;
+  const native = await nativeRows(id, transcriptCwd, new Set(rows.map((row) => row.uuid)), commands);
   if (json) return rows.map((row) => native?.outputs.get(row.uuid)?.row ?? row);
   const result: SessionMessage[] = [];
   let previous: Command | undefined;

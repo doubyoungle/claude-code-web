@@ -21,9 +21,10 @@ export async function snapshots(id: string, cwd: string, uuid: string) {
     const path = join(projects, claudeProjectDirName(cwd), name);
     const actual = await realpath(path).catch(() => null);
     if (!actual || !samePath(actual, path)) return { points, backups };
-    const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
-      if (!(await handle.stat()).isFile()) return { points, backups };
+      const stat = await handle.stat();
+      if (!stat.isFile() || stat.nlink !== 1) return { points, backups };
       const lines = createInterface({
         input: handle.createReadStream({ autoClose: false }),
         crlfDelay: Infinity,
