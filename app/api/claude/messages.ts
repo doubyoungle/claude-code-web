@@ -1,4 +1,5 @@
 import { userContent } from "../../../lib/claude-command.mjs";
+import { sanitizeAssistantText } from "../../../lib/model-output.mjs";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { ClaudeAttachment, ClaudeTool, Message } from "@/app/claude/types";
 import { images, maxFiles, maxTotal, maxText } from "../../claude/attachment-content.mjs";
@@ -466,10 +467,11 @@ export class Transcript {
         : original;
     const pushText = (value: string) => {
       const meta = message as Message;
-      if (value)
+      const visible = role === "assistant" ? sanitizeAssistantText(value) : value;
+      if (visible)
         this.messages.push({
           role,
-          text: value,
+          text: visible,
           ...identity,
           ...(role === "assistant" && meta.commandOutput
             ? {

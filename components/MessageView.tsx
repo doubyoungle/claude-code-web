@@ -5,6 +5,7 @@ import { MarkdownBody } from "./MarkdownBody";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useI18n } from "@/hooks/useI18n";
 import { stripAnsi } from "@/lib/ansi";
+import { sanitizeAssistantText } from "@/lib/model-output.mjs";
 import { copyText } from "@/lib/clipboard";
 import {
   diffGapLabel,
@@ -54,7 +55,7 @@ function textOf(message: AgentMessage): string {
   if (message.role === "assistant") {
     return ((message as AssistantMessage).content ?? [])
       .filter((block): block is TextContent => block.type === "text")
-      .map((block) => block.text)
+      .map((block) => sanitizeAssistantText(block.text))
       .join("\n");
   }
   return "";

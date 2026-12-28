@@ -18,6 +18,14 @@ try {
   const usage = "  Estimated cost:        $0.0000\n  Model:                 **opus**\n";
   const long = "  Literal [link](https://example.invalid)\n".repeat(40);
   const failure = "SessionStart [example] failed: " + "x".repeat(1300);
+  const dsmlLeak = [
+    "",
+    "",
+    '<\uFF5CDSML\uFF5C invoke name="Read">',
+    '<\uFF5CDSML\uFF5C parameter name="file_path">a.txt</\uFF5CDSML\uFF5C parameter>',
+    '</\uFF5CDSML\uFF5C invoke>',
+    '</\uFF5CDSML\uFF5C calls>',
+  ].join("\n");
   page.on("pageerror", (e) => errors.push(e.name));
   // A finite route.fulfill body disconnects useClaudeSync immediately. Keep
   // this synthetic watch open until the caller aborts, including after resume.
@@ -62,6 +70,7 @@ try {
         { delta: "## Streamed Context", commandOutput: true, commandName: "context" },
         { delta: "回复" },
         { delta: "成功" },
+        { delta: dsmlLeak },
         { done: true, id },
       ];
       return route.fulfill({
@@ -74,6 +83,7 @@ try {
         json: {
           messages: [
             { role: "user", text: "上次提问" },
+            { role: "assistant", text: dsmlLeak },
             { role: "assistant", text: compact, commandOutput: true },
             {
               role: "assistant",
@@ -121,6 +131,9 @@ try {
   assert.equal(page.url(), origin + "/");
   await page.locator(".session-tree-main").click();
   await page.getByText("上次提问").waitFor();
+  const dsmlNotice = "模型返回了无法解析的 DSML 工具调用（Read），这些调用没有执行。请重试，或切换模型。";
+  await page.getByText(dsmlNotice, { exact: true }).waitFor();
+  assert.equal((await page.locator(".chat-transcript").innerText()).includes("<｜DSML｜"), false);
   await page.getByLabel("同步在线", { exact: true }).waitFor();
   const summary = page.getByText("上下文已压缩 · PostCompact 执行成功", { exact: true });
   await summary.waitFor();
@@ -163,6 +176,7 @@ try {
   await page.locator("textarea").fill("继续");
   await page.locator("textarea").press("Enter");
   await page.getByText("回复成功").waitFor();
+  assert.equal((await page.locator(".chat-transcript").innerText()).includes("<｜DSML｜"), false);
   await page.getByRole("heading", { name: "Streamed Context", exact: true }).first().waitFor();
   const errorText = page.getByText(literal, { exact: true }).first();
   await errorText.waitFor();

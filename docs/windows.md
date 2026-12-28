@@ -112,6 +112,14 @@ npm run test:browser   # 需要本机 Chrome 与已启动的 dev server
 - 本机验证：`npm run package:win` 成功；产物为 `build/windows/Claude-Code-Web-Setup-0.1.4-x64.exe`（约 38.5 MB）和 `Claude-Code-Web-0.1.4-x64-portable.zip`（约 54.8 MB）；`smoke.mjs` 验证打包运行时首页、静态资源、`/claude` 路由与 API 访问边界；`lifecycle.mjs`（对 staged 与静默安装后的目录各跑一次）验证托盘启动器能启动内置服务、以及强杀启动器后内置 Node 随 Job Object 退出；静默安装/卸载流程通过（安装到临时目录后卸载可完全清理目录）；隔离 profile 下 `GET /api/claude` 返回 200 且默认 cwd 指向隔离用户目录。
 - 使用说明与构建步骤见 `packaging/windows/README.md`。安装包未做代码签名，仅用于本机实机测试；使用者需自行准备可用的 Claude Code CLI（PATH / `%APPDATA%\npm` / scoop shims）和 `~/.claude/settings.json`。
 
+## 模型输出 DSML 泄漏修复（2026-12-28）
+
+- 背景：会话 `717d508c-f181-4a76-a41e-3658913559de` 的最后一条回答在原始记录中是正常 UTF-8，但模型（`opencode-go/deepseek-v4.1-flash` 经 magpie）把 DeepSeek 的原始 DSML 工具调用文本当作普通 `text` 返回，Claude Code 以 `end_turn` 记录，界面原样显示导致看起来像乱码。
+- 修复：新增 `lib/model-output.mjs` 的 `sanitizeAssistantText()`，仅处理助手消息、且只替换 Markdown 代码块/行内代码之外的原始 DSML 工具调用块，将其变成“模型返回了无法解析的 DSML 工具调用（Read、Glob），这些调用没有执行。请重试，或切换模型。”的可读提示；保留故障前后的正常文字、用户消息和代码示例。
+- 接入位置：`app/api/claude/messages.ts`（历史会话与实时 transcript 入库前清洗）、`app/claude/page.tsx`（实时流式/后台任务快照渲染前清洗）、`components/MessageView.tsx`（复制与渲染兜底）、`lib/claude-search.ts`（避免搜索索引/摘要露出原始标签）。
+- 验证：新增 `app/api/claude/model-output.test.mjs` 覆盖完整泄漏、截断泄漏、代码示例保护、仅清洗助手消息；扩展 `scripts/claude-ui-check.mjs` 覆盖历史与流式 DSML 不再显示原始标签。`npm test` 246 个测试 / 241 通过 / 0 失败 / 5 跳过；`npm run typecheck`、`npm run lint`、`npm run build` 通过；`npm run test:browser` 7 个脚本全部通过。
+- 说明：这是显示与上下文层面的防御性修复；根因仍在 DeepSeek 模型/代理的工具调用协议解析，无法由 Web 端完全消除，因此遇到提示时应重试或切换模型。
+
 ## 范围说明
 
 - 当前范围是 Windows 上运行 Web 版（`npm run dev` / `npm start` + 浏览器访问）以及 `packaging/windows/` 的桌面安装包；macOS 桌面壳仍在 `packaging/macos/`。两个平台的打包互不影响，Windows 打包不改变现有开发/生产启动方式。

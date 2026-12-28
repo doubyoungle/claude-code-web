@@ -1,6 +1,7 @@
 import { commandHistory } from "./claude-history";
 import { userContent, sessionTitle, stripTaskNotifications } from "./claude-command.mjs";
 import { makeFilter, mayMatch, searchIndex } from "./claude-index";
+import { sanitizeAssistantText } from "./model-output.mjs";
 import { listSessions } from "@anthropic-ai/claude-agent-sdk";
 import { getClaudeUiState } from "./claude-ui-state";
 
@@ -86,6 +87,7 @@ export function extractClaudeSearchUnits(messages: readonly unknown[]): SearchUn
   let totalChars = 0;
   const add = (kind: SearchUnit["kind"], raw: string, uuid?: string, toolUseId?: string) => {
     if (units.length >= MAX_UNITS_PER_SESSION || totalChars >= MAX_TOTAL_CHARS_PER_SESSION) return;
+    if (kind === "assistant") raw = sanitizeAssistantText(raw);
     if (kind !== "user" && raw.includes("<system-reminder>"))
       raw = stripTaskNotifications(raw, undefined, false, true);
     let text = cleanText(raw).slice(0, MAX_CHARS_PER_UNIT);

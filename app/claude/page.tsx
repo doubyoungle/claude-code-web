@@ -74,6 +74,7 @@ import { useTheme } from "@/hooks/useTheme";
 import { useViewportHeight } from "@/hooks/useViewportHeight";
 import { copyText } from "@/lib/clipboard";
 import { resumeCommand } from "@/lib/shell-words";
+import { sanitizeAssistantText } from "@/lib/model-output.mjs";
 import styles from "./page.module.css";
 
 type Session = { sessionId: string; summary: string; cwd: string; lastModified: number };
@@ -123,7 +124,7 @@ function asPiMessage(message: Message): AgentMessage {
           provider: "anthropic",
           content: tool
             ? [{ type: "toolCall", toolCallId: tool.id, toolName: tool.name, input: tool.input }]
-            : [{ type: "text", text }],
+            : [{ type: "text", text: sanitizeAssistantText(text) }],
         };
   cachedRows.set(message, row);
   return row;
