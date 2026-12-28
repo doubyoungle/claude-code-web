@@ -1,3 +1,4 @@
+import { cliBusy } from "../cli-busy";
 import { taskEncoder } from "@/app/claude/task-wire";
 import { subscribeTasks } from "../tasks/store";
 import { claudeDir } from "../../../../lib/claude-env.mjs";
@@ -27,6 +28,17 @@ export function GET(request: Request) {
       const encode = taskEncoder();
       const delta = new URL(request.url).searchParams.get("delta") === "1";
       const detachTasks = subscribeTasks(id, (update) => send(delta ? encode(update) : update));
+      let last: boolean | undefined;
+      let poll: ReturnType<typeof setTimeout> | undefined;
+      const check = async () => {
+        if (!id || closed) return;
+        const running = await cliBusy(id);
+        if (closed) return;
+        if (last !== running) send({ cliBusy: running });
+        last = running;
+        poll = setTimeout(check, 1500);
+      };
+      void check();
       const heartbeat = setInterval(() => send({ ping: true }), 12000);
       const close = () => {
         if (closed) return;
@@ -36,6 +48,7 @@ export function GET(request: Request) {
       cleanup = () => {
         if (closed) return;
         closed = true;
+        clearTimeout(poll);
         clearInterval(heartbeat);
         unsubscribe();
         detachTasks();

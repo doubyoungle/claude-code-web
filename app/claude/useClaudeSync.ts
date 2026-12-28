@@ -9,6 +9,7 @@ type SyncOptions = {
   id: string;
   cwd: string;
   busy: boolean;
+  onCliBusy: (id: string) => void;
   onTasks: (update: TaskUpdate) => void;
   onList: (signal: AbortSignal) => Promise<unknown>;
   onHistory: (signal: AbortSignal) => Promise<unknown> | undefined;
@@ -98,6 +99,8 @@ export function useClaudeSync(options: SyncOptions): boolean {
           for (const line of lines) {
             if (!line) continue;
             const event = JSON.parse(line);
+            if (typeof event.cliBusy === "boolean" && latest.current.id === id)
+              latest.current.onCliBusy(event.cliBusy ? id : "");
             if (event.tasks && latest.current.id === id) {
               const task = (event as TaskUpdate).tasks.find((t) => t.id === id);
               latest.current.onTasks(decode(event));
@@ -126,6 +129,7 @@ export function useClaudeSync(options: SyncOptions): boolean {
         controller.abort();
         clearTimeout(stale);
         if (!disposed) {
+          latest.current.onCliBusy("");
           setConnected(false);
           reconcile = true;
           reconnect = setTimeout(connect, Math.min(1000 * 2 ** retries++, 15000));

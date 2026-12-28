@@ -1,36 +1,22 @@
-import { claudeEnvironment } from "../lib/claude-env.mjs";
+import { checkedCli } from "./claude-cli-runner.mjs";
 import { rmSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 const cwd = mkdtempSync(join(tmpdir(), "claude-web-check-"));
 process.once("exit", () => rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }));
-const env = claudeEnvironment();
-const cli = execFileSync("which", ["claude"], { encoding: "utf8" }).trim();
+const { cli, env, run: invoke } = await checkedCli(cwd);
 const code = () => randomUUID().slice(0, 8);
 const a = code(),
   b = code();
-function run(args, prompt, expected) {
-  const result = JSON.parse(
-    execFileSync(
-      cli,
-      ["-p", "--output-format", "json", "--tools", "", "--strict-mcp-config", ...args, prompt],
-      {
-        cwd,
-        env,
-        encoding: "utf8",
-        timeout: 90000,
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    ),
-  );
+async function run(args, prompt, expected) {
+  const result = await invoke(["-p", "--output-format", "json", "--tools", "", "--strict-mcp-config", ...args, prompt]);
   assert(!result.is_error && result.result.includes(expected), "CLI reply mismatch");
   return result.session_id;
 }
 try {
-  const id = run([], "Remember marker A=" + a + ". Reply with only its value.", a);
+  const id = await run([], "Remember marker A=" + a + ". Reply with only its value.", a);
   console.log("CLI authenticated without inherited provider variables. Test session:", id, cwd);
   const { query, listSessions, getSessionMessages } = await import("@anthropic-ai/claude-agent-sdk");
   const listed = async () => (await listSessions({ dir: cwd })).some((s) => s.sessionId === id);
@@ -59,7 +45,7 @@ try {
   }
   assert(reply.includes(a), "SDK failed to recall A");
   console.log("SDK resumed CLI and recalled A");
-  assert.equal(run(["--resume", id], "Reply with only the remembered value of B.", b), id);
+  assert.equal(await run(["--resume", id], "Reply with only the remembered value of B.", b), id);
   const history = await getSessionMessages(id, { dir: cwd });
   assert(history.filter((m) => m.type === "user").length >= 3);
   console.log("CLI resumed SDK and recalled B; SDK read all three turns");

@@ -1,5 +1,4 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { probeVersion } from "@/lib/claude-probe.mjs";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import {
@@ -70,7 +69,7 @@ async function probe(cwd: string, executable: string) {
 }
 async function capabilities(cwd: string, executable: string) {
   return Promise.allSettled([
-    promisify(execFile)(executable, ["--version"], { cwd, timeout: 8000, maxBuffer: 4096 }),
+    probeVersion(executable, cwd),
     probe(cwd, executable),
   ]);
 }
@@ -160,7 +159,10 @@ export async function runtimeInfo(cwd?: string) {
       .update(JSON.stringify([cwd, configDir, executable, auth, settings]))
       .digest("hex");
     const [v, m] = await modelsFor(key, cwd, executable);
-    if (v.status === "fulfilled") version = v.value.stdout.match(/^\d+\.\d+\.\d+/)?.[0] ?? "";
+    if (v.status === "fulfilled") {
+      version = v.value.version;
+      if (v.value.warning) warnings.push(v.value.warning);
+    } else warnings.push("CLI 版本探测失败");
     if (m.status === "fulfilled") models = m.value;
     else warnings.push("无法读取 CLI 模型能力，请检查认证配置或 CLI 版本");
   }

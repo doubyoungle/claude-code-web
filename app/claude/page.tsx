@@ -706,7 +706,10 @@ function Workspace() {
   });
   const mentions = useMentions(cwd, draft, setDraft, input, busy || picker || showTrust);
   const [syncIssue, setSyncIssue] = useState(false);
+  const [cliSession, setCliSession] = useState("");
+  const cliBusy = !!id && id === cliSession;
   const connected = useClaudeSync({
+    onCliBusy: setCliSession,
     id,
     cwd,
     busy,
@@ -857,7 +860,7 @@ function Workspace() {
   async function send() {
     const files = attachments.files;
     const prompt = slash.resolvePrompt(draft.trim() || (files.length ? "请查看所附文件。" : ""));
-    if (attachments.loading || busy || abort.current || !prompt || !cwd || !catalog || picker || showTrust)
+    if (cliBusy || attachments.loading || busy || abort.current || !prompt || !cwd || !catalog || picker || showTrust)
       return;
     if (slash.handleSubmit(prompt)) return;
     if (effort && !levels.some((l) => l === effort)) {
@@ -1719,6 +1722,8 @@ function Workspace() {
                       ? "正在停止…"
                       : running
                       ? "正在执行，Esc 停止"
+                      : cliBusy
+                      ? "CLI 正在处理此会话，可先编辑草稿"
                       : sendMode === "ctrlEnter"
                         ? "输入消息，Ctrl / ⌘ + Enter 发送"
                         : "输入消息，Shift + Enter 换行"
@@ -1749,8 +1754,10 @@ function Workspace() {
                   <button
                     type="submit"
                     aria-label="发送"
+                    title={cliBusy ? "CLI 正在处理此会话，请稍后再发送" : undefined}
                     disabled={
                       busy ||
+                      cliBusy ||
                       attachments.loading ||
                       (!draft.trim() && !attachments.files.length) ||
                       !cwd ||

@@ -1,37 +1,31 @@
 import { chromium } from "playwright";
-import { claudeEnvironment } from "../lib/claude-env.mjs";
+import { checkedCli } from "./claude-cli-runner.mjs";
 import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, basename } from "node:path";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 const cwd = realpathSync(mkdtempSync(join(tmpdir(), "sync-claude-")));
+const { run } = await checkedCli(cwd);
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 try {
   const page = await browser.newPage({ locale: "zh-CN", serviceWorkers: "block" });
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.name));
   page.on("console", (m) => {
-    if (m.type() === "error") errors.push(m.text().slice(0, 60));
+    if (m.type() === "error") errors.push("console error");
   });
   const cli = async (marker, id) => {
-    const { stdout } = await promisify(execFile)(
-      "claude",
-      [
-        "-p",
-        "--tools",
-        "",
-        "--strict-mcp-config",
-        "--output-format",
-        "json",
-        ...(id ? ["--resume", id] : []),
-        "Reply with only this marker " + marker,
-      ],
-      { cwd, env: claudeEnvironment(), timeout: 90000 },
-    );
-    const result = JSON.parse(stdout);
+    const result = await run([
+      "-p",
+      "--tools",
+      "",
+      "--strict-mcp-config",
+      "--output-format",
+      "json",
+      ...(id ? ["--resume", id] : []),
+      "Reply with only this marker " + marker,
+    ]);
     assert(result.result.includes(marker));
     return result.session_id;
   };

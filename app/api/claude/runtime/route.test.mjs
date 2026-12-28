@@ -93,3 +93,23 @@ test("runtime gates capability discovery and redacts settings", async () => {
   assert.match(result, /strict-mcp-config/);
   assert.match(result, /disableAllHooks/);
 });
+
+test("empty and failed version probes report distinct safe diagnostics", async () => {
+  for (const [code, warning] of [[0, /版本返回为空/], [23, /版本探测失败.*23/]]) {
+    const binary = join(home, "probe-" + code);
+    await writeFile(binary, `#!/bin/sh
+echo fixture-secret >&2
+if [ "$1" = "--version" ]; then exit ${code}; fi
+exit 1
+`, { mode: 0o700 });
+    process.env.CLAUDE_WEB_CLI = binary;
+    try {
+      const data = await (await GET(req("1"))).json();
+      assert.equal(data.version, "");
+      assert.doesNotMatch(JSON.stringify(data), /fixture-secret/);
+      assert.match(data.warnings.join(" "), warning);
+    } finally {
+      process.env.CLAUDE_WEB_CLI = cli;
+    }
+  }
+});

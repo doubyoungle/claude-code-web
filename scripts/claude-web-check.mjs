@@ -1,7 +1,6 @@
-import { claudeEnvironment } from "../lib/claude-env.mjs";
+import { checkedCli } from "./claude-cli-runner.mjs";
 // Run against the local Next server. Only inspect the newly generated session.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,8 +15,10 @@ const headers = {
 };
 const a = randomUUID().slice(0, 8),
   b = randomUUID().slice(0, 8);
+const { run } = await checkedCli(cwd);
 const res = await fetch(endpoint, {
   method: "POST",
+  signal: AbortSignal.timeout(90000),
   headers,
   body: JSON.stringify({
     cwd,
@@ -39,31 +40,18 @@ assert(
       .includes(a),
 );
 console.log("Web created session", id, cwd);
-const env = claudeEnvironment();
-const result = JSON.parse(
-  execFileSync(
-    "claude",
-    [
-      "-p",
-      "--output-format",
-      "json",
-      "--tools",
-      "",
-      "--strict-mcp-config",
-      "--resume",
-      id,
-      "Remember marker B=" + b + ". Reply with only the remembered value of A.",
-    ],
-    {
-      cwd,
-      env,
-      timeout: 90000,
-      stdio: ["ignore", "pipe", "pipe"],
-      encoding: "utf8",
-    },
-  ),
-);
+const result = await run([
+  "-p",
+  "--output-format",
+  "json",
+  "--tools",
+  "",
+  "--strict-mcp-config",
+  "--resume",
+  id,
+  "Remember marker B=" + b + ". Reply with only the remembered value of A.",
+]);
 assert(result.session_id === id && result.result.includes(a));
-const history = await (await fetch(endpoint + "?" + new URLSearchParams({ cwd, id }), { headers })).json();
+const history = await (await fetch(endpoint + "?" + new URLSearchParams({ cwd, id }), { headers, signal: AbortSignal.timeout(30000) })).json();
 assert(history.messages.some((m) => m.role === "user" && m.text.includes(b)));
 console.log("CLI recalled web marker and web read CLI message");

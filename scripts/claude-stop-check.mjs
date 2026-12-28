@@ -77,6 +77,15 @@ try {
   await page.locator('button[title="Beta"]').click();
   await page.getByText("history-1", { exact: true }).first().waitFor();
   await page.evaluate(() => window.fixture.failAlpha());
+  await input.fill("CLI draft");
+  await page.evaluate(() => window.fixture.send({ cliBusy: true }));
+  await page.locator('button[aria-label="发送"]:disabled').waitFor();
+  await input.press("Enter");
+  assert.equal(await input.inputValue(), "CLI draft");
+  assert.equal(await page.evaluate(() => window.fixture.key), undefined);
+  await page.evaluate(() => window.fixture.send({ cliBusy: false }));
+  await page.locator('button[aria-label="发送"]:enabled').waitFor();
+  console.log("External CLI blocks submission, preserves drafts and restores Send after exit");
   await page.evaluate(() => {
     window.fixture.delayRead = true;
     window.fixture.send({ list: true, history: true });

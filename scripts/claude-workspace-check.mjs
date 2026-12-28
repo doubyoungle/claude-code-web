@@ -1,7 +1,7 @@
 // Exercise the real local file, Git and PTY endpoints. Never submit a prompt.
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
-import { rmSync, mkdtempSync, realpathSync, writeFileSync, existsSync } from "node:fs";
+import { rmSync, mkdtempSync, realpathSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
@@ -129,6 +129,14 @@ try {
   await panel.locator(".sidebar-files-scroll").getByText("example.txt", { exact: true }).first().click();
   await panel.getByText("original-text", { exact: false }).first().waitFor();
   console.log("git diff");
+  await panel.getByRole("button", { name: "编辑", exact: true }).click();
+  const editor = panel.locator("textarea.file-text-editor");
+  await editor.fill("edited-from-diff\n");
+  await panel.getByRole("button", { name: "保存", exact: true }).click();
+  await editor.waitFor({ state: "detached" });
+  assert.equal(readFileSync(join(cwd, "example.txt"), "utf8"), "edited-from-diff\n");
+  await panel.getByText("edited-from-diff", { exact: false }).first().waitFor();
+  console.log("Git view edit, save and refreshed diff passed");
   await button("发送").click();
   await page.getByText("已检查引用的文件。接下来可以在 Git Diff 中核对修改。").waitFor();
   assert.deepEqual(sent, [

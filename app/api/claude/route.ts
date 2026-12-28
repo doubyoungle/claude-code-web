@@ -1,3 +1,4 @@
+import { cliBusy } from "./cli-busy";
 import { turnOutput } from "./commands/output";
 import { cwdAccessRefusal } from "@/lib/file-access";
 import { commandCatalog } from "./commands/catalog";
@@ -25,7 +26,7 @@ import {
   listSessions,
   query,
 } from "@anthropic-ai/claude-agent-sdk";
-import { execFileSync } from "node:child_process";
+import { probeVersion } from "@/lib/claude-probe.mjs";
 import { isAbsolute } from "node:path";
 import { stat, realpath } from "node:fs/promises";
 
@@ -41,7 +42,18 @@ const rememberWindow = (id: string, model: string | undefined, total: number | u
 const json = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 const failure = (error: string, status = 400) => json({ error }, status);
-let versionCache: { until: number; value: string } | undefined;
+let versionCache: { executable: string; until: number; result: ReturnType<typeof probeVersion> } | undefined;
+function catalogVersion() {
+  const executable = cli();
+  if (!versionCache || versionCache.executable !== executable || versionCache.until < Date.now()) {
+    const result = probeVersion(executable, process.cwd(), 5000);
+    versionCache = { executable, until: Date.now() + 60000, result };
+    void result.then((probe) => {
+      if (probe.status !== "ok" && versionCache?.result === result) versionCache = undefined;
+    });
+  }
+  return versionCache.result;
+}
 
 async function valid(id: string, cwd: string) {
   return (
@@ -79,11 +91,9 @@ export async function GET(req: Request) {
         summary: sessionTitle(summary, customTitle),
         lastModified,
       }));
-    if (!versionCache || versionCache.until < Date.now()) {
-      const value = execFileSync(cli(), ["--version"], { encoding: "utf8", timeout: 5000 }).trim();
-      versionCache = { value, until: Date.now() + 60000 };
-    }
-    const version = versionCache.value;
+    const probe = await catalogVersion();
+    if (probe.status !== "ok") return failure(probe.warning, 503);
+    const version = probe.version;
     return json({
       sessions,
       tasks: taskList(),
@@ -182,6 +192,7 @@ export async function POST(req: Request) {
     const managed = req.headers.get("x-claude-background") === "1";
     const sessionId: string = id || randomUUID();
     const abortController = new AbortController();
+    if (id && await cliBusy(id)) return failure("CLI 正在处理此会话，请稍后再发送", 409);
     // Reserve after async validation and before starting a discovery subprocess.
     if (cancelled()) return cancellation();
     if (active.has(sessionId)) return failure("会话正在运行", 409);

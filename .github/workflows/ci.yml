@@ -16,3 +16,23 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+
+  windows-paths:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Check native Windows paths, junctions and Git draft migration
+        run: >-
+          node --experimental-strip-types --test
+          --test-name-pattern="Windows|junction|Git view draft|Git drive letters|mkdir, rename|git and anything"
+          app/api/cwd/validate/route.test.mjs
+          app/api/files/manage-route.test.mjs
+          app/api/git/diff/route.test.mjs
+          app/api/files/git-draft-migration.test.mjs
+          app/claude/file-drafts.test.mjs
