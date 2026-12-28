@@ -13,6 +13,7 @@ import { sessionIdPattern } from "../watch/observer";
 import { snapshots, previewFiles } from "./history";
 import { currentJob } from "../tasks/store";
 import { sameCwd } from "@/lib/cwd-match";
+import { checkpointTimeouts } from "./timeouts";
 
 export const runtime = "nodejs";
 
@@ -89,6 +90,10 @@ export async function POST(request: Request) {
   let run: ReturnType<typeof query> | undefined;
   let finish: (() => void) | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const armTimeout = (ms: number) => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => abortController?.abort(), ms);
+  };
   // A disconnected read can stop immediately. An accepted restore must finish
   // under the session lock even if its confirmation dialog was closed.
   const cancelRead = () => abortController?.abort();
@@ -127,7 +132,7 @@ export async function POST(request: Request) {
     const closed = new Promise<void>((resolve) => {
       finish = resolve;
     });
-    timer = setTimeout(() => abortController?.abort(), 30000);
+    armTimeout(checkpointTimeouts.preview);
     run = query({
       prompt: (async function* () {
         await closed;
@@ -156,6 +161,7 @@ export async function POST(request: Request) {
     // Recheck after preview confirmation so files, links and backup state must
     // still match the exact snapshot the user reviewed.
     if (snapshot.fingerprint !== String(confirm)) return fail("文件或检查点已改变，请重新预览", 409);
+    armTimeout(checkpointTimeouts.restore);
     const result = await run.rewindFiles(uuid);
     if (!result.canRewind) return fail(result.error || "无法恢复，请检查文件状态", 409);
     return Response.json(result);
