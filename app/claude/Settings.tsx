@@ -13,6 +13,11 @@ import {
 import { effortLevels as EFFORTS, permissionModes } from "./permission-mode";
 import { WebPreferencesPanel } from "./WebPreferencesPanel";
 import { Resources } from "./Resources";
+import {
+  PERMISSION_LIST_KEYS,
+  parsePermissionRuleLines,
+  permissionTextFor,
+} from "@/lib/permission-rules";
 import styles from "./Settings.module.css";
 
 const MASK = "••••••••";
@@ -57,8 +62,11 @@ function textField(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-function stringList(value: unknown): string[] {
-  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+function permissionTextsFor(settings: JsonObject): Record<string, string> {
+  const permissions = isRecord(settings.permissions) ? settings.permissions : {};
+  return Object.fromEntries(
+    PERMISSION_LIST_KEYS.map((key) => [key, permissionTextFor(permissions[key])]),
+  );
 }
 
 function isEnvSecretKey(key: string): boolean {
@@ -134,6 +142,7 @@ export function Settings({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [view, setView] = useState<SettingsView | null>(null);
   const [draft, setDraft] = useState<JsonObject>({});
+  const [permissionTexts, setPermissionTexts] = useState<Record<string, string>>({});
   const [envRows, setEnvRows] = useState<EnvRow[]>([]);
   const [secretFields, setSecretFields] = useState<string[]>([]);
   const [baseline, setBaseline] = useState("{}");
@@ -150,6 +159,7 @@ export function Settings({
     const formatted = pretty(copied);
     setView(next);
     setDraft(copied);
+    setPermissionTexts(permissionTextsFor(copied));
     setEnvRows(rowsFor(copied, next.secretFields));
     setSecretFields(next.secretFields);
     setBaseline(JSON.stringify(copied));
@@ -252,10 +262,8 @@ export function Settings({
   }
 
   function setPermissionList(key: string, value: string) {
-    const list = value
-      .split(/\r?\n/)
-      .map((item) => item.trim())
-      .filter(Boolean);
+    setPermissionTexts((previous) => ({ ...previous, [key]: value }));
+    const list = parsePermissionRuleLines(value);
     setPermission(key, list.length ? list : undefined);
   }
 
@@ -294,6 +302,7 @@ export function Settings({
       return;
     }
     setDraft(parsed.value);
+    setPermissionTexts(permissionTextsFor(parsed.value));
     setEnvRows(rowsFor(parsed.value, secretFields));
     setMode("form");
   }
@@ -619,9 +628,15 @@ export function Settings({
                           <textarea
                             aria-label={label}
                             rows={3}
-                            value={stringList(permissions[key]).join("\n")}
+                            value={permissionTexts[key] ?? permissionTextFor(permissions[key])}
                             placeholder={"每行一条 " + key + " 规则"}
                             onChange={(event) => setPermissionList(key, event.target.value)}
+                            onBlur={() =>
+                              setPermissionTexts((previous) => ({
+                                ...previous,
+                                [key]: parsePermissionRuleLines(previous[key] ?? "").join("\n"),
+                              }))
+                            }
                           />
                         </label>
                       ))}

@@ -315,6 +315,14 @@ try {
   await dialog.getByLabel("删除环境变量 3", { exact: true }).click();
   await dialog.getByText("设置已同步", { exact: true }).waitFor();
   await modelInput.fill("opus");
+  const allowRules = dialog.getByLabel("允许规则", { exact: true });
+  await allowRules.focus();
+  await allowRules.press("Control+A");
+  await allowRules.press("Backspace");
+  await allowRules.pressSequentially("Read");
+  await allowRules.press("Enter");
+  await allowRules.pressSequentially("Write");
+  assert.equal(await allowRules.inputValue(), "Read\nWrite");
   await dialog.getByRole("tab", { name: "Web 偏好" }).click();
   await page.keyboard.press("Control+s");
   assert.equal(settingsPost, null);
@@ -338,7 +346,7 @@ try {
   assert.equal(settingsPost.settings.cleanupPeriodDays, 45);
   assert.equal(settingsPost.settings.env.ANTHROPIC_AUTH_TOKEN, MASK);
   assert.equal(JSON.stringify(settingsPost).includes(SECRET), false);
-  assert.equal(settingsPost.settings.permissions.allow[0], "Read");
+  assert.deepEqual(settingsPost.settings.permissions.allow, ["Read", "Write"]);
   await dialog.getByRole("button", { name: "关闭设置" }).click();
   await dialog.waitFor({ state: "detached" });
   console.log("Redacted settings form, full JSON edit, mask preservation and save passed");
