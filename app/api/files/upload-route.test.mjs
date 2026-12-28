@@ -308,15 +308,16 @@ test("a directory changed while uploading cannot receive the staged replacement"
   const parent = path.join(directory, "sub");
   fs.mkdirSync(parent);
   fs.writeFileSync(path.join(parent, "important.txt"), "old");
-  const original = fs.writeFile;
-  t.mock.method(fs, "writeFile", (fd, bytes, done) =>
-    original(fd, bytes, (error) => {
-      fs.renameSync(parent, parent + "-old");
-      fs.mkdirSync(parent);
-      fs.writeFileSync(path.join(parent, "important.txt"), "keep");
-      done(error);
-    }),
-  );
+  const original = fs.closeSync;
+  let swapped = false;
+  t.mock.method(fs, "closeSync", (fd) => {
+    original(fd);
+    if (swapped) return;
+    swapped = true;
+    fs.renameSync(parent, parent + "-old");
+    fs.mkdirSync(parent);
+    fs.writeFileSync(path.join(parent, "important.txt"), "keep");
+  });
   const response = await upload(directory, "overwrite", ["important.txt"], "new", ["sub/important.txt"]);
   assert.equal(response.status, 207);
   const body = await response.json();

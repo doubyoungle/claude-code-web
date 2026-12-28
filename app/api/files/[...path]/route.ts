@@ -51,8 +51,8 @@ import {
   FileManageError,
   moveEntry,
   resolveManagedDirectory,
-} from "@/lib/file-manage";
-import { MAX_TEXT_EDIT_REQUEST_BYTES, TextEditError } from "@/lib/text-edit";
+} from "../../../../lib/file-manage";
+import { MAX_TEXT_EDIT_REQUEST_BYTES, TextEditError } from "../../../../lib/text-edit";
 import { resolveEditableFile, writeEditedTextFile } from "@/lib/text-edit-write";
 import { compareFileNames } from "@/lib/search-tree";
 
