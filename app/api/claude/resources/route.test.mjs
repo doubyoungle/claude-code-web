@@ -328,3 +328,42 @@ test("CLI mutation exposes a redacted snapshot without blocking reads or bypassi
   await assert.rejects(mutateSettingsWithCli(after.revision, async () => { throw Error("failed"); }), /failed/);
   assert.deepEqual(await getClaudeSettings(), after);
 });
+
+test("user-home MCP and command discovery follow os.homedir when HOME and USERPROFILE disagree", async (t) => {
+  const previous = {
+    HOME: process.env.HOME,
+    USERPROFILE: process.env.USERPROFILE,
+    CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR,
+  };
+  const wrong = join(home, "wrong-home");
+  const mcpFile = join(home, ".claude.json");
+  const commandsDir = join(home, ".claude", "commands");
+  await mkdir(wrong, { recursive: true });
+  await mkdir(commandsDir, { recursive: true });
+  await writeFile(join(commandsDir, "home-demo.md"), "# demo");
+  await writeFile(mcpFile, JSON.stringify({ mcpServers: { homecheck: { command: "fixture" } } }));
+  delete process.env.CLAUDE_CONFIG_DIR;
+  if (process.platform === "win32") process.env.HOME = wrong;
+  else process.env.USERPROFILE = wrong;
+  t.after(async () => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await rm(mcpFile, { force: true });
+    await rm(commandsDir, { recursive: true, force: true });
+  });
+  const { servers } = await resource({ action: "mcp" });
+  assert.ok(servers.some((s) => s.source === "user" && s.id === "homecheck"));
+  const { menuCommands } = await jiti.import("../commands/catalog.ts");
+  const rows = await menuCommands(
+    [{ name: "home-demo", description: "", builtin: false, source: "user" }],
+    home,
+    {
+      CLAUDE_CONFIG_DIR: "",
+      HOME: process.env.HOME ?? "",
+      USERPROFILE: process.env.USERPROFILE ?? "",
+    },
+  );
+  assert.equal(rows.find((row) => row.name === "home-demo")?.source, "custom");
+});

@@ -22,7 +22,7 @@ async function sourceFor(
     return command.source;
   const parts = command.name.split(":");
   if (parts.some((part) => !part || part === "." || part === ".." || /[\\/]/.test(part))) return "unknown";
-  const config = env.CLAUDE_CONFIG_DIR || join(env.HOME || homedir(), ".claude");
+  const config = env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
   const project = join(cwd, ".claude");
   const roots =
     command.source === "user"

@@ -15,9 +15,7 @@ export async function serverSources(cwd: string) {
   const dir = await realpath(claudeDir()).catch(() => claudeDir());
   const issues: string[] = [];
   const root = await jsonFile(
-    process.env.CLAUDE_CONFIG_DIR
-      ? join(dir, ".claude.json")
-      : join(process.env.HOME || homedir(), ".claude.json"),
+    process.env.CLAUDE_CONFIG_DIR ? join(dir, ".claude.json") : join(homedir(), ".claude.json"),
     true,
   ).catch(() => {
     issues.push(".claude.json");

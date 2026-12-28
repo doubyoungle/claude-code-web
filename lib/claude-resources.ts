@@ -26,7 +26,6 @@ type Args = {
   cwd?: string;
   trusted?: boolean;
 };
-const home = () => process.env.HOME || homedir();
 const sha = (v: string) => createHash("sha256").update(v).digest("hex");
 const fail = (message: string, status = 400): never => {
   throw new ClaudeSettingsError(status, message);
@@ -103,12 +102,12 @@ function cli(args: string[], input = "") {
       claudeExecutable(),
       args,
       {
-        cwd: home(),
+        cwd: homedir(),
         env,
         timeout: 60000,
         maxBuffer: 4 * 1024 * 1024,
       },
-      ({ error, stdout }) => {
+      ({ error, stdout }: { error: Error | null; stdout: string }) => {
         if (error) reject(new ClaudeSettingsError(422, "Claude CLI 未完成操作，请检查名称、配置和本机网络"));
         else resolve(stdout);
       },
