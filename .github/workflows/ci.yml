@@ -27,12 +27,5 @@ jobs:
           node-version: 26
           cache: npm
       - run: npm ci --ignore-scripts
-      - name: Check native Windows paths, junctions and Git draft migration
-        run: >-
-          node --experimental-strip-types --test
-          --test-name-pattern="Windows|junction|Git view draft|Git drive letters|mkdir, rename|git and anything"
-          app/api/cwd/validate/route.test.mjs
-          app/api/files/manage-route.test.mjs
-          app/api/git/diff/route.test.mjs
-          app/api/files/git-draft-migration.test.mjs
-          app/claude/file-drafts.test.mjs
+      - name: Run the full test suite on Windows
+        run: npm test
