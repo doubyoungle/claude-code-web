@@ -1,0 +1,69 @@
+# Windows 运行与同步说明
+
+本文记录 2026-12-28 在 Windows 主机上对 claude-code-web 所做的基线修复、验证结果与待 macOS 侧确认的事项。同步方式：双方通过 Git 分支 `fix/windows-baseline` 同步，分支未合并前不要删除；macOS 侧验证后可按需合并到 `main`。
+
+## Windows 运行步骤
+
+环境：Node `>= 22.19.0`（本机验证使用 Node `v24.19.0`、npm `11.17.0`）。
+
+```powershell
+npm install
+npm run dev
+# 打开 http://127.0.0.1:30142/claude
+```
+
+检查命令：
+
+```powershell
+npm run typecheck
+npm run lint
+npm test
+npm run build
+npm run test:browser   # 需要本机 Chrome 与已启动的 dev server
+```
+
+注意：npm 11 安装时会提示 `node-pty`、`unrs-resolver` 安装脚本未自动执行（allow-scripts 策略）；本机实测 `require('node-pty')` 可正常加载，终端浏览器检查通过。若换机后终端不可用，先检查这两个包的安装脚本是否需要批准。
+
+## 本次修复内容
+
+| 提交 | 说明 |
+| --- | --- |
+| `b05d9d33` | 跨平台定位与启动 Claude CLI：Windows 用 `PATH` + `PATHEXT` 解析（支持 `.exe`、`.cmd`/`.bat`），为 SDK `query` 提供 `spawnClaudeCodeProcess`（`lib/claude-spawn.mjs`）以启动 `.cmd` shim；macOS/Linux 保持原 `which claude` 路径。`lib/claude-probe.mjs` 增加 `cliInvocation()` 处理 `.cmd` 参数转义 |
+| `8ac159db` | 界面路径判断改为 `isAbsoluteProjectPath()`（POSIX 与 Windows 盘符/UNC 均接受），修复 Windows 下文件 / Git Diff / 终端 / 启用工具按钮及 `@` 文件索引被误禁用；`scripts/claude-workspace-check.mjs` 的终端命令在 Windows 用 `echo` |
+| `62401da9` | 统一主目录语义：设置与 UI 状态使用 `os.homedir()`（Windows 用 `USERPROFILE`，macOS 用 `HOME`），移除 `claude-settings.ts` 对 `HOME` 的额外优先；settings / ui-state / resources / search 测试同时隔离 `HOME` 与 `USERPROFILE`，避免读写真实用户配置 |
+| `5f22ba45` | 测试夹具 Windows 兼容：`app/api/files/[...path]/route.ts` 的 `FileManageError`/`TextEditError` 改为相对导入，避免 jiti 在 Windows 上产生两个模块实例；上传目录替换测试改在文件描述符关闭后执行 |
+| `b9adc009` | Windows CI job 由 9 个路径测试扩展为全量 `npm test` |
+| `afb2a673` | 新增独立的 `macos` CI job（typecheck / lint / test / build）；checkpoint 测试在 macOS 也优先使用 SDK 自带平台 CLI 夹具 |
+| 本轮文档提交 | 新增 `docs/windows.md`（本文件） |
+
+## Windows 验证记录
+
+- `npm run typecheck`、`npm run lint`、`npm run build`：通过。
+- `npm test`：203 个测试，191 通过，0 失败，12 跳过；运行前后真实 `~/.claude/settings.json` 与 `~/.claude-web/ui-state.json` 修改时间不变（隔离生效）。
+- `npm run test:browser`：6 个脚本全部通过（ui、message-actions、search-settings、workspace、navigation、long）。
+- 真实页面检查：`GET /api/claude` 返回 200，`version: 2.1.358`，默认 `cwd` 为 Windows 绝对路径，文件 / Git Diff / 终端 / 启用工具按钮可用。
+- 真实模型端到端验证：在临时项目目录通过 `POST /api/claude` 发送一条最小提示词（不启用工具），返回 NDJSON 流（`reply: OK`），会话 ID 生成，`GET /api/claude?id=...` 返回 2 条消息（1 条 assistant），会话 `.jsonl` 正常写入 `~/.claude/projects`；验证后已清理临时项目目录及其临时会话目录。真实调用使用本机 `~/.claude/settings.json` 的网关配置，产生少量用量，仅此一次。
+
+## CI 与 PR
+
+- PR：<https://github.com/doubyoungle/claude-code-web/pull/1>（base `main`，head `fix/windows-baseline`）
+- workflow：`.github/workflows/ci.yml`
+  - `check`：`ubuntu-latest`，`npm ci --ignore-scripts` + typecheck / lint / test / build
+  - `windows-paths`：`windows-latest`，`npm ci --ignore-scripts` + 全量 `npm test`
+  - `macos`：`macos-latest`，`npm ci --ignore-scripts` + typecheck / lint / test / build
+
+## 给 macOS 侧的同步 / 交接说明
+
+1. 在 macOS 主机上拉取本分支：`git fetch origin && git switch fix/windows-baseline && git pull`。
+2. 运行 `npm install`（或 `npm ci`），再跑 `npm run typecheck`、`npm run lint`、`npm test`、`npm run build`；需要浏览器检查时启动 dev server 后跑 `npm run test:browser`。
+3. 本分支对 macOS 行为的影响点：
+   - `lib/claude-env.mjs` 仅在 `process.platform === "win32"` 走新的 PATH/PATHEXT 解析，macOS 仍执行 `which claude`；
+   - `lib/claude-probe.mjs` 的 `.cmd` 处理与 `lib/claude-spawn.mjs` 仅对 Windows 的 `.cmd`/`.bat` 生效，其他路径直接透传；
+   - `isAbsoluteProjectPath()` 继续接受原来的 POSIX `/...` 绝对路径；
+   - `homeDirectory()` 改用 `os.homedir()`，macOS 上默认读取 `$HOME`，与原先显式优先 `HOME` 的行为一致；
+   - 测试继续使用 `HOME` 隔离，并额外设置 `USERPROFILE`（macOS 上不生效但也无副作用）。
+4. 若 macOS 侧确认无误并合并到 `main`，再把合并结果同步回 Windows；在此之前 Windows 侧继续以 `fix/windows-baseline` 为工作分支。
+
+## 范围说明
+
+- 当前范围是 Windows 上运行 Web 版（`npm run dev` / `npm start` + 浏览器访问）；仓库目前只有 `packaging/macos/` 桌面壳，Windows 桌面打包不在本次范围内。若后续需要 Windows 桌面应用，另开一轮设计。
