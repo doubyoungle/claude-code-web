@@ -1,4 +1,5 @@
 import type { Content, Link, Parent, Root } from "mdast";
+import type { Handle } from "mdast-util-from-markdown";
 import type { Element as HastElement, Root as HastRoot, RootContent as HastContent } from "hast";
 import { defaultUrlTransform, type Options as ReactMarkdownOptions } from "react-markdown";
 import type RehypeKatex from "rehype-katex";
@@ -695,7 +696,9 @@ const remarkCurrencySafeMath: Plugin = function () {
 // normalized to file URLs here, before rehype and the protocol filter.
 export function normalizeMarkdownFileLink(url: string): string | null {
   if (!url) return null;
-  const decoded = url.replace(/%5c/gi, "\\").replace(/%2f/gi, "/");
+  // A hash immediately following a native separator begins a filename.
+  // Leave trailing #L... and #page=... fragments available to file-links.
+  const decoded = url.replace(/%5c/gi, "\\").replace(/%2f/gi, "/").replace(/\\#/g, "\\%23");
   const drive = /^\/?([A-Za-z]):[\\/](.*)$/.exec(decoded);
   if (drive) {
     const rest = drive[2].replace(/\\/g, "/");
@@ -703,25 +706,35 @@ export function normalizeMarkdownFileLink(url: string): string | null {
   }
   if (decoded.startsWith("\\\\")) {
     const rest = decoded.slice(2).replace(/\\/g, "/");
-    if (rest) return `file://${rest}`;
+    // Keep the host in the pathname. URL authorities fold case, turn Unicode
+    // into punycode, and drop "localhost" entirely, changing the UNC target.
+    if (rest) return `file:////${rest}`;
   }
   return null;
 }
 
-// Rewrite Markdown link, definition and image destinations, before rehype and
-// URL filtering (#1355, #2159).
-function remarkWindowsFileLinks() {
-  return (tree: Root): void => {
-    const walk = (node: Root | Content): void => {
-      if (node.type === "link" || node.type === "definition" || node.type === "image") {
-        const normalized = normalizeMarkdownFileLink(node.url);
-        if (normalized) node.url = normalized;
-      }
-      if ("children" in node) node.children.forEach(walk);
-    };
-    walk(tree);
-  };
-}
+// CommonMark decodes \\ to \ and \_ to _ before a remark tree visitor can
+// see the path. Recover the exact destination token only for native Windows
+// paths. Keep Markdown decoding for escaped UNC (four leading backslashes),
+// ordinary URLs, and relative or POSIX links.
+const windowsDestination: Handle = function (token) {
+  const decoded = this.resume();
+  const node = this.stack.at(-1);
+  if (node?.type !== "link" && node?.type !== "image" && node?.type !== "definition") return;
+  const raw = this.sliceSerialize(token);
+  const native = /^\/?[a-z]:\\/i.test(raw) || /^\\\\[^\\]/.test(raw);
+  node.url = normalizeMarkdownFileLink(native ? raw : decoded) ?? decoded;
+};
+
+const remarkWindowsFileLinks: Plugin = function () {
+  const data = this.data();
+  (data.fromMarkdownExtensions ??= []).push({
+    exit: {
+      resourceDestinationString: windowsDestination,
+      definitionDestinationString: windowsDestination,
+    },
+  });
+};
 
 // No front matter: a chat message is not a file, and a reply opening with a
 // `---` line shows a rule over the rest, as Claude Code's terminal UI does. Parsing front matter

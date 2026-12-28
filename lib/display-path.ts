@@ -19,9 +19,9 @@ export function shortenPath(path: string): string {
  * Only a whole leading folder counts, so `/repo-other/x` is not inside `/repo`.
  */
 export function displayPathWithin(path: string, root: string): string {
-  const base = root.replace(/[/\\]+$/, "");
-  if (!base) return shortenPath(path);
   const windows = isWindowsStylePath(path) || isWindowsStylePath(root);
+  const base = root.replace(windows ? /[/\\]+$/ : /\/+$/, "");
+  if (!base) return shortenPath(path);
   const comparable = (value: string) => (windows ? value.replace(/\\/g, "/").toLowerCase() : value);
   const normalizedPath = comparable(path);
   const normalizedBase = comparable(base);

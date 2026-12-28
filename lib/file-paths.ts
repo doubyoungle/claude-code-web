@@ -62,7 +62,8 @@ export function getRelativeFilePath(filePath: string, cwd?: string): string {
   const normalizedFile = normalizeFilePathSlashes(filePath);
   const normalizedCwd = normalizeFilePathSlashes(cwd).replace(/\/$/, "");
   const fileKey = filePathKey(normalizedFile);
-  const cwdKey = filePathKey(normalizedCwd);
+  // Keep the separator until the drive syntax has been recognized (C:/ vs C:).
+  const cwdKey = filePathKey(cwd).replace(/\/$/, "");
   if (fileKey.startsWith(cwdKey + "/")) {
     return normalizedFile.slice(normalizedCwd.length + 1);
   }

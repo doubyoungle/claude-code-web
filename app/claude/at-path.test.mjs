@@ -37,3 +37,28 @@ test("@ parsing recognizes Windows home, dot and backslash relative paths", {
   const forward = parseAtPath(cwd, "src/");
   assert.equal(forward.directory, path.resolve(cwd, "src"));
 });
+
+const { extractAtQuery, buildClaudeMention } = await jiti.import("../../lib/file-fuzzy.ts");
+
+test("POSIX quoted mentions round-trip embedded quotes and literal backslashes", () => {
+  const file = 'a "quoted"\\end';
+  const input = 'see @' + JSON.stringify(file).slice(0, -1);
+  assert.deepEqual(extractAtQuery(input, false), { start: 4, query: file, quoted: true });
+  assert.equal(extractAtQuery(input + '"', false), null);
+  assert.equal(buildClaudeMention(file, { windows: false }).text, '@' + JSON.stringify(file) + " ");
+  const dir = buildClaudeMention(file, { windows: false, folder: true });
+  assert.equal(extractAtQuery(dir.text.slice(0, dir.cursorOffset), false).query, file + "/");
+  assert.equal(buildClaudeMention("tail\\", { windows: false }).text, "@tail\\ ");
+  assert.equal(buildClaudeMention("tail\\", { windows: false, folder: true }).text, "@tail\\/");
+});
+
+test("Windows mentions preserve single backslashes and one-shot folders close", () => {
+  const folder = "C:\\my folder\\";
+  const quoted = '@"' + folder + '"';
+  assert.equal(extractAtQuery(quoted, true), null);
+  assert.equal(extractAtQuery(quoted.slice(0, -1), true).query, folder);
+  assert.deepEqual(buildClaudeMention(folder, { windows: true }), { text: quoted, cursorOffset: quoted.length - 1 });
+  assert.deepEqual(buildClaudeMention(folder, { windows: true, close: true }), {
+    text: quoted + " ", cursorOffset: quoted.length + 1,
+  });
+});

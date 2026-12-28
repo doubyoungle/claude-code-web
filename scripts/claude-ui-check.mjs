@@ -70,7 +70,8 @@ try {
         { delta: "## Streamed Context", commandOutput: true, commandName: "context" },
         { delta: "回复" },
         { delta: "成功" },
-        { delta: dsmlLeak },
+        { delta: dsmlLeak.slice(0, 23) },
+        { delta: dsmlLeak.slice(23) },
         { done: true, id },
       ];
       return route.fulfill({
@@ -162,6 +163,16 @@ try {
       },
     });
   });
+  async function checkOriginal(expected) {
+    const summary = page.getByText("查看模型原文", { exact: true }).last();
+    const details = summary.locator("..");
+    await summary.click();
+    assert.equal(await details.locator("pre").textContent(), expected);
+    await details.getByRole("button", { name: "复制原文" }).click();
+    assert.equal(await page.evaluate(() => window.lastCopied), expected);
+    await summary.click();
+  }
+  await checkOriginal(dsmlLeak);
   await longSummary.hover();
   await longSummary.locator('xpath=ancestor::*[@data-message-role="assistant"]').getByRole("button").click();
   assert.equal(await page.evaluate(() => window.lastCopied), long);
@@ -175,8 +186,10 @@ try {
   await page.getByText("Updated", { exact: true }).waitFor();
   await page.locator("textarea").fill("继续");
   await page.locator("textarea").press("Enter");
-  await page.getByText("回复成功").waitFor();
+  await page.getByText("回复成功", { exact: true }).waitFor();
   assert.equal((await page.locator(".chat-transcript").innerText()).includes("<｜DSML｜"), false);
+  await checkOriginal("回复成功" + dsmlLeak);
+  console.log("History and split DSML deltas keep readable notices and literal original copies");
   await page.getByRole("heading", { name: "Streamed Context", exact: true }).first().waitFor();
   const errorText = page.getByText(literal, { exact: true }).first();
   await errorText.waitFor();

@@ -30,3 +30,12 @@ test("projectNameOf returns the basename for Windows and POSIX project roots", (
   assert.equal(projectNameOf("/Users/alice/work/my-project"), "my-project");
   assert.equal(projectNameOf("\\\\server\\share\\project"), "project");
 });
+
+test("POSIX project names retain literal backslashes including at the end", () => {
+  assert.equal(projectNameOf("/tmp/a\\b"), "a\\b");
+  assert.equal(projectNameOf("/tmp/a\\/"), "a\\");
+  assert.equal(projectNameOf("/"), "/");
+  assert.equal(projectNameOf("C:\\"), "C:");
+  assert.equal(displayPathWithin("/tmp/a\\b/note", "/tmp/a\\b"), "./note");
+  assert.equal(displayPathWithin("/tmp/a\\/note", "/tmp/a\\"), "./note");
+});

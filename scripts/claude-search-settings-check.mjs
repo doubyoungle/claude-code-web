@@ -317,7 +317,7 @@ try {
   await modelInput.fill("opus");
   const allowRules = dialog.getByLabel("允许规则", { exact: true });
   await allowRules.focus();
-  await allowRules.press("Control+A");
+  await allowRules.selectText();
   await allowRules.press("Backspace");
   await allowRules.pressSequentially("Read");
   await allowRules.press("Enter");

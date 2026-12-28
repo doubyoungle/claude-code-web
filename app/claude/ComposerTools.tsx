@@ -14,6 +14,7 @@ import {
 import { replaceTextareaRange } from "@/lib/composer-textarea";
 import {
   AT_RESULT_LIMIT,
+  buildClaudeMention,
   buildEntriesFromFiles,
   extractAtQuery,
   filterFileEntries,
@@ -189,10 +190,10 @@ export function useMentions(
   const [index, setIndex] = useState<Index | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const caret = selection?.value === draft ? selection : { start: draft.length, end: draft.length };
-  const token =
-    !disabled && cwd && caret.start === caret.end ? extractAtQuery(draft.slice(0, caret.start)) : null;
-  const query = token?.query ?? "";
   const windowsCwd = isWindowsProjectPath(cwd);
+  const token =
+    !disabled && cwd && caret.start === caret.end ? extractAtQuery(draft.slice(0, caret.start), windowsCwd) : null;
+  const query = token?.query ?? "";
   const indexQuery = windowsCwd ? query.replace(/\\/g, "/") : query;
   const browsing = isOutsideCwdPathQuery(query, windowsCwd);
   const active = !!token && isAbsoluteProjectPath(cwd);
@@ -260,22 +261,19 @@ export function useMentions(
     const el = input.current;
     if (el) setSelection({ value: el.value, start: el.selectionStart, end: el.selectionEnd });
   }
-  function insert(path: string, folder = false, closeMention = !folder) {
+  function insert(path: string, folder?: boolean, closeMention?: boolean) {
     const el = input.current;
     if (!el || disabled || !path) return;
     const start = token?.start ?? el.selectionStart;
     const end = el.selectionEnd + (token?.quoted && draft[el.selectionEnd] === '"' ? 1 : 0);
     const prefix = start && !/\s/.test(draft[start - 1]) ? " " : "";
-    const hasTrailing = path.endsWith("/") || (windowsCwd && path.endsWith("\\"));
-    const name = path + (folder && !hasTrailing ? "/" : "");
-    const quoted = !!token?.quoted || /\s/.test(name);
-    const text = quoted ? `"${name}"` : name;
-    const mention = prefix + "@" + text + (closeMention ? " " : "");
-    const cursor = closeMention ? mention.length : mention.length - (folder && quoted ? 1 : 0);
-    replaceTextareaRange(el, start, end, mention, cursor);
+    const { text, cursorOffset } = buildClaudeMention(path, {
+      windows: windowsCwd, folder, close: closeMention, quoted: token?.quoted,
+    });
+    replaceTextareaRange(el, start, end, prefix + text, prefix.length + cursorOffset);
     setDraft(el.value);
     onSelect();
-    if (closeMention) close();
+    if (text.endsWith(" ")) close();
   }
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (
@@ -349,7 +347,7 @@ export function useMentions(
     menu,
     onKeyDown,
     onSelect,
-    insert: (path: string) => insert(path, path.endsWith("/") || path.endsWith("\\")),
-    insertMention: (path: string) => insert(path, path.endsWith("/") || path.endsWith("\\"), true),
+    insert: (path: string) => insert(path),
+    insertMention: (path: string) => insert(path, undefined, true),
   };
 }

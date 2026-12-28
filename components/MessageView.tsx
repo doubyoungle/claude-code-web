@@ -55,7 +55,7 @@ function textOf(message: AgentMessage): string {
   if (message.role === "assistant") {
     return ((message as AssistantMessage).content ?? [])
       .filter((block): block is TextContent => block.type === "text")
-      .map((block) => sanitizeAssistantText(block.text))
+      .map((block) => block.text)
       .join("\n");
   }
   return "";
@@ -96,14 +96,14 @@ function SafeMarkdown({
   );
 }
 
-function MessageCopyButton({ text, visible }: { text: string; visible: boolean }) {
+function MessageCopyButton({ text, visible, label }: { text: string; visible: boolean; label?: string }) {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   return (
     <button
       type="button"
-      title={t("i18n.copyMessage")}
-      aria-label={t("i18n.copyMessage")}
+      title={label ?? t("i18n.copyMessage")}
+      aria-label={label ?? t("i18n.copyMessage")}
       onClick={() =>
         void copyText(text).then(
           () => {
@@ -158,7 +158,7 @@ function MessageCopyButton({ text, visible }: { text: string; visible: boolean }
           <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
         </svg>
       )}
-      <span className="message-action-label">{copied ? t("i18n.copied") : t("i18n.copy")}</span>
+      <span className="message-action-label">{copied ? t("i18n.copied") : label ?? t("i18n.copy")}</span>
     </button>
   );
 }
@@ -166,6 +166,23 @@ function MessageCopyButton({ text, visible }: { text: string; visible: boolean }
 export type ConversationMessage =
   | AgentMessage
   | { role: "assistant"; content: Partial<TextContent>[]; model?: string; provider?: string };
+
+function OriginalResponse({ original }: { original: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details style={{ color: "var(--text-dim)", fontSize: 12 }} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary style={{ cursor: "pointer" }}>查看模型原文</summary>
+      {open && (
+        <>
+          <MessageCopyButton text={original} label="复制原文" visible />
+          <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: "40vh", overflow: "auto" }}>
+            {original}
+          </pre>
+        </>
+      )}
+    </details>
+  );
+}
 
 export const MessageView = memo(function MessageView({
   message,
@@ -183,7 +200,11 @@ export const MessageView = memo(function MessageView({
   onOpenFile?: (filePath: string, target?: FileLinkTarget) => void;
 }) {
   const [hovered, setHovered] = useState(false);
-  const raw = textOf(message);
+  const original = textOf(message);
+  const raw = useMemo(
+    () => message.role === "assistant" && assistantBody == null ? sanitizeAssistantText(original) : original,
+    [message.role, assistantBody, original],
+  );
   const text = stripAnsi(raw);
   if (!text) return null;
   if (message.role === "user") {
@@ -250,6 +271,7 @@ export const MessageView = memo(function MessageView({
       {assistantBody ?? (
         <SafeMarkdown text={text} isStreaming={isStreaming} cwd={cwd} onOpenFile={onOpenFile} />
       )}
+      {raw !== original && <OriginalResponse original={original} />}
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4 }}>
         {!isStreaming && <MessageCopyButton text={raw} visible={hovered} />}
       </div>

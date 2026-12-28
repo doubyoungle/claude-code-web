@@ -48,12 +48,17 @@ export interface PathListingResponse {
  * emails like foo@bar never trigger. Supports the in-progress quoted form
  * @"my dir/fi so drill-down into space-containing paths keeps working.
  */
-export function extractAtQuery(textBeforeCursor: string): AtQueryMatch | null {
-  const quoted = /(?:^|\s)@"([^"\n]*)$/.exec(textBeforeCursor);
+export function extractAtQuery(textBeforeCursor: string, windows = false): AtQueryMatch | null {
+  // In Windows paths a trailing backslash is a separator, even before the
+  // closing quote. In POSIX paths escaped quotes belong to the filename.
+  const quoted = (windows
+    ? /(?:^|\s)@"([^"\n]*)$/
+    : /(?:^|\s)@"((?:[^"\\\n]|\\[^\n]|\\$)*)$/
+  ).exec(textBeforeCursor);
   if (quoted) {
     return {
       start: textBeforeCursor.length - (quoted[1].length + 2),
-      query: quoted[1],
+      query: windows ? quoted[1] : quoted[1].replace(/\\(["\\])/g, "$1"),
       quoted: true,
     };
   }
@@ -244,6 +249,22 @@ export interface AtInsertion {
   text: string;
   /** Caret position relative to the start of `text` after insertion */
   cursorOffset: number;
+}
+
+/** Keep the @ for Claude Code. Menu rows supply the actual file type, while
+ * the explorer marks directories with a trailing separator. */
+export function buildClaudeMention(
+  path: string,
+  options: { windows: boolean; folder?: boolean; close?: boolean; quoted?: boolean },
+): AtInsertion {
+  const trailing = path.endsWith("/") || (options.windows && path.endsWith("\\"));
+  const folder = options.folder ?? trailing;
+  const close = options.close ?? !folder;
+  const name = folder && !trailing ? path + "/" : path;
+  const quoted = options.quoted || /[\s"]/.test(name);
+  const escaped = options.windows ? name : name.replace(/["\\]/g, "\\$&");
+  const text = "@" + (quoted ? '"' + escaped + '"' : name) + (close ? " " : "");
+  return { text, cursorOffset: text.length - (!close && quoted ? 1 : 0) };
 }
 
 /**

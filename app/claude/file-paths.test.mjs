@@ -41,3 +41,10 @@ test("Windows file tabs treat casing and separators as one file", () => {
   assert.equal(tabs.movedFilePath("/Repo/src/App.tsx", "/repo/src", "/new"), null);
   assert.deepEqual(tabs.dropDeletedFileTabs([{ id: idA, filePath: pathA }], "c:/repo/src/app.tsx"), []);
 });
+
+test("Windows drive roots retain their case-insensitive key after trimming the separator", () => {
+  for (const cwd of ["C:/", "C:\\", "c:/"]) {
+    assert.equal(paths.getRelativeFilePath("C:/Folder/Test.txt", cwd), "Folder/Test.txt");
+    assert.equal(paths.getRelativeFilePath("D:/Folder/Test.txt", cwd), "D:/Folder/Test.txt");
+  }
+});

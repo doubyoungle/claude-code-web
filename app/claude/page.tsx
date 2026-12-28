@@ -12,7 +12,7 @@ import {
   useState,
   type CSSProperties,
 } from "react";
-import { Panels } from "./Panels";
+import { Panels, type FileRequest } from "./Panels";
 import { ComposerTools, useMentions } from "./ComposerTools";
 import { SessionActions, type SessionUiAction } from "./SessionActions";
 import { Runtime, useRuntime, availableLevels } from "./Runtime";
@@ -74,7 +74,6 @@ import { useTheme } from "@/hooks/useTheme";
 import { useViewportHeight } from "@/hooks/useViewportHeight";
 import { copyText } from "@/lib/clipboard";
 import { resumeCommand } from "@/lib/shell-words";
-import { sanitizeAssistantText } from "@/lib/model-output.mjs";
 import styles from "./page.module.css";
 
 type Session = { sessionId: string; summary: string; cwd: string; lastModified: number };
@@ -124,7 +123,7 @@ function asPiMessage(message: Message): AgentMessage {
           provider: "anthropic",
           content: tool
             ? [{ type: "toolCall", toolCallId: tool.id, toolName: tool.name, input: tool.input }]
-            : [{ type: "text", text: sanitizeAssistantText(text) }],
+            : [{ type: "text", text }],
         };
   cachedRows.set(message, row);
   return row;
@@ -260,16 +259,18 @@ function Workspace() {
   const [id, setId] = useState("");
   const [baseMessages, setMessages] = useState<Message[]>([]);
   const [activePanel, setActivePanel] = useState<PanelTab | null>(null);
-  const [fileRequest, setFileRequest] = useState<{
-    seq: number;
-    path: string;
-    target?: FileLinkTarget;
-  } | null>(null);
-  const fileRequestSeq = useRef(0);
+  const [fileRequest, setFileRequest] = useState<FileRequest | null>(null);
+  // Project validation can outlive the originating click. Discard it before
+  // another project's file panel mounts, even if the user later returns.
+  if (fileRequest && (fileRequest.cwd !== cwd || fileRequest.sessionId !== id || activePanel !== "files")) {
+    setFileRequest(null);
+  }
   const openChatFile = useCallback((path: string, target?: FileLinkTarget) => {
-    fileRequestSeq.current += 1;
     setActivePanel("files");
-    setFileRequest({ seq: fileRequestSeq.current, path, target });
+    setFileRequest({ cwd, sessionId: id, path, target });
+  }, [cwd, id]);
+  const onFileHandled = useCallback((request: FileRequest) => {
+    setFileRequest((pending) => pending === request ? null : pending);
   }, []);
   const [refreshKey, setRefreshKey] = useState(0);
   const [model, setModel] = useState("");
@@ -1879,6 +1880,7 @@ function Workspace() {
         onChange={setActivePanel}
         refreshKey={refreshKey}
         fileRequest={fileRequest}
+        onFileHandled={onFileHandled}
         onMention={(path) => {
           if (mobile) setActivePanel(null);
           mentions.insertMention(path);

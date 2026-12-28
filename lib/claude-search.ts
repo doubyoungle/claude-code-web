@@ -85,9 +85,9 @@ function inputText(value: unknown): string {
 export function extractClaudeSearchUnits(messages: readonly unknown[]): SearchUnit[] {
   const units: SearchUnit[] = [];
   let totalChars = 0;
-  const add = (kind: SearchUnit["kind"], raw: string, uuid?: string, toolUseId?: string) => {
+  const add = (kind: SearchUnit["kind"], raw: string, uuid?: string, toolUseId?: string, literal = false) => {
     if (units.length >= MAX_UNITS_PER_SESSION || totalChars >= MAX_TOTAL_CHARS_PER_SESSION) return;
-    if (kind === "assistant") raw = sanitizeAssistantText(raw);
+    if (kind === "assistant" && !literal) raw = sanitizeAssistantText(raw);
     if (kind !== "user" && raw.includes("<system-reminder>"))
       raw = stripTaskNotifications(raw, undefined, false, true);
     let text = cleanText(raw).slice(0, MAX_CHARS_PER_UNIT);
@@ -108,7 +108,7 @@ export function extractClaudeSearchUnits(messages: readonly unknown[]): SearchUn
     const row = item as {
       type?: unknown;
       uuid?: unknown;
-      message?: { content?: unknown; literalInput?: boolean };
+      message?: { content?: unknown; literalInput?: boolean; commandOutput?: boolean };
     };
     const uuid = typeof row.uuid === "string" ? row.uuid : undefined;
     const content =
@@ -130,7 +130,7 @@ export function extractClaudeSearchUnits(messages: readonly unknown[]): SearchUn
         }
       }
     } else if (row.type === "assistant" && typeof content === "string") {
-      add("assistant", content, uuid);
+      add("assistant", content, uuid, undefined, row.message?.commandOutput);
     } else if (row.type === "assistant" && Array.isArray(content)) {
       for (const part of content) {
         if (!part || typeof part !== "object") continue;
@@ -141,7 +141,7 @@ export function extractClaudeSearchUnits(messages: readonly unknown[]): SearchUn
           name?: unknown;
           input?: unknown;
         };
-        if (block.type === "text" && typeof block.text === "string") add("assistant", block.text, uuid);
+        if (block.type === "text" && typeof block.text === "string") add("assistant", block.text, uuid, undefined, row.message?.commandOutput);
         else if (block.type === "tool_use") {
           const name = typeof block.name === "string" ? block.name : "tool";
           const input = inputText(block.input);
@@ -223,7 +223,7 @@ async function sessionUnits(
   terms: string[],
 ) {
   const key = JSON.stringify([
-    "local-command-v5",
+    "local-command-v6-dsml",
     sessionId,
     cwd,
     lastModified,

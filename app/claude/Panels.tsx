@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { FileExplorer, type FileExplorerHandle, type FileExplorerToast } from "@/components/FileExplorer";
 import { SidebarToast } from "@/components/SidebarToast";
 import {
@@ -48,6 +48,12 @@ const TerminalPanel = dynamic(() => import("@/components/TerminalPanel").then((m
 });
 
 export type PanelTab = "files" | "git" | "terminal";
+export interface FileRequest {
+  cwd: string;
+  sessionId: string;
+  path: string;
+  target?: FileLinkTarget;
+}
 interface Props {
   cwd: string;
   sessionId: string;
@@ -55,7 +61,8 @@ interface Props {
   onChange: (tab: PanelTab | null) => void;
   onMention: (path: string) => void;
   refreshKey?: number;
-  fileRequest?: { seq: number; path: string; target?: FileLinkTarget } | null;
+  fileRequest: FileRequest | null;
+  onFileHandled: (request: FileRequest) => void;
 }
 const maxWidth = () =>
   window.innerWidth - (document.querySelector(".session-sidebar")?.clientWidth || 0) - 360;
@@ -204,9 +211,9 @@ function Project(props: Props) {
   );
 }
 
-function Files({ active, cwd, onChange, onMention, refreshKey = 0, fileRequest }: Props) {
+function Files({ active, cwd, onChange, onMention, refreshKey = 0, fileRequest, onFileHandled }: Props) {
   const explorer = useRef<FileExplorerHandle>(null);
-  const fileRequestSeen = useRef(0);
+  const fileRequestSeen = useRef<FileRequest | null>(null);
   const mobile = useIsMobile();
   const [search, setSearch] = useState(false);
   const [hidden, setHidden] = useState(false);
@@ -235,7 +242,7 @@ function Files({ active, cwd, onChange, onMention, refreshKey = 0, fileRequest }
     }
   }, [viewing, git]);
   useEffect(() => setKept((prev) => updateKeptFileTabIds(prev, tabs, current ?? null)), [tabs, current]);
-  function open(filePath: string, label: string, opts?: { modeHint?: "diff"; target?: FileLinkTarget }) {
+  const open = useCallback((filePath: string, label: string, opts?: { modeHint?: "diff"; target?: FileLinkTarget }) => {
     filePath = normalizeFilePathSlashes(filePath);
     const tabId = fileTabId(filePath);
     setTabs((prev) =>
@@ -243,27 +250,17 @@ function Files({ active, cwd, onChange, onMention, refreshKey = 0, fileRequest }
     );
     setSelected(tabId);
     if (mobile) setFolded(true);
-  }
+  }, [mobile]);
   function mention(path: string, dir: boolean) {
     onMention(dir && !path.endsWith("/") ? path + "/" : path);
     if (window.innerWidth < 960) onChange(null);
   }
   useEffect(() => {
-    if (!fileRequest || !viewing || fileRequest.seq === fileRequestSeen.current) return;
-    fileRequestSeen.current = fileRequest.seq;
-    const filePath = normalizeFilePathSlashes(fileRequest.path);
-    const tabId = fileTabId(filePath);
-    setTabs((prev) =>
-      openFileTab(prev, {
-        tabId,
-        filePath,
-        fileName: nameOf(filePath),
-        ...fileRequest.target,
-      }),
-    );
-    setSelected(tabId);
-    if (mobile) setFolded(true);
-  }, [fileRequest, viewing, mobile]);
+    if (!fileRequest || !viewing || fileRequest === fileRequestSeen.current) return;
+    fileRequestSeen.current = fileRequest;
+    open(fileRequest.path, nameOf(fileRequest.path), { target: fileRequest.target });
+    onFileHandled(fileRequest);
+  }, [fileRequest, viewing, open, onFileHandled]);
   return (
     <section className={styles.area} hidden={!viewing}>
       <div className={styles.tools}>

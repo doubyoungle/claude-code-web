@@ -21,6 +21,7 @@
  * sections, the running families on top (recentSectionOf(), pushRecentRows()).
  */
 
+import { getFileName } from "./file-paths";
 import { getSessionFamily, listSessionFamilies, type SessionFamily } from "./session-family";
 import {
   storedProjectName,
@@ -312,11 +313,7 @@ export function isFamilyPinned(
 
 /** Last path segment of a project root, for "/" and "\\" paths alike. */
 export function projectNameOf(root: string): string {
-  const trimmed = root.replace(/[\\/]+$/, "");
-  // "/" (or "\\", "//") is a filesystem root: show it as is.
-  if (!trimmed) return root.charAt(0);
-  const separator = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
-  return trimmed.slice(separator + 1);
+  return getFileName(root) || root.charAt(0);
 }
 
 /** Explicit choice wins; by default the current and pinned projects are open. */

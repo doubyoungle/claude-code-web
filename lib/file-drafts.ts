@@ -227,7 +227,7 @@ export function prepareDraftDeletion(matches: (path: string) => boolean): () => 
 
 export function useRecoveryPaths(cwd: string): string[] {
   const paths = useSyncExternalStore(subscribe, () => recoverable, () => recoverable);
-  const prefix = filePathKey(normalizeFilePathSlashes(cwd).replace(/\/$/, "")) + "/";
+  const prefix = filePathKey(cwd).replace(/\/$/, "") + "/";
   return paths.filter((path) => filePathKey(path).startsWith(prefix));
 }
 

@@ -19,7 +19,13 @@ writeFileSync(
 );
 
 const id = "11111111-1111-4111-8111-111111111111";
+const otherId = "22222222-2222-4222-8222-222222222222";
 const windows = process.platform === "win32";
+const other = realpathSync(mkdtempSync(join(tmpdir(), windows ? "claude-other-" : "claude-other\\literal-")));
+process.once("exit", () => rmSync(other, { recursive: true, force: true, maxRetries: 3 }));
+writeFileSync(join(other, "other.txt"), "other project\n");
+const quotedFile = 'literal "quote"\\tail.txt';
+if (!windows) writeFileSync(join(cwd, quotedFile), "literal name\n");
 const spacedPath = join(cwd, "my file.txt");
 const history = [
   { role: "user", text: "看看这些文件" },
@@ -66,7 +72,10 @@ try {
   await page.route(/\/api\/claude(?:\?.*)?$/, (route) => {
     const request = route.request();
     const url = new URL(request.url());
-    if (url.searchParams.has("id")) return route.fulfill({ json: { messages: history } });
+    if (url.searchParams.has("id")) {
+      const messages = url.searchParams.get("id") === otherId ? [{ role: "user", text: "第二项目消息" }] : history;
+      return route.fulfill({ json: { messages } });
+    }
     if (request.method() === "POST")
       return route.fulfill({
         contentType: "application/x-ndjson",
@@ -76,7 +85,10 @@ try {
       json: {
         version: "2.1.358",
         defaultCwd: cwd,
-        sessions: [{ sessionId: id, summary: "链接测试会话", cwd, lastModified: Date.now() }],
+        sessions: [
+          { sessionId: id, summary: "链接测试会话", cwd, lastModified: Date.now() },
+          { sessionId: otherId, summary: "第二项目会话", cwd: other, lastModified: Date.now() - 10000 },
+        ],
         models: ["sonnet", "opus"],
         defaultModel: "sonnet",
         defaultEffort: "high",
@@ -88,16 +100,33 @@ try {
 
   await page.goto("http://127.0.0.1:30142/claude", { timeout: 90000 });
   await page.locator('[aria-label="同步在线"]').waitFor();
-  const groupName = await page.locator(".session-tree-group-name").first().textContent();
-  assert.equal(groupName, basename(cwd));
-  assert.equal(groupName.includes(cwd), false);
+  for (const project of [cwd, other]) {
+    const group = page.locator(".session-tree-group-name").filter({ hasText: basename(project) });
+    assert.equal(await group.textContent(), basename(project));
+  }
   await page.locator(".session-tree-main").filter({ hasText: "链接测试会话" }).click();
   await page.getByText("看看这些文件").waitFor();
   await page.getByRole("link", { name: "相对链接" }).waitFor();
 
+  const panel = page.locator("#file-panel");
+  // Hold the panel's directory validation until the user has changed projects.
+  const validation = Promise.withResolvers();
+  await page.route("**/api/cwd/validate", (route) => validation.resolve(route), { times: 1 });
+  const pending = page.waitForRequest("**/api/cwd/validate");
+  await page.getByRole("link", { name: "相对链接" }).click();
+  await pending;
+  await page.locator(".session-tree-main").filter({ hasText: "第二项目会话" }).click();
+  await page.getByText("第二项目消息", { exact: true }).first().waitFor();
+  await (await validation.promise).fulfill({ json: { success: true, cwd } });
+  await page.locator("main > header").getByRole("button", { name: "文件", exact: true }).click();
+  await panel.locator(".sidebar-files-scroll").getByText("other.txt", { exact: true }).waitFor();
+  assert.equal(await panel.getByText("note.txt", { exact: true }).count(), 0);
+  await switchProject("链接测试会话", "看看这些文件", "my file.txt");
+  assert.equal(await panel.getByText("chat link content", { exact: true }).count(), 0);
+  console.log("Switching projects cancels a file link awaiting directory validation");
+
   // Relative Markdown link opens the file inside the app viewer.
   await page.getByRole("link", { name: "相对链接" }).click();
-  const panel = page.locator("#file-panel");
   await panel.getByText("chat link content").first().waitFor();
   // Backslash Windows path (or native path) in Markdown also opens in the viewer.
   await page.getByRole("link", { name: "反斜杠链接" }).click();
@@ -131,7 +160,29 @@ try {
     const value = await input.inputValue();
     assert.equal(value, '@".\\my dir\\with space.txt" ');
     assert.equal(value.includes("\\\\"), false);
+  } else {
+    const input = page.getByLabel("消息", { exact: true });
+    await input.fill("@literal");
+    await page.getByRole("option").filter({ hasText: "literal" }).first().click();
+    assert.equal(await input.inputValue(), "@" + JSON.stringify(quotedFile) + " ");
+    await input.fill("");
   }
+  // A consumed click must not replay when the file panel remounts in B or back in A.
+  async function switchProject(summary, message, entry) {
+    await page.locator(".session-tree-main").filter({ hasText: summary }).click();
+    await page.getByText(message, { exact: true }).first().waitFor();
+    if (await panel.evaluate((el) => el.inert)) {
+      await page.locator("main > header").getByRole("button", { name: "文件", exact: true }).click();
+    }
+    await panel.locator(".sidebar-files-scroll").getByText(entry, { exact: true }).first().waitFor();
+    assert.equal(await panel.getByText("spaced file content", { exact: true }).count(), 0);
+  }
+  await switchProject("第二项目会话", "第二项目消息", "other.txt");
+  assert.equal(await panel.getByText("my file.txt", { exact: true }).count(), 0);
+  await switchProject("链接测试会话", "看看这些文件", "my file.txt");
+  await page.getByRole("link", { name: "相对链接" }).click();
+  await panel.getByText("chat link content").first().waitFor();
+  console.log("File link consumed once across A/B/A, new click still opens");
   assert.deepEqual(pageErrors, []);
   console.log("Chat file links, backslash Markdown, resume command, Windows @ paths and project names passed");
 } finally {

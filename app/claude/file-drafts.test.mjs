@@ -130,3 +130,17 @@ test("Windows case differences share one draft, recovery entry and dirty delete 
   drafts.endFileDraft("C:/Repo/CaseSite/PAGE.tsx");
   assert.equal(reopened("C:/Repo/CaseSite"), "");
 });
+
+test("a recovery draft remains visible from either spelling of its Windows drive root", () => {
+  const file = "C:/Folder/test.txt";
+  edit(file, "first");
+  const confirm = drafts.prepareDraftDeletion(p => p === file);
+  drafts.setFileDraftText(file, "keep");
+  assert.deepEqual(confirm(), [file]);
+  try {
+    for (const cwd of ["C:/", "C:\\", "c:/"]) assert.equal(reopened(cwd), "<textarea>keep</textarea>");
+    assert.equal(reopened("D:/"), "");
+  } finally {
+    drafts.endFileDraft(file);
+  }
+});
