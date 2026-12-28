@@ -84,6 +84,24 @@ npm run test:browser   # 需要本机 Chrome 与已启动的 dev server
 - `npm run test:browser`：7 个浏览器脚本全部通过（新增 `claude-batch2-check.mjs`，覆盖聊天本地/反斜杠链接、相对图片、续聊命令、Windows `@` 反斜杠路径与引号插入、项目分组名称；`claude-search-settings-check.mjs` 覆盖权限规则换行输入）
 - Windows CI job 仍为 typecheck + lint + 全量测试 + build；macOS/Ubuntu job 不变
 
+## 第三批修复记录（2026-12-28 傍晚）
+
+按审计报告 #15、#9、#10、#11 修复；每个问题单独提交：
+
+| 提交 | 编号 | 说明 |
+| --- | --- | --- |
+| `7f2c96f5` | #15 | **Windows 文件/Git 数据安全**：① Git 在 win32 使用 `:(literal,icase)` pathspec、大小写不敏感路径匹配，修复 `core.ignorecase` 下仅大小写重命名（磁盘 `foo.txt` / 索引 `Foo.txt`）diff 找不到的问题；② 新增 `filePathKey()` / `sameFilePath()` / `isFilePathWithin()`（仅 Windows 风格路径折叠大小写与分隔符，POSIX 保持大小写敏感），统一草稿、恢复、文件 tab id、脏确认、Git 变更 tree、相对路径显示；保存/覆盖时用 `existingEntryPath()` 保留磁盘现有文件名大小写，不再被请求路径改大小写；③ `unsafeWindowsName()` 增加 `<>"|?*` 与控制字符校验（400，不落盘），新增 `fileOperationMessage()/fileOperationStatus()` 清理 errno 中的服务器绝对路径（读写/管理/上传/GET 全部改用），Windows 只读目标覆盖/保存返回干净的 `File is read-only` / 403 且不修改原文件；④ 修掉 Windows 跳过的 `files/write-route` 文件夹链接替换测试（win32 用 junction）、`git diff` 取消测试（改为拦截 `execFile`，不再依赖 PATH shell 脚本）、fsmonitor 钩子测试（改为 Node 命令钩子） |
+| `ab709bb6` | #9 | **终端生命周期**：① `lib/terminal-manager.ts` 在 Windows 清理前用 PowerShell CIM 查询 shell 的存活子进程（排除 `conhost.exe` / `OpenConsole.exe`），有占用则保留并重新计时 120 秒；Linux/macOS 仍走原 `tpgid` 逻辑，替换 `terminalChecks` 单测；② `TerminalPanel` 通过 `terminalStartMode()` 区分恢复与重连：恢复的 tab 首次仍 GET 旧终端，重连（`reconnectKey > 0`）改为 POST `/api/terminal` 让服务端按原 id 复用或重建，修复 GET 404/missing 死循环；③ `terminal-tab-state` 增加 `terminalCwdKey()/terminalStorageKey()`，Panels 的 sessionStorage key、tab cwd、`nextTerminalNumber()` 比较统一规范化（Windows 大小写/斜杠，POSIX 不变）；浏览器检查补充“重连走 POST 不再 GET 404” |
+| `16d63b3b` | #10 | **`dontAsk` 下 MCP 审批**：`permissions.ts` 的 PreToolUse 在 `dontAsk` 遇到 `mcp__*` 直接放行给 CLI/`canUseTool`，不再调用 `ask()` 弹审批；未预先允许的调用仍由 `canUseTool` 立即 deny（`AskUserQuestion` 保持例外，继续询问）；其他权限模式仍弹 MCP 审批，均有单测 |
+| `a7c9cb6d` | #11 | **checkpoint restore 超时**：`checkpoint/route.ts` 的 preview/timeline 以及 restore 的指纹确认前预览阶段仍为 30 秒；指纹确认通过、真正 `rewindFiles()` 前切换到独立 5 分钟超时；`finally` 清计时器并释放 `registry.active` 会话锁；新增 `checkpoint/timeouts.ts` 可替换对象与短超时注入测试（验证 restore 不被 30 秒边界误杀、自身超时仍释放锁、确认前仍受短超时约束） |
+
+第三批本机验证（Windows，2026-12-28 傍晚）：
+
+- `npm run typecheck`、`npm run lint`、`npm run build`：通过
+- `npm test`：242 个测试，237 通过，0 失败，**5 跳过**（此前 12 个；本批修掉 `files/write-route` 链接替换、`git diff/cancellation` 5 阶段、`git diff` fsmonitor 钩子共 7 个 Windows 跳过项；剩余 5 个：`commands/catalog.test.mjs` 因 `which claude` 跳过 2 个、`route-boundaries.test.mjs` 别名守卫 1 个、`git diff` 尾随空格 1 个、`claude-cli-runner` 1 个，留第四批）
+- `npm run test:browser`：7 个浏览器脚本全部通过（含 `claude-workspace-check.mjs` 新增的真实终端重连 POST 回归）
+- 本批未重复发起真实模型调用；未修改真实 `~/.claude/settings.json` / `~/.claude-web/ui-state.json`；macOS 的 #16（大小写不敏感卷）与 #17（POSIX 反斜杠文件名）仍按约定留待 macOS 侧验证，未在本批改变 macOS 现有行为
+
 ## 范围说明
 
 - 当前范围是 Windows 上运行 Web 版（`npm run dev` / `npm start` + 浏览器访问）；仓库目前只有 `packaging/macos/` 桌面壳，Windows 桌面打包不在本次范围内。若后续需要 Windows 桌面应用，另开一轮设计。
