@@ -1,4 +1,6 @@
 "use client";
+
+import { foldSearchText, searchHighlightRanges } from "@/lib/search-text";
 import { appendDelta } from "./command-format.mjs";
 import { permissionModes, turnFields, type Tools, validMode, type Mode } from "./permission-mode";
 
@@ -147,15 +149,15 @@ const searchKindLabels: Record<SearchResult["kind"], string> = {
 };
 
 function highlightSearch(text: string, query: string) {
-  const terms = [...new Set(query.toLocaleLowerCase().split(/\s+/).filter(Boolean))].sort(
-    (a, b) => b.length - a.length,
-  );
-  if (!terms.length) return text;
-  const expression = new RegExp(
-    "(" + terms.map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")",
-    "gi",
-  );
-  return text.split(expression).map((part, index) => (index % 2 ? <mark key={index}>{part}</mark> : part));
+  const ranges = searchHighlightRanges(text, query);
+  if (!ranges.length) return text;
+  let from = 0;
+  const fragments = ranges.map(([start, end]) => {
+    const fragment = <span key={start}>{text.slice(from, start)}<mark>{text.slice(start, end)}</mark></span>;
+    from = end;
+    return fragment;
+  });
+  return [...fragments, text.slice(from)];
 }
 
 function TrustProject({ cwd, close }: { cwd: string; close: (accept: boolean) => void }) {
@@ -358,10 +360,16 @@ function Workspace() {
   const [pinned, setPinned] = useState<Set<string>>(() => new Set());
   const [archived, setArchived] = useState<Set<string>>(() => new Set());
   const [showArchived, setShowArchived] = useState(false);
-  const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
-  const [searchTruncated, setSearchTruncated] = useState(false);
-  const [searching, setSearching] = useState(false);
-  const [searchError, setSearchError] = useState("");
+  const searchQuery = search.trim();
+  const searchKey = JSON.stringify([searchQuery, showArchived]);
+  const [searchResponse, setSearchResponse] = useState<{
+    key: string; results: SearchResult[]; truncated: boolean; error?: string;
+  }>();
+  const currentSearch = searchResponse?.key === searchKey ? searchResponse : undefined;
+  const searchResults = currentSearch?.results ?? [];
+  const searchTruncated = currentSearch?.truncated ?? false;
+  const searching = searchQuery.length >= 2 && !currentSearch;
+  const searchError = currentSearch?.error ?? "";
   const [located, setLocated] = useState("");
   const [startRuntime, setStartRuntime] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -534,42 +542,32 @@ function Workspace() {
   }, [draft]);
 
   useEffect(() => {
-    const query = search.trim();
-    if (query.length < 2) {
-      setSearchResults([]);
-      setSearchTruncated(false);
-      setSearching(false);
-      setSearchError("");
-      return;
-    }
+    if (searchQuery.length < 2) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      setSearching(true);
-      setSearchError("");
-      const path = "/search?" + new URLSearchParams({ q: query, archived: showArchived ? "1" : "0" });
+      const path = "/search?" + new URLSearchParams({ q: searchQuery, archived: showArchived ? "1" : "0" });
       void request(path, { signal: controller.signal })
         .then((response) => response.json())
         .then((data: { matches?: SearchResult[]; truncated?: boolean }) => {
           if (controller.signal.aborted) return;
           const matches = Array.isArray(data.matches) ? data.matches : [];
-          setSearchResults(matches.slice(0, prefs.searchLimit));
-          setSearchTruncated(data.truncated === true || matches.length > prefs.searchLimit);
+          setSearchResponse({
+            key: searchKey,
+            results: matches.slice(0, prefs.searchLimit),
+            truncated: data.truncated === true || matches.length > prefs.searchLimit,
+          });
         })
         .catch((reason: Error) => {
-          if (controller.signal.aborted) return;
-          setSearchResults([]);
-          setSearchTruncated(false);
-          setSearchError(reason.message);
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setSearching(false);
+          if (!controller.signal.aborted) {
+            setSearchResponse({ key: searchKey, results: [], truncated: false, error: reason.message });
+          }
         });
     }, prefs.searchDelay);
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [search, showArchived, archived, refreshKey, prefs.searchDelay, prefs.searchLimit]);
+  }, [searchQuery, searchKey, showArchived, archived, refreshKey, prefs.searchDelay, prefs.searchLimit]);
 
   useEffect(() => {
     if (!located) return;
@@ -824,9 +822,9 @@ function Workspace() {
       for (const t of tasks)
         if (!t.ended && !sessions.some((s) => s.sessionId === t.id))
           sessions.unshift({ sessionId: t.id, cwd: t.cwd, summary: t.summary, lastModified: t.started });
-    const needle = search.trim().toLowerCase();
+    const needle = foldSearchText(searchQuery);
     for (const item of sessions) {
-      if (![item.cwd, item.summary, item.sessionId].join(" ").toLowerCase().includes(needle)) continue;
+      if (!foldSearchText([item.cwd, item.summary, item.sessionId].join(" ")).includes(needle)) continue;
       if (!groups.has(item.cwd)) groups.set(item.cwd, []);
       groups.get(item.cwd)!.push(item);
     }
@@ -837,7 +835,7 @@ function Workspace() {
           b.lastModified - a.lastModified,
       );
     return groups;
-  }, [archived, catalog, pinned, search, showArchived, tasks]);
+  }, [archived, catalog, pinned, searchQuery, showArchived, tasks]);
 
   async function changeUiState(action: SessionUiAction, key: string) {
     const response = await request("/ui-state", {

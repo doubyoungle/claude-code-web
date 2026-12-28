@@ -1,3 +1,4 @@
+import { foldSearchText, searchTerms } from "./search-text";
 import { commandHistory } from "./claude-history";
 import { userContent, sessionTitle, stripTaskNotifications } from "./claude-command.mjs";
 import { makeFilter, mayMatch, searchIndex } from "./claude-index";
@@ -171,7 +172,7 @@ function redactSecrets(text: string): string {
 function normalizedTerms(query: string): { raw: string; terms: string[] } | null {
   const raw = query.trim().replace(/\s+/g, " ");
   if (!raw || raw.length > MAX_QUERY_CHARS) return null;
-  const terms = [...new Set(raw.toLocaleLowerCase().split(" ").filter(Boolean))];
+  const terms = searchTerms(raw);
   return terms.length && terms.length <= MAX_QUERY_TERMS ? { raw, terms } : null;
 }
 
@@ -188,14 +189,14 @@ function occurrences(lower: string, term: string): number {
 }
 
 function score(text: string, terms: string[], rawQuery: string, weight: number): number | null {
-  const lower = text.toLocaleLowerCase();
+  const lower = foldSearchText(text);
   let total = 0;
   for (const term of terms) {
     const count = occurrences(lower, term);
     if (!count) return null;
     total += count;
   }
-  const phrase = rawQuery.toLocaleLowerCase();
+  const phrase = foldSearchText(rawQuery);
   const starts = lower.startsWith(phrase) ? 2 : lower.includes(phrase) ? 1 : 0;
   return weight + Math.min(total, 20) * 0.35 + starts;
 }
@@ -203,7 +204,7 @@ function score(text: string, terms: string[], rawQuery: string, weight: number):
 function snippet(text: string, terms: string[]): string {
   const clean = redactSecrets(text.replace(/\s+/g, " ").trim());
   if (clean.length <= SNIPPET_CORE_CHARS) return clean;
-  const lower = clean.toLocaleLowerCase();
+  const lower = foldSearchText(clean);
   const first = terms
     .map((term) => lower.indexOf(term))
     .filter((i) => i >= 0)
@@ -223,7 +224,7 @@ async function sessionUnits(
   terms: string[],
 ) {
   const key = JSON.stringify([
-    "local-command-v6-dsml",
+    "local-command-v7-search-fold",
     sessionId,
     cwd,
     lastModified,

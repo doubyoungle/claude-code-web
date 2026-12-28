@@ -86,6 +86,8 @@ let settingsView = {
   displayPath: "~/.claude/settings.json",
 };
 const searchRequests = [];
+const lateSearch = Promise.withResolvers();
+const releaseLateSearch = Promise.withResolvers();
 let settingsPost = null;
 
 function jsonResponse(route, body, status = 200) {
@@ -124,6 +126,10 @@ try {
     if (path.endsWith("/search")) {
       searchRequests.push(Object.fromEntries(url.searchParams));
       const query = (url.searchParams.get("q") ?? "").toLowerCase();
+      if (query === "needle-late") {
+        lateSearch.resolve();
+        await releaseLateSearch.promise;
+      }
       const archived = url.searchParams.get("archived") === "1";
       const matches =
         query.includes("needle") && !archived
@@ -261,6 +267,18 @@ try {
   assert.equal(await results.locator("button[data-search-result]").count(), 2);
   assert.equal(searchRequests.at(-1).q, "needle");
   assert.equal(searchRequests.at(-1).archived, "0");
+  await search.fill("query-with-no-results");
+  assert.equal(await results.locator("button[data-search-result]").count(), 0, "stale matches during debounce");
+  await search.press("Enter");
+  await results.getByText("无匹配", { exact: true }).waitFor();
+  await search.fill("needle-late");
+  await lateSearch.promise;
+  await search.fill("another-query-with-no-results");
+  await results.getByText("无匹配", { exact: true }).waitFor();
+  releaseLateSearch.resolve();
+  assert.equal(await results.locator("button[data-search-result]").count(), 0, "obsolete search response became visible");
+  await search.fill("needle");
+  await results.locator('button[data-search-result="tool"]').waitFor();
   assert.match(await results.innerText(), /用户/);
   assert.match(await results.innerText(), /工具/);
 

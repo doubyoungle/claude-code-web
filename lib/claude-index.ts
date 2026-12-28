@@ -1,3 +1,4 @@
+import { foldSearchText } from "./search-text";
 import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -6,7 +7,7 @@ import { mkdir, readFile, rename, writeFile, unlink } from "node:fs/promises";
 // Only persist membership filters, never a second copy of messages or tool results.
 // False positives are checked against the native transcript before displaying a hit.
 function grams(text: string, visit: (position: number) => boolean, mask: number) {
-  const s = text.toLocaleLowerCase();
+  const s = foldSearchText(text);
   for (let i = 0; i < s.length; i++) {
     let n = s.charCodeAt(i);
     for (let j = i; j < Math.min(i + 3, s.length); j++) {
