@@ -9,11 +9,15 @@ import { createJiti } from "jiti";
 test("session pin and archive metadata is atomic, validated and isolated from settings", async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "claude-ui-state-")));
   const previousHome = process.env.HOME;
+  const previousProfile = process.env.USERPROFILE;
   process.env.HOME = root;
+  process.env.USERPROFILE = root;
   globalThis.__claudeWebUiStateQueue = undefined;
   t.after(async () => {
     if (previousHome === undefined) delete process.env.HOME;
     else process.env.HOME = previousHome;
+    if (previousProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = previousProfile;
     globalThis.__claudeWebUiStateQueue = undefined;
     await rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   });

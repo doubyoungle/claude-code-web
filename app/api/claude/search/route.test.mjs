@@ -11,13 +11,18 @@ test("full-text search covers messages, tools, titles and project paths without 
   const config = join(root, ".claude");
   const cwd = join(root, "project-dir");
   await mkdir(cwd, { recursive: true });
-  const old = { HOME: process.env.HOME, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR };
+  const old = {
+    HOME: process.env.HOME,
+    USERPROFILE: process.env.USERPROFILE,
+    CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR,
+  };
   process.env.HOME = root;
+  process.env.USERPROFILE = root;
   process.env.CLAUDE_CONFIG_DIR = config;
   globalThis.__claudeWebUiStateQueue = undefined;
   globalThis.__claudeWebSearchCache = undefined;
   t.after(async () => {
-    for (const key of ["HOME", "CLAUDE_CONFIG_DIR"]) {
+    for (const key of ["HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR"]) {
       if (old[key] === undefined) delete process.env[key];
       else process.env[key] = old[key];
     }

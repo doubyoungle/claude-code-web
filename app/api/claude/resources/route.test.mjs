@@ -6,14 +6,18 @@ import assert from "node:assert/strict";
 import { createJiti } from "jiti";
 const home = await realpath(await mkdtemp(join(tmpdir(), "cc-resource-")));
 const old = process.env.HOME;
+const oldProfile = process.env.USERPROFILE;
 const config = process.env.CLAUDE_CONFIG_DIR;
 delete process.env.CLAUDE_CONFIG_DIR;
 process.env.HOME = home;
+process.env.USERPROFILE = home;
 after(async () => {
   if (config) process.env.CLAUDE_CONFIG_DIR = config;
   else delete process.env.CLAUDE_CONFIG_DIR;
   if (old) process.env.HOME = old;
   else delete process.env.HOME;
+  if (oldProfile) process.env.USERPROFILE = oldProfile;
+  else delete process.env.USERPROFILE;
   await rm(home, { recursive: true, force: true });
 });
 const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() } });

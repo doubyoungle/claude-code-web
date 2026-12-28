@@ -8,7 +8,11 @@ import { createJiti } from "jiti";
 
 const home = await mkdtemp(join(tmpdir(), "claude-settings-route-"));
 const previousHome = process.env.HOME;
+const previousProfile = process.env.USERPROFILE;
+const previousConfig = process.env.CLAUDE_CONFIG_DIR;
 process.env.HOME = home;
+process.env.USERPROFILE = home;
+delete process.env.CLAUDE_CONFIG_DIR;
 const file = join(home, ".claude", "settings.json");
 const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() }, interopDefault: true });
 const { GET, POST } = await jiti.import("./route.ts");
@@ -41,6 +45,10 @@ async function rawSettings() {
 test.after(async () => {
   if (previousHome === undefined) delete process.env.HOME;
   else process.env.HOME = previousHome;
+  if (previousProfile === undefined) delete process.env.USERPROFILE;
+  else process.env.USERPROFILE = previousProfile;
+  if (previousConfig === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+  else process.env.CLAUDE_CONFIG_DIR = previousConfig;
   await rm(home, { recursive: true, force: true });
 });
 test.beforeEach(async () => {

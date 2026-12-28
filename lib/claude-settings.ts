@@ -52,7 +52,7 @@ declare global {
 }
 
 function homeDirectory(): string {
-  return process.env.HOME?.trim() || process.env.USERPROFILE?.trim() || homedir();
+  return homedir();
 }
 
 export function claudeSettingsPath(): string {
