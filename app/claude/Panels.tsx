@@ -53,6 +53,7 @@ interface Props {
   onChange: (tab: PanelTab | null) => void;
   onMention: (path: string) => void;
   refreshKey?: number;
+  fileRequest?: { seq: number; path: string; target?: FileLinkTarget } | null;
 }
 const maxWidth = () =>
   window.innerWidth - (document.querySelector(".session-sidebar")?.clientWidth || 0) - 360;
@@ -201,8 +202,9 @@ function Project(props: Props) {
   );
 }
 
-function Files({ active, cwd, onChange, onMention, refreshKey = 0 }: Props) {
+function Files({ active, cwd, onChange, onMention, refreshKey = 0, fileRequest }: Props) {
   const explorer = useRef<FileExplorerHandle>(null);
+  const fileRequestSeen = useRef(0);
   const mobile = useIsMobile();
   const [search, setSearch] = useState(false);
   const [hidden, setHidden] = useState(false);
@@ -244,6 +246,22 @@ function Files({ active, cwd, onChange, onMention, refreshKey = 0 }: Props) {
     onMention(dir && !path.endsWith("/") ? path + "/" : path);
     if (window.innerWidth < 960) onChange(null);
   }
+  useEffect(() => {
+    if (!fileRequest || !viewing || fileRequest.seq === fileRequestSeen.current) return;
+    fileRequestSeen.current = fileRequest.seq;
+    const filePath = normalizeFilePathSlashes(fileRequest.path);
+    const tabId = "file:" + filePath;
+    setTabs((prev) =>
+      openFileTab(prev, {
+        tabId,
+        filePath,
+        fileName: nameOf(filePath),
+        ...fileRequest.target,
+      }),
+    );
+    setSelected(tabId);
+    if (mobile) setFolded(true);
+  }, [fileRequest, viewing, mobile]);
   return (
     <section className={styles.area} hidden={!viewing}>
       <div className={styles.tools}>

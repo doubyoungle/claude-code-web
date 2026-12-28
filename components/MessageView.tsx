@@ -16,6 +16,7 @@ import {
   type UnifiedDiffLine,
 } from "@/lib/patch";
 import type { AgentMessage, AssistantMessage, TextContent, UserMessage } from "@/lib/types";
+import type { FileLinkTarget } from "@/lib/file-links";
 
 const MAX_MARKDOWN_CHARS = 100_000;
 
@@ -64,11 +65,15 @@ function SafeMarkdown({
   className,
   isStreaming,
   keepLineBreaks,
+  cwd,
+  onOpenFile,
 }: {
   text: string;
   className?: string;
   isStreaming?: boolean;
   keepLineBreaks?: boolean;
+  cwd?: string;
+  onOpenFile?: (filePath: string, target?: FileLinkTarget) => void;
 }) {
   if (text.length > MAX_MARKDOWN_CHARS) {
     return (
@@ -78,7 +83,13 @@ function SafeMarkdown({
     );
   }
   return (
-    <MarkdownBody className={className} isStreaming={isStreaming} keepLineBreaks={keepLineBreaks}>
+    <MarkdownBody
+      className={className}
+      isStreaming={isStreaming}
+      keepLineBreaks={keepLineBreaks}
+      cwd={cwd}
+      onOpenFile={onOpenFile}
+    >
       {text}
     </MarkdownBody>
   );
@@ -160,11 +171,15 @@ export const MessageView = memo(function MessageView({
   assistantBody,
   isStreaming,
   modelNames,
+  cwd,
+  onOpenFile,
 }: {
   message: AgentMessage;
   assistantBody?: React.ReactNode;
   isStreaming?: boolean;
   modelNames?: Record<string, string>;
+  cwd?: string;
+  onOpenFile?: (filePath: string, target?: FileLinkTarget) => void;
 }) {
   const [hovered, setHovered] = useState(false);
   const raw = textOf(message);
@@ -192,7 +207,13 @@ export const MessageView = memo(function MessageView({
               wordBreak: "break-word",
             }}
           >
-            <SafeMarkdown className="markdown-user-message" text={text} keepLineBreaks />
+            <SafeMarkdown
+              className="markdown-user-message"
+              text={text}
+              keepLineBreaks
+              cwd={cwd}
+              onOpenFile={onOpenFile}
+            />
           </div>
         </div>
         <div
@@ -225,7 +246,9 @@ export const MessageView = memo(function MessageView({
       >
         {modelName}
       </div>
-      {assistantBody ?? <SafeMarkdown text={text} isStreaming={isStreaming} />}
+      {assistantBody ?? (
+        <SafeMarkdown text={text} isStreaming={isStreaming} cwd={cwd} onOpenFile={onOpenFile} />
+      )}
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4 }}>
         {!isStreaming && <MessageCopyButton text={raw} visible={hovered} />}
       </div>

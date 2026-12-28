@@ -1,5 +1,6 @@
 import { MarkdownBody } from "@/components/MarkdownBody";
 import { stripAnsi } from "@/lib/ansi";
+import type { FileLinkTarget } from "@/lib/file-links";
 import { commandMarkdown } from "./command-format.mjs";
 import type { Message } from "./types";
 import styles from "./CommandOutput.module.css";
@@ -10,7 +11,17 @@ const successfulHook =
 const failedHook =
   /^(?:Compacted\s+)?[A-Z][a-zA-Z0-9]+(?: \[[^\r\n]+\])? (?:hook )?(?:failed|error|timed out)\b/im;
 
-export function CommandOutput({ message, located }: { message: Message; located: boolean }) {
+export function CommandOutput({
+  message,
+  located,
+  cwd,
+  onOpenFile,
+}: {
+  message: Message;
+  located: boolean;
+  cwd?: string;
+  onOpenFile?: (filePath: string, target?: FileLinkTarget) => void;
+}) {
   const text = stripAnsi(message.text);
   const name = message.commandName?.replace(/^\//, "");
   const failed = message.commandError || failedHook.test(text);
@@ -19,7 +30,9 @@ export function CommandOutput({ message, located }: { message: Message; located:
   // syntax and aligned columns that must survive literally, including spaces.
   const body =
     commandMarkdown(name, failed) && text.length <= 100_000 ? (
-      <MarkdownBody>{text}</MarkdownBody>
+      <MarkdownBody cwd={cwd} onOpenFile={onOpenFile}>
+        {text}
+      </MarkdownBody>
     ) : (
       <pre className={styles.output} data-command-error={failed || undefined}>
         {text}

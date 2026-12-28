@@ -3,6 +3,7 @@ import { appendDelta } from "./command-format.mjs";
 import { permissionModes, turnFields, type Tools, validMode, type Mode } from "./permission-mode";
 
 import {
+  useCallback,
   useLayoutEffect,
   useEffectEvent,
   useEffect,
@@ -41,6 +42,7 @@ import { useIsMobile } from "@/hooks/useIsMobile";
 import { useResizablePanel } from "@/hooks/useResizablePanel";
 import { useScrollbarVisibility } from "@/hooks/useScrollbarVisibility";
 import { isAbsoluteProjectPath } from "@/lib/at-path";
+import type { FileLinkTarget } from "@/lib/file-links";
 import { formatShortRelativeTime } from "@/lib/i18n/format";
 import { revealHiddenCharacters } from "@/lib/mcp-server-display";
 import { getTurnAnchors, hasTurnRef } from "@/lib/message-display";
@@ -125,14 +127,13 @@ function asPiMessage(message: Message): AgentMessage {
   cachedRows.set(message, row);
   return row;
 }
-const commandBodies = new WeakMap<Message, React.ReactElement>();
-function commandBody(message: Message, located: boolean) {
-  if (located) return <CommandOutput message={message} located />;
-  const existing = commandBodies.get(message);
-  if (existing) return existing;
-  const body = <CommandOutput message={message} located={false} />;
-  commandBodies.set(message, body);
-  return body;
+function commandBody(
+  message: Message,
+  located: boolean,
+  cwd?: string,
+  onOpenFile?: (filePath: string, target?: FileLinkTarget) => void,
+) {
+  return <CommandOutput message={message} located={located} cwd={cwd} onOpenFile={onOpenFile} />;
 }
 const modelNames = { "anthropic:Claude Code": "Claude Code" };
 const searchKindLabels: Record<SearchResult["kind"], string> = {
@@ -257,6 +258,17 @@ function Workspace() {
   const [id, setId] = useState("");
   const [baseMessages, setMessages] = useState<Message[]>([]);
   const [activePanel, setActivePanel] = useState<PanelTab | null>(null);
+  const [fileRequest, setFileRequest] = useState<{
+    seq: number;
+    path: string;
+    target?: FileLinkTarget;
+  } | null>(null);
+  const fileRequestSeq = useRef(0);
+  const openChatFile = useCallback((path: string, target?: FileLinkTarget) => {
+    fileRequestSeq.current += 1;
+    setActivePanel("files");
+    setFileRequest({ seq: fileRequestSeq.current, path, target });
+  }, []);
   const [refreshKey, setRefreshKey] = useState(0);
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("");
@@ -1043,9 +1055,16 @@ function Workspace() {
             message={asPiMessage(message)}
             assistantBody={
               message.commandOutput
-                ? commandBody(message, !!message.uuid && located === "message:" + message.uuid)
+                ? commandBody(
+                    message,
+                    !!message.uuid && located === "message:" + message.uuid,
+                    cwd,
+                    openChatFile,
+                  )
                 : undefined
             }
+            cwd={cwd}
+            onOpenFile={openChatFile}
             modelNames={modelNames}
             isStreaming={
               running &&
@@ -1856,6 +1875,7 @@ function Workspace() {
         active={activePanel}
         onChange={setActivePanel}
         refreshKey={refreshKey}
+        fileRequest={fileRequest}
         onMention={(path) => {
           if (mobile) setActivePanel(null);
           mentions.insert(path);
