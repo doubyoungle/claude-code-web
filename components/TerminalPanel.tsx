@@ -237,7 +237,7 @@ export function TerminalPanel({ tab, active, onNew, onRestart, onClosed, onClose
       fitAndResize();
       if (terminalStartMode(restored, reconnectKey) === "restore") {
         // Restoring a tab must never silently launch a replacement shell.
-        await terminalRequest(`/api/terminal/${encodeURIComponent(id)}`);
+        await terminalRequest(`/api/terminal/${encodeURIComponent(id)}?${new URLSearchParams({ cwd })}`);
       } else {
         // Creating with an existing id reattaches to that live terminal, or starts
         // a replacement after expiry/missing instead of looping on GET 404.
@@ -302,7 +302,10 @@ export function TerminalPanel({ tab, active, onNew, onRestart, onClosed, onClose
       // Off the page's stream first, so the shell's end is not shown as an exit.
       detachRef.current();
       await writerRef.current?.stop();
-      await terminalRequest(`/api/terminal/${encodeURIComponent(id)}`, { method: "DELETE", keepalive: true });
+      await terminalRequest(`/api/terminal/${encodeURIComponent(id)}?${new URLSearchParams({ cwd })}`, {
+        method: "DELETE",
+        keepalive: true,
+      });
       if (!cancelled) callbacksRef.current.onClosed();
     })().catch((reason: Error) => {
       if (cancelled) return;
@@ -313,7 +316,7 @@ export function TerminalPanel({ tab, active, onNew, onRestart, onClosed, onClose
     return () => {
       cancelled = true;
     };
-  }, [id, tab.closing]);
+  }, [cwd, id, tab.closing]);
 
   const nextTheme = theme === "dark" ? "light" : "dark";
   const themeLabel = nextTheme === "light" ? "terminal.lightTheme" : "terminal.darkTheme";

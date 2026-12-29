@@ -27,6 +27,20 @@ test("restored terminal tabs normalize saved cwd spellings", () => {
   assert.equal(restored.tabs[0].restored, true);
 });
 
+test("real Windows paths group junction tabs and keep distinct case-sensitive paths", () => {
+  const canonical = "C:\\Repo\\Sources";
+  const realKey = tabs.terminalStorageKey(canonical, canonical);
+  assert.equal(tabs.terminalStorageKey("C:\\Alias", canonical), realKey);
+  assert.notEqual(tabs.terminalStorageKey("C:\\alias", "C:\\Repo\\sources"), realKey);
+  const id = "c".repeat(32);
+  const restored = tabs.restoreTerminalTabs(
+    JSON.stringify({ tabs: [{ id, cwd: "C:\\Alias", n: 2 }], activeId: id }),
+    canonical,
+  );
+  assert.deepEqual(restored.tabs, [{ id, cwd: "C:/Repo/Sources", n: 2, restored: true }]);
+  assert.equal(restored.activeId, id);
+});
+
 test("restored tabs restore on first mount and recreate after reconnect", () => {
   assert.equal(tabs.terminalStartMode(true, 0), "restore");
   assert.equal(tabs.terminalStartMode(true, 1), "create");

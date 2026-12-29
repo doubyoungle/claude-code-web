@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -61,6 +61,46 @@ test("terminal routes reject malformed and oversized requests before dispatch", 
       assert.equal((await fn(req, { params: Promise.resolve({ id: "fixture" }) })).status, status);
     }
   }
+});
+
+test("a Windows junction reconnects to its existing terminal unless it is retargeted", {
+  skip: process.platform !== "win32",
+}, async (t) => {
+  const parent = await mkdtemp(path.join(os.tmpdir(), "claude-terminal-junction-"));
+  const target = path.join(parent, "workspace");
+  const other = path.join(parent, "other");
+  const alias = path.join(parent, "alias");
+  await mkdir(target);
+  await mkdir(other);
+  await symlink(target, alias, "junction");
+  const { windowsTerminalCwd } = await jiti.import("../../../lib/terminal-cwd.ts");
+  const { GET, DELETE } = await jiti.import("./[id]/route.ts");
+  const oldRegistry = globalThis.__claudeWebTerminals;
+  const oldRoots = globalThis.__claudeWebAllowedRootsCache;
+  const id = "c".repeat(32);
+  const registry = (globalThis.__claudeWebTerminals = new Map());
+  globalThis.__claudeWebAllowedRootsCache = { roots: new Set([parent]), expiresAt: Date.now() + 30_000 };
+  t.after(async () => {
+    globalThis.__claudeWebTerminals = oldRegistry;
+    globalThis.__claudeWebAllowedRootsCache = oldRoots;
+    await rm(parent, { recursive: true, force: true });
+  });
+  const canonical = windowsTerminalCwd(target);
+  assert.equal(windowsTerminalCwd(alias), canonical);
+  registry.set(id, { cwd: alias, windowsCwd: canonical, listeners: new Set(), exited: true });
+  const params = { params: Promise.resolve({ id }) };
+  const req = new Request("http://localhost/api/terminal/" + id + "?" + new URLSearchParams({ cwd: alias }));
+  const restored = await GET(req, params);
+  assert.equal(restored.status, 200);
+  const reattach = await POST(new Request("http://localhost/api/terminal", {
+    method: "POST", body: JSON.stringify({ id, cwd: alias }),
+  }));
+  assert.equal(reattach.status, 200);
+  await rm(alias, { recursive: true });
+  await symlink(other, alias, "junction");
+  assert.equal((await GET(req, params)).status, 409);
+  await DELETE(req, params);
+  assert.equal(registry.has(id), true);
 });
 test("terminal event streams bound subscriptions and stop attaching on replay backpressure", async (t) => {
   const { GET } = await jiti.import("./events/route.ts");

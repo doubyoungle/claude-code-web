@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 const cwd = realpathSync(mkdtempSync(join(tmpdir(), "claude-workspace-")));
 const terminalKey =
-  "claude:terminals:" + (process.platform === "win32" ? cwd.replace(/\\/g, "/").toLowerCase() : cwd);
+  "claude:terminals:" + (process.platform === "win32" ? "resolved:" + realpathSync.native(cwd).replace(/\\/g, "/") : cwd);
 process.once("exit", () => rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }));
 const git = (...args) => execFileSync("git", ["-c", "core.hooksPath=/dev/null", ...args], { cwd });
 git("init", "-q");
@@ -175,7 +175,7 @@ try {
     terminalKey,
   );
   let reconnectGets = 0;
-  const reconnectRoute = `**/api/terminal/${activeTerminalId}`;
+  const reconnectRoute = new RegExp(`/api/terminal/${activeTerminalId}(?:\\?|$)`);
   const reconnectHandler = (route) => {
     const method = route.request().method();
     if (method === "POST" && route.request().postDataJSON()?.type === "input") {

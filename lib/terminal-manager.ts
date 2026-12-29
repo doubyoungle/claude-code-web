@@ -6,6 +6,7 @@ import type { IPty } from "node-pty";
 import { samePath } from "./paths";
 import { sanitizeProjectCommandEnvironment } from "./project-command-env";
 import { resolveWindowsExecutable } from "./claude-env.mjs";
+import { windowsTerminalCwd } from "./terminal-cwd";
 
 export type TerminalEvent =
   | { type: "output"; data: string; offset: number; reset?: boolean }
@@ -17,6 +18,8 @@ type TerminalListener = (event: TerminalEvent) => void;
 interface TerminalRecord {
   pty: IPty;
   cwd: string;
+  /** The directory that this shell opened, before aliases can be retargeted. */
+  windowsCwd?: string;
   listeners: Set<TerminalListener>;
   /** The newest output, up to twice MAX_BACKLOG; a new stream replays the last MAX_BACKLOG of it. */
   backlog: string;
@@ -49,25 +52,38 @@ export const TERMINAL_RECONNECT_MS = 120_000;
  * Windows has neither tpgid nor POSIX process groups. There a live child process of the shell
  * (other than the console host) means a command or dev server is still running; keep the shell.
  */
-async function runsWindowsChildProcess(shellPid: number): Promise<boolean> {
+type ForegroundState = boolean | undefined;
+
+export async function runsWindowsChildProcess(
+  shellPid: number,
+  run: (file: string, args: string[]) => Promise<string> = (file, args) => new Promise((resolve, reject) => {
+    execFile(file, args, { timeout: 8000, windowsHide: true, maxBuffer: 4096 }, (error, stdout) => {
+      if (error) reject(error);
+      else resolve(stdout);
+    });
+  }),
+): Promise<ForegroundState> {
+  if (!Number.isSafeInteger(shellPid) || shellPid <= 0) return undefined;
   const powershell =
     resolveWindowsExecutable("powershell.exe", process.env) ||
     `${process.env.SystemRoot || "C:\\Windows"}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
   const script =
-    `$children = Get-CimInstance Win32_Process -Filter "ParentProcessId=${shellPid}" -ErrorAction SilentlyContinue | ` +
-    "Where-Object { $_.Name -notmatch '^(?:conhost|OpenConsole)\\.exe$' }; " +
-    "if ($children) { [Console]::Out.Write('1') }";
-  return new Promise((resolve) => {
-    execFile(
-      powershell,
-      ["-NoProfile", "-NonInteractive", "-Command", script],
-      { timeout: 8000, windowsHide: true },
-      (error, stdout) => resolve(!error && stdout.trim() === "1"),
-    );
-  });
+    `$filter = 'ParentProcessId=${shellPid}'; ` +
+    "try { $children = Get-CimInstance Win32_Process -Filter $filter -ErrorAction Stop } " +
+    "catch { try { $children = Get-WmiObject Win32_Process -Filter $filter -ErrorAction Stop } catch { exit 2 } }; " +
+    "$commands = $children | Where-Object { $_.Name -notmatch '^(?:conhost|OpenConsole)\\.exe$' }; " +
+    "if ($commands) { [Console]::Out.Write('1') } else { [Console]::Out.Write('0') }";
+  try {
+    const stdout = (await run(powershell, ["-NoProfile", "-NonInteractive", "-Command", script])).trim();
+    if (stdout === "1") return true;
+    if (stdout === "0") return false;
+  } catch {
+    // Access denied, unavailable providers and timeouts are inconclusive.
+  }
+  return undefined;
 }
 
-async function runsForegroundProgram(shellPid: number): Promise<boolean> {
+async function runsForegroundProgram(shellPid: number): Promise<ForegroundState> {
   if (process.platform === "win32") return runsWindowsChildProcess(shellPid);
   // A pty's shell leads its session, so its process group has its pid.
   const foreign = (tpgid: number) => tpgid > 0 && tpgid !== shellPid;
@@ -166,7 +182,7 @@ function scheduleCleanup(id: string, record: TerminalRecord): void {
 export async function expireTerminal(id: string, record: TerminalRecord): Promise<void> {
   record.cleanupTimer = null;
   record.cleanupAt = null;
-  const busy = !record.exited && (await terminalChecks.runsForegroundProgram(record.pty.pid));
+  const busy = !record.exited && (await terminalChecks.runsForegroundProgram(record.pty.pid)) !== false;
   // A stream may have come back, or the terminal been closed, while the check ran.
   if (record.listeners.size || record.cleanupTimer || registry().get(id) !== record) return;
   if (busy) scheduleCleanup(id, record);
@@ -180,7 +196,7 @@ function dimension(value: number, fallback: number): number {
 export function createTerminal(cwd: string, cols: number, rows: number, id: string = randomUUID()): string {
   const existing = registry().get(id);
   if (existing) {
-    if (!samePath(existing.cwd, cwd)) throw new Error("Terminal belongs to a different workspace");
+    if (!terminalCwdMatches(id, cwd)) throw new Error("Terminal belongs to a different workspace");
     return id;
   }
   let spawn: typeof import("node-pty").spawn;
@@ -199,16 +215,18 @@ export function createTerminal(cwd: string, cols: number, rows: number, id: stri
     );
   }
   const shell = terminalShell();
+  const windowsCwd = windowsTerminalCwd(cwd);
   const pty = spawn(shell.file, shell.args, {
     name: "xterm-256color",
     cols: dimension(cols, 80),
     rows: dimension(rows, 24),
-    cwd: cwd || homedir(),
+    cwd: windowsCwd || cwd || homedir(),
     env: shellEnvironment(),
   });
   const record: TerminalRecord = {
     pty,
     cwd,
+    windowsCwd,
     listeners: new Set(),
     backlog: "",
     offset: 0,
@@ -246,6 +264,15 @@ export function hasTerminal(id: string): boolean {
 
 export function getTerminalCwd(id: string): string | undefined {
   return registry().get(id)?.cwd;
+}
+
+export function terminalCwdMatches(id: string, cwd: string): boolean {
+  const record = registry().get(id);
+  if (!record) return false;
+  // Windows realpath gives the actual case. Comparing it directly keeps
+  // distinct directories on a case-sensitive NTFS subtree separate.
+  const original = record.windowsCwd ?? windowsTerminalCwd(record.cwd);
+  return original ? original === windowsTerminalCwd(cwd) : samePath(record.cwd, cwd);
 }
 
 /**

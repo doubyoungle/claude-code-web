@@ -15,7 +15,8 @@ export function terminalCwdKey(cwd: string): string {
   return filePathKey(cwd);
 }
 
-export function terminalStorageKey(cwd: string): string {
+export function terminalStorageKey(cwd: string, canonicalCwd?: string): string {
+  if (canonicalCwd) return "claude:terminals:resolved:" + normalizeFilePathSlashes(canonicalCwd);
   return "claude:terminals:" + terminalCwdKey(cwd);
 }
 
@@ -43,7 +44,7 @@ export function terminalTabLabel(tab: TerminalTab, folderName: string): string {
   return tab.n > 1 ? `${folderName} (${tab.n})` : folderName;
 }
 
-export function restoreTerminalTabs(raw: string | null): {
+export function restoreTerminalTabs(raw: string | null, canonicalCwd?: string): {
   tabs: TerminalTab[];
   activeId: string | null;
   open: boolean;
@@ -63,7 +64,7 @@ export function restoreTerminalTabs(raw: string | null): {
         // Tabs saved before a folder could have several terminals have no number: each was its folder's only one.
         tabs.push({
           id: tab.id,
-          cwd: normalizeFilePathSlashes(tab.cwd),
+          cwd: normalizeFilePathSlashes(canonicalCwd ?? tab.cwd),
           n: Number.isSafeInteger(tab.n) && tab.n > 0 ? tab.n : 1,
           restored: true,
         });

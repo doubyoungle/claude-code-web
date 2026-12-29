@@ -52,12 +52,32 @@ test("a detached terminal with a live child is kept and rearmed; an idle one clo
   assert.ok(record.cleanupAt >= Date.now() + TERMINAL_RECONNECT_MS - 1000);
 
   clearTimeout(record.cleanupTimer);
+  busy = undefined;
+  await expireTerminal(id, record);
+  assert.equal(record.killed, 0);
+  assert.ok(record.cleanupTimer, "an inconclusive probe defers cleanup");
+
+  clearTimeout(record.cleanupTimer);
   record.cleanupTimer = null;
   record.cleanupAt = null;
   busy = false;
   await expireTerminal(id, record);
   assert.equal(record.killed, 1);
   assert.equal(map.has(id), false);
+});
+
+test("Windows process probe distinguishes a confirmed idle shell from a failure", async () => {
+  const { runsWindowsChildProcess } = manager;
+  assert.equal(await runsWindowsChildProcess(4242, async (_file, args) => {
+    const script = args.at(-1);
+    assert.match(script, /ParentProcessId=4242/);
+    assert.match(script, /Get-CimInstance.*-ErrorAction Stop/);
+    assert.match(script, /Get-WmiObject.*-ErrorAction Stop/);
+    return "1\r\n";
+  }), true);
+  assert.equal(await runsWindowsChildProcess(4242, async () => "0\r\n"), false);
+  assert.equal(await runsWindowsChildProcess(4242, async () => ""), undefined);
+  assert.equal(await runsWindowsChildProcess(4242, async () => { throw Error("query timed out"); }), undefined);
 });
 
 test(

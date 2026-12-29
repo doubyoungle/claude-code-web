@@ -9,6 +9,7 @@ import { cwdMissingBody } from "@/lib/missing-cwd";
 import { projectIdentityKey } from "@/lib/project-identity";
 import { resolveProject } from "@/lib/worktree";
 import { macPathSpelling } from "@/lib/paths";
+import { windowsTerminalCwd } from "@/lib/terminal-cwd";
 
 function normalizeCwd(cwd: string): string {
   if (cwd === "~") return runtimeHome();
@@ -52,6 +53,7 @@ export async function POST(req: Request) {
       ...(body.fileIdentity === true && {
         fileCwd: macPathSpelling(normalizedCwd),
         checkFileSpelling: process.platform === "darwin",
+        terminalCwd: windowsTerminalCwd(normalizedCwd),
       }),
       projectRoot: project.projectRoot,
       projectKey: projectIdentityKey(project.projectRoot),

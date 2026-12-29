@@ -67,6 +67,7 @@ interface Props {
 interface FileIdentity {
   fileCwd: string;
   checkFileSpelling: boolean;
+  terminalCwd?: string;
 }
 const maxWidth = () =>
   window.innerWidth - (document.querySelector(".session-sidebar")?.clientWidth || 0) - 360;
@@ -111,6 +112,7 @@ export function Panels(props: Props) {
           cwd,
           fileCwd: typeof data.fileCwd === "string" ? data.fileCwd : cwd,
           checkFileSpelling: data.checkFileSpelling === true,
+          terminalCwd: typeof data.terminalCwd === "string" ? data.terminalCwd : undefined,
         });
       })
       .catch((e) => {
@@ -190,7 +192,7 @@ export function Panels(props: Props) {
           </button>
         </header>
         {cwd && ready?.cwd === cwd ? (
-          <Project key={cwd} {...props} fileCwd={ready.fileCwd} checkFileSpelling={ready.checkFileSpelling} />
+          <Project key={cwd} {...props} fileCwd={ready.fileCwd} checkFileSpelling={ready.checkFileSpelling} terminalCwd={ready.terminalCwd} />
         ) : (
           <div className={styles.message}>
             {!cwd ? "请选择项目目录" : error || "正在打开项目…"}
@@ -451,17 +453,23 @@ function Files({
   );
 }
 
-function Terminals({ cwd, active, onChange }: Props) {
-  const storage = terminalStorageKey(cwd);
+function Terminals({ cwd, active, onChange, terminalCwd }: Props & FileIdentity) {
+  const shellCwd = terminalCwd ?? cwd;
+  const storage = terminalStorageKey(cwd, terminalCwd);
   const [initial] = useState(() => {
     try {
-      return restoreTerminalTabs(sessionStorage.getItem(storage));
+      return restoreTerminalTabs(
+        sessionStorage.getItem(storage) ??
+          sessionStorage.getItem(terminalStorageKey(cwd)) ??
+          sessionStorage.getItem(terminalStorageKey(shellCwd)),
+        terminalCwd,
+      );
     } catch {
       return restoreTerminalTabs(null);
     }
   });
   const [tabs, setTabs] = useState<TerminalTab[]>(() =>
-    initial.tabs.length ? initial.tabs : [newTerminalTab(cwd)],
+    initial.tabs.length ? initial.tabs : [newTerminalTab(shellCwd)],
   );
   const [selected, setSelected] = useState(initial.activeId);
   const [order, setOrder] = useState<string[]>([]);
@@ -485,7 +493,7 @@ function Terminals({ cwd, active, onChange }: Props) {
     order,
   );
   function create() {
-    const tab = newTerminalTab(cwd, nextTerminalNumber(tabs, cwd));
+    const tab = newTerminalTab(shellCwd, nextTerminalNumber(tabs, shellCwd));
     setTabs((prev) => [...prev, tab]);
     setSelected(tab.id);
   }
@@ -535,7 +543,7 @@ function Terminals({ cwd, active, onChange }: Props) {
             onRestart={() => mark(tab.id, "restart")}
             onCloseError={() => mark(tab.id)}
             onClosed={() => {
-              const replacement = tab.closing === "restart" ? newTerminalTab(cwd, tab.n) : null;
+              const replacement = tab.closing === "restart" ? newTerminalTab(shellCwd, tab.n) : null;
               setTabs((prev) =>
                 prev.flatMap((item) => (item.id !== tab.id ? [item] : replacement ? [replacement] : [])),
               );
