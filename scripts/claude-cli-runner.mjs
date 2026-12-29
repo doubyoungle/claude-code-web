@@ -1,5 +1,6 @@
 import { claudeEnvironment, claudeExecutable } from "../lib/claude-env.mjs";
 import { cliProcess, probeVersion } from "../lib/claude-probe.mjs";
+import { spawnClaudeCodeProcess } from "../lib/claude-spawn.mjs";
 
 // Control exactly what reaches the console. In particular never print an
 // execFile exception (Node embeds the whole command and stderr in it).
@@ -25,5 +26,8 @@ export async function checkedCli(cwd, { versionTimeout = 8000, turnTimeout = 900
       throw Error("CLI turn returned invalid JSON");
     }
   }
-  return { cli, env, run };
+  return {
+    run,
+    sdkOptions: { cwd, env, pathToClaudeCodeExecutable: cli, spawnClaudeCodeProcess },
+  };
 }

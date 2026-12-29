@@ -2,11 +2,12 @@ import { checkedCli } from "./claude-cli-runner.mjs";
 // Run against the local Next server. Only inspect the newly generated session.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, realpathSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const cwd = realpathSync(mkdtempSync(join(tmpdir(), "claude-web-http-")));
+const cwd = realpathSync.native(mkdtempSync(join(tmpdir(), "claude-web-http-")));
+process.once("exit", () => rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }));
 const endpoint = "http://127.0.0.1:30142/api/claude";
 const headers = {
   "x-claude-web": "1",

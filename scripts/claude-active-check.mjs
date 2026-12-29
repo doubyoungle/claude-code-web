@@ -1,19 +1,25 @@
 // Real independent CLI, isolated home and loopback-only dummy provider. No Next server required.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { mkdtemp, realpath, rm, writeFile, readFile } from "node:fs/promises";
+import { realpathSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, realpath, rm, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createJiti } from "jiti";
 import { probeVersion } from "../lib/claude-probe.mjs";
-import { claudeExecutable } from "../lib/claude-env.mjs";
+import { claudeExecutable, windowsEnvironmentValue } from "../lib/claude-env.mjs";
+import { spawnClaudeCodeProcess } from "../lib/claude-spawn.mjs";
+import { claudeProjectDir } from "../lib/claude-transcript.mjs";
+import { writeCliFixture } from "./claude-cli-fixture.mjs";
 
-const executable = claudeExecutable();
-const cwd = await realpath(await mkdtemp(join(tmpdir(), "cli-active-")));
+const executable = process.argv.includes("--bundled")
+  ? await realpath(join(process.cwd(), `node_modules/@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}`,
+    process.platform === "win32" ? "claude.exe" : "claude"))
+  : claudeExecutable();
+const cwd = realpathSync.native(await mkdtemp(join(tmpdir(), "cli-active-")));
 const config = join(cwd, "config");
 const id = randomUUID(), other = randomUUID();
 let pending = false;
@@ -21,26 +27,47 @@ const sink = createServer((req) => {
   req.resume();
   if (req.url.startsWith("/v1/messages")) pending = true;
 });
-sink.listen(0, "127.0.0.1");
-await once(sink, "listening");
-const env = {
-  HOME: cwd, PATH: process.env.PATH, CLAUDE_CONFIG_DIR: config,
-  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", ANTHROPIC_API_KEY: "local-fixture",
-  ANTHROPIC_BASE_URL: "http://127.0.0.1:" + sink.address().port,
-};
-let child, exited;
+let child, exited, launchError;
 try {
+  sink.listen(0, "127.0.0.1");
+  await once(sink, "listening");
+  const profile = { HOME: cwd, USERPROFILE: cwd, CLAUDE_CONFIG_DIR: config };
+  if (process.platform === "win32") {
+    profile.APPDATA = join(cwd, "AppData", "Roaming");
+    profile.LOCALAPPDATA = join(cwd, "AppData", "Local");
+    await mkdir(profile.APPDATA, { recursive: true });
+    await mkdir(profile.LOCALAPPDATA, { recursive: true });
+  }
+  // Keep executable discovery available without inheriting the user's
+  // provider, proxy, plugin, hook or authentication settings.
+  const env = {
+    ...profile,
+    PATH: windowsEnvironmentValue(process.env, "PATH") || "",
+    TMP: cwd, TEMP: cwd, TMPDIR: cwd,
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", ANTHROPIC_API_KEY: "local-fixture",
+    ANTHROPIC_BASE_URL: "http://127.0.0.1:" + sink.address().port,
+  };
+  if (process.platform === "win32") {
+    for (const name of ["SystemRoot", "SystemDrive", "ComSpec", "PATHEXT", "CLAUDE_CODE_GIT_BASH_PATH"]) {
+      const value = windowsEnvironmentValue(process.env, name);
+      if (value) env[name] = value;
+    }
+  }
   const version = await probeVersion(executable, cwd, 8000, env);
   console.log(JSON.stringify({ stage: "version", ...version }));
   assert.equal(version.status, "ok");
   const started = performance.now();
-  child = spawn(executable, ["-p", "--session-id", id, "--tools", "", "--strict-mcp-config", "fixture"], {
-    cwd, stdio: "ignore", env,
+  child = spawnClaudeCodeProcess({
+    command: executable,
+    args: ["-p", "--session-id", id, "--tools", "", "--strict-mcp-config", "fixture"],
+    cwd, env,
   });
-  exited = once(child, "close");
-  const cli = join(cwd, "fixture");
-  Object.assign(process.env, { HOME: cwd, CLAUDE_CONFIG_DIR: config, CLAUDE_WEB_AUTH: "native", CLAUDE_WEB_CLI: cli });
-  await writeFile(cli, `#!/usr/bin/env node
+  child.once("error", error => { launchError = error; });
+  exited = new Promise(resolve => child.once("close", (...result) => resolve(result)));
+  child.stdout.resume();
+  child.stderr.resume();
+  child.stdin.end();
+  const cli = writeCliFixture(cwd, `
 const emit = o => console.log(JSON.stringify(o));
 require("node:readline").createInterface({input:process.stdin}).on("line", line => {
   const m = JSON.parse(line);
@@ -50,7 +77,8 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
   if (m.type === "user") emit({type:"result",subtype:"success",session_id:process.argv[process.argv.indexOf("--resume")+1],
     uuid:crypto.randomUUID(),is_error:false,result:"fixture"});
 });
-`, { mode: 0o700 });
+`);
+  Object.assign(process.env, profile, { CLAUDE_WEB_AUTH: "native", CLAUDE_WEB_CLI: cli });
   const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() } });
   const { POST } = await jiti.import("../app/api/claude/route.ts");
   const { GET } = await jiti.import("../app/api/claude/watch/route.ts");
@@ -65,11 +93,23 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
     if (status === 200) assert.equal(JSON.parse(body.trim().split("\n").at(-1)).done, true);
     else assert.match(body, /CLI/);
   };
-  const file = (id) => join(config, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"), id + ".jsonl");
+  const project = await claudeProjectDir(cwd, config);
+  const file = (id) => join(project, id + ".jsonl");
+  const sessions = join(config, "sessions");
+  // A custom .cmd wrapper can have a different PID from the real Claude
+  // executable. Identify its marker by the unique ID in this test profile.
+  async function isBusy() {
+    for (const name of await readdir(sessions).catch(() => [])) {
+      if (!/^\d+\.json$/.test(name)) continue;
+      const entry = await readFile(join(sessions, name), "utf8").then(JSON.parse).catch(() => null);
+      if (entry?.sessionId === id && entry.status === "busy") return true;
+    }
+    return false;
+  }
   for (let n = 0; n < 200; n++) {
+    if (launchError) throw Error("CLI fixture process could not start");
     assert.equal(child.exitCode, null, "CLI terminated during startup");
-    const entry = await readFile(join(config, "sessions", child.pid + ".json"), "utf8").then(JSON.parse).catch(() => null);
-    if (pending && entry?.status === "busy" &&
+    if (pending && await isBusy() &&
         (await readFile(file(id), "utf8").catch(() => "")).includes('"type":"user"')) break;
     assert.ok(n < 199, "CLI startup timed out before busy marker and transcript");
     await delay(50);
@@ -101,7 +141,11 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
 } finally {
   child?.kill("SIGKILL");
   await exited;
-  sink.closeAllConnections();
-  sink.close();
+  if (sink.listening) {
+    const closed = once(sink, "close");
+    sink.close();
+    sink.closeAllConnections();
+    await closed;
+  }
   await rm(cwd, { recursive: true, force: true, maxRetries: 3 });
 }

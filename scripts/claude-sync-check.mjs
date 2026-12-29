@@ -1,11 +1,12 @@
 import { chromium } from "playwright";
 import { checkedCli } from "./claude-cli-runner.mjs";
-import { mkdtempSync, realpathSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, basename } from "node:path";
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
-const cwd = realpathSync(mkdtempSync(join(tmpdir(), "sync-claude-")));
+const cwd = realpathSync.native(mkdtempSync(join(tmpdir(), "sync-claude-")));
+process.once("exit", () => rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }));
 const { run } = await checkedCli(cwd);
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 try {

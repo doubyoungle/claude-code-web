@@ -1,12 +1,12 @@
 import { checkedCli } from "./claude-cli-runner.mjs";
-import { rmSync, mkdtempSync } from "node:fs";
+import { realpathSync, rmSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
-const cwd = mkdtempSync(join(tmpdir(), "claude-web-check-"));
+const cwd = realpathSync.native(mkdtempSync(join(tmpdir(), "claude-web-check-")));
 process.once("exit", () => rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }));
-const { cli, env, run: invoke } = await checkedCli(cwd);
+const { sdkOptions, run: invoke } = await checkedCli(cwd);
 const code = () => randomUUID().slice(0, 8);
 const a = code(),
   b = code();
@@ -26,9 +26,7 @@ try {
   for await (const m of query({
     prompt: "Remember marker B=" + b + ". Reply with only the previously remembered value of A.",
     options: {
-      cwd,
-      env,
-      pathToClaudeCodeExecutable: cli,
+      ...sdkOptions,
       resume: id,
       settingSources: ["user"],
       tools: [],
