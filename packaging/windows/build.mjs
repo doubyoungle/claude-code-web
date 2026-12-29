@@ -8,6 +8,7 @@
 // scoop-install inno-setup), and the .NET Framework 4.8 C# compiler that ships
 // with Windows 10/11 (or a Visual Studio Build Tools install). Stop dev servers
 // before running because the Next.js build writes .next.
+import { stageWindowsPty } from "./stage-pty.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -155,31 +156,7 @@ function copyStandalone() {
   fs.cpSync(sdkSource, sdkTarget, { recursive: true, force: true, dereference: false });
   const ptySource = join(repo, "node_modules", "node-pty");
   const ptyTarget = join(target, "node_modules", "node-pty");
-  if (!fs.existsSync(join(ptyTarget, "package.json"))) {
-    fs.rmSync(ptyTarget, { recursive: true, force: true });
-    fs.cpSync(ptySource, ptyTarget, {
-      recursive: true,
-      force: true,
-      dereference: false,
-      filter(source) {
-        const rel = normalizeRelative(ptySource, source);
-        if (rel.startsWith("prebuilds/")) {
-          const rest = rel.slice("prebuilds/".length);
-          const platform = rest.split("/")[0];
-          return platform === "win32-" + arch;
-        }
-        return true;
-      },
-    });
-  }
-  const ptyPrebuild = join(ptyTarget, "prebuilds", "win32-" + arch);
-  fs.rmSync(ptyPrebuild, { recursive: true, force: true });
-  fs.mkdirSync(dirname(ptyPrebuild), { recursive: true });
-  fs.cpSync(join(ptySource, "prebuilds", "win32-" + arch), ptyPrebuild, {
-    recursive: true,
-    force: true,
-    dereference: false,
-  });
+  stageWindowsPty(ptySource, ptyTarget, arch);
   const staticSource = join(repo, ".next", "static");
   const staticTarget = join(target, ".next", "static");
   fs.mkdirSync(dirname(staticTarget), { recursive: true });

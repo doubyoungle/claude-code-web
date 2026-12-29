@@ -20,3 +20,5 @@
 该轮同时复现同会话发送返回 200 和临时终端等待输出超时。复验须看到同会话 409、其他会话 200、退出后恢复，以及临时目录下实际命令的输出。Windows 进程标记按本机主机名核对，终端检查等待交互提示并响应光标请求。最终状态以[整合分支对应提交的工作流](https://github.com/doubyoungle/claude-code-web/actions/workflows/ci.yml?query=branch%3Aintegration%2Fwindows-macos)为准。
 
 [Windows 复测](https://github.com/doubyoungle/claude-code-web/actions/runs/52441679051/job/162226001513) 已通过真实 CLI、完整 Node 测试、浏览器和托盘源码检查。临时目录内的 Shell 在输出前退出。后续复验保留系统运行库变量，并按托盘启动器顺序将随附 Node 放在原 PATH 之前。用户目录和 Claude 配置仍隔离。
+
+[浏览器复测](https://github.com/doubyoungle/claude-code-web/actions/runs/52443549769/job/162232223780) 通过全部十组场景。临时载荷在首条输出前返回 PTY 退出码 -1。原脚本只检查 package.json，无法识别 Next.js 追踪遗漏的 ConPTY 工作线程。现按 pi-web 保留完整运行代码和目标架构预构建模块，新增 `scripts/windows-stage.test.mjs` 模拟残缺的追踪目录，覆盖 x64 和 arm64 文件清单。原生执行仍以 Windows 作业中的命令输出为准。

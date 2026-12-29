@@ -43,7 +43,7 @@
 
 在 30142 空闲且开发服务已停止时，依次运行 `npm ci --ignore-scripts`、`npm run typecheck`、`npm run lint`、`npm test`、T3、`npm run build`、`npx playwright install chromium --only-shell` 和 `npm run test:browser:ci`。浏览器入口自动启动隔离的生产服务器，端口占用时退出。保留原有 `npm run test:browser` 供已启动的本地服务和 Chrome 使用。
 
-本地 macOS 共 283 项，267 通过，16 项 Windows 专用，0 失败。类型检查、Lint、生产构建、独立 CLI 2.1.358 本机版与 SDK 版回环测试、Chrome 和原生 WKWebView 预览通过。未使用付费模型。桌面验证止于临时运行目录，不生成正式安装包。真实 Windows 桌面验收完成前保留整合分支。
+本地 macOS 共 284 项，268 通过，16 项 Windows 专用，0 失败。类型检查、Lint、生产构建、独立 CLI 2.1.358 本机版与 SDK 版回环测试、Chrome 和原生 WKWebView 预览通过。未使用付费模型。桌面验证止于临时运行目录，不生成正式安装包。真实 Windows 桌面验收完成前保留整合分支。
 
 ## 首轮回归后的修正
 
