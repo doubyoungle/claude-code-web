@@ -84,6 +84,12 @@ test(
   "Windows terminal busy check finds a live child process and ignores an idle process",
   { skip: process.platform !== "win32" },
   async (t) => {
+    // A cold CIM provider may time out under parallel CI load. Like the
+    // reaper, retry only an inconclusive observation, never a wrong result.
+    async function observe(pid) {
+      const first = await terminalChecks.runsForegroundProgram(pid);
+      return first ?? terminalChecks.runsForegroundProgram(pid);
+    }
     const children = [];
     t.after(() => {
       for (const child of children) {
@@ -98,7 +104,7 @@ test(
       process.execPath,
       [
         "-e",
-        'const {spawn}=require("child_process"); spawn(process.execPath,["-e","setTimeout(()=>{},20000)"],{stdio:"ignore"}); console.log("ready"); setTimeout(()=>{},20000);',
+        'const {spawn}=require("child_process"); spawn(process.execPath,["-e","setTimeout(()=>{},30000)"],{stdio:"ignore"}); console.log("ready"); setTimeout(()=>{},30000);',
       ],
       { stdio: ["ignore", "pipe", "ignore"], windowsHide: true },
     );
@@ -111,14 +117,14 @@ test(
       });
       busy.once("exit", () => reject(new Error("busy fixture exited")));
     });
-    assert.equal(await terminalChecks.runsForegroundProgram(busy.pid), true);
+    assert.equal(await observe(busy.pid), true);
 
-    const idle = spawn(process.execPath, ["-e", "setTimeout(()=>{},20000)"], {
+    const idle = spawn(process.execPath, ["-e", "setTimeout(()=>{},30000)"], {
       stdio: "ignore",
       windowsHide: true,
     });
     children.push(idle);
     await pause(100);
-    assert.equal(await terminalChecks.runsForegroundProgram(idle.pid), false);
+    assert.equal(await observe(idle.pid), false);
   },
 );
