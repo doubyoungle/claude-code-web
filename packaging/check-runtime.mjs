@@ -10,7 +10,7 @@ export async function verifyDesktopTerminal(endpoint, cwd) {
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(8000),
     });
-    assert.equal(response.status, 200, path + " " + await response.clone().text());
+    if (!response.ok) assert.fail(path + " " + response.status + " " + await response.text());
     return response.json();
   }
   await post("/api/cwd/validate", { cwd });
@@ -26,10 +26,17 @@ export async function verifyDesktopTerminal(endpoint, cwd) {
     reader = events.body.pipeThrough(new TextDecoderStream()).getReader();
     await post(path, { type: "input", data: `node -p "'claude-stage-'+'pty-ok'"\r` });
     let output = "";
+    let buffer = "";
     while (!output.includes("claude-stage-pty-ok")) {
       const { done, value } = await reader.read();
       assert.equal(done, false, "Terminal stream ended before command output");
-      output = (output + value).slice(-65536);
+      const lines = (buffer + value).split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        if (!line.startsWith("data: ")) continue;
+        const frame = JSON.parse(line.slice(6));
+        if (frame.type === "output") output = (output + frame.data).slice(-65536);
+      }
     }
     console.log("Bundled native terminal command and event delivery passed");
   } finally {
