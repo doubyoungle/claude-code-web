@@ -1,13 +1,14 @@
 import { randomUUID } from "crypto";
 import { execFile } from "child_process";
 import { readFile } from "fs/promises";
-import { win32 } from "node:path";
+import { basename, win32 } from "node:path";
 import { homedir } from "os";
 import type { IPty } from "node-pty";
 import { samePath } from "./paths";
 import { sanitizeProjectCommandEnvironment } from "./project-command-env";
 import { resolveWindowsExecutable, windowsEnvironmentValue } from "./claude-env.mjs";
 import { windowsTerminalCwd } from "./terminal-cwd";
+import { prepareZshPrompt } from "./terminal-zsh";
 
 export type TerminalEvent =
   | { type: "output"; data: string; offset: number; reset?: boolean }
@@ -20,6 +21,8 @@ interface TerminalRecord {
   pty: IPty;
   guarded: boolean;
   powerShellIdleId?: string;
+  zshPrompt?: ReturnType<typeof prepareZshPrompt>;
+  cleanupProbe?: symbol;
   cwd: string;
   /** The directory that this shell opened, before aliases can be retargeted. */
   windowsCwd?: string;
@@ -135,9 +138,13 @@ async function runsForegroundProgram(shellPid: number, guarded = false, powerShe
     // Not Linux.
   }
   return new Promise((resolve) => {
-    execFile("ps", ["-o", "tpgid=", "-p", String(shellPid)], { timeout: 5000 }, (error, stdout) =>
-      resolve(!error && foreign(Number(stdout.trim()))),
-    );
+    execFile(process.platform === "darwin" ? "/bin/ps" : "ps", ["-o", "tpgid=", "-p", String(shellPid)],
+      { timeout: 5000 }, (error, stdout) => {
+        const group = Number(stdout.trim());
+        if (process.platform === "darwin" && (error || !Number.isSafeInteger(group) || group <= 0)) {
+          resolve(undefined);
+        } else resolve(!error && foreign(group));
+      });
   });
 }
 
@@ -227,11 +234,14 @@ function scheduleCleanup(id: string, record: TerminalRecord): void {
 export async function expireTerminal(id: string, record: TerminalRecord): Promise<void> {
   record.cleanupTimer = null;
   record.cleanupAt = null;
+  const probe = Symbol();
+  record.cleanupProbe = probe;
   const busy = !record.exited &&
     (await terminalChecks.runsForegroundProgram(record.pty.pid, record.guarded, record.powerShellIdleId)) !== false;
-  // A stream may have come back, or the terminal been closed, while the check ran.
-  if (record.listeners.size || record.cleanupTimer || registry().get(id) !== record) return;
-  if (busy) scheduleCleanup(id, record);
+  // A newer lease may even have started its own check while this one awaited ps.
+  if (record.cleanupProbe !== probe || record.listeners.size || record.cleanupTimer || registry().get(id) !== record) return;
+  const waitingForCommand = record.exited || !record.zshPrompt || record.zshPrompt.isIdle(record.pty.pid);
+  if (busy || !waitingForCommand) scheduleCleanup(id, record);
   else killTerminal(id);
 }
 
@@ -272,17 +282,27 @@ export function createTerminal(cwd: string, cols: number, rows: number, id: stri
     command.args.push(powerShellStartup(powerShellIdleId));
   }
   const windowsCwd = windowsTerminalCwd(cwd);
-  const pty = spawn(command.file, command.args, {
-    name: "xterm-256color",
-    cols: dimension(cols, 80),
-    rows: dimension(rows, 24),
-    cwd: windowsCwd || cwd || homedir(),
-    env: shellEnvironment(),
-  });
+  const env = shellEnvironment();
+  const zshPrompt = process.platform === "darwin" && basename(shell.file) === "zsh"
+    ? prepareZshPrompt(env) : undefined;
+  let pty: IPty;
+  try {
+    pty = spawn(command.file, command.args, {
+      name: "xterm-256color",
+      cols: dimension(cols, 80),
+      rows: dimension(rows, 24),
+      cwd: windowsCwd || cwd || homedir(),
+      env,
+    });
+  } catch (error) {
+    zshPrompt?.dispose();
+    throw error;
+  }
   const record: TerminalRecord = {
     pty,
     guarded,
     powerShellIdleId,
+    zshPrompt,
     cwd,
     windowsCwd,
     listeners: new Set(),
@@ -305,6 +325,7 @@ export function createTerminal(cwd: string, cols: number, rows: number, id: stri
     emit(record, { type: "output", data, offset: record.offset });
   });
   pty.onExit(({ exitCode }) => {
+    zshPrompt?.dispose();
     if (record.cleanupTimer) clearTimeout(record.cleanupTimer);
     record.cleanupTimer = null;
     record.cleanupAt = null;
@@ -403,9 +424,10 @@ export function subscribeTerminal(
 export function writeTerminal(id: string, data: string): boolean {
   const record = registry().get(id);
   if (!record || record.exited) return false;
+  record.zshPrompt?.beforeInput(record.pty.pid, data);
   record.pty.write(data);
   // Invalidate an in-flight idle observation if input raced the last SSE close.
-  if (record.powerShellIdleId && data && !record.listeners.size) {
+  if ((record.powerShellIdleId || record.zshPrompt) && data && !record.listeners.size) {
     if (record.cleanupTimer) clearTimeout(record.cleanupTimer);
     record.cleanupTimer = null;
     scheduleCleanup(id, record);
@@ -426,6 +448,7 @@ export function killTerminal(id: string, force = false): boolean {
   if (record.cleanupTimer) clearTimeout(record.cleanupTimer);
   record.cleanupAt = null;
   registry().delete(id);
+  record.zshPrompt?.dispose();
   if (!record.exited) {
     // node-pty on Windows throws for any signal, possibly later in a deferred
     // callback, and its plain kill() already ends the console's processes.
