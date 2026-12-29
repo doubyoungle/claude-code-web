@@ -5,7 +5,6 @@ import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { setTimeout as pause } from "node:timers/promises";
 import { createJiti } from "jiti";
 
 function deferred() {
@@ -148,30 +147,32 @@ export function query({ options }) {
   const preview = await (await request("preview")).json();
   assert.equal(typeof preview.fingerprint, "string");
 
-  // A confirmed restore must survive past the short preview timeout.
-  Object.assign(timeouts.checkpointTimeouts, { preview: 40, restore: 800 });
+  // Keep real filesystem work out of the timeout budget. Only advance the
+  // clock once the mock SDK has entered the confirmed restore phase.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   let started = deferred();
   state.onRestoreStart = started.resolve;
   let pending = request("restore", preview.fingerprint);
   await started.promise;
-  await pause(160);
+  t.mock.timers.tick(timeouts.CHECKPOINT_PREVIEW_TIMEOUT_MS + 1);
   assert.equal(state.restoreSignal.aborted, false);
   state.releaseRestore();
   assert.equal((await pending).status, 200);
   assert.equal(registry.active.has(id), false);
 
   // Its own timeout still aborts the restore and releases the session lock.
-  Object.assign(timeouts.checkpointTimeouts, { preview: 40, restore: 90 });
   started = deferred();
   state.onRestoreStart = started.resolve;
   state.releaseRestore = null;
   pending = request("restore", preview.fingerprint);
   await started.promise;
+  t.mock.timers.tick(timeouts.CHECKPOINT_RESTORE_TIMEOUT_MS);
   assert.equal((await pending).status, 500);
   assert.equal(state.restoreSignal.aborted, true);
   assert.equal(registry.active.has(id), false);
 
   // Before the fingerprint confirmation, the preview phase keeps the short timeout.
+  t.mock.timers.reset();
   Object.assign(timeouts.checkpointTimeouts, { preview: 30, restore: 800 });
   state.slowDryRunMs = 300;
   let restoreStarted = false;

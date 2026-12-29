@@ -87,6 +87,7 @@ test("the page and its files come back sandboxed, the page with the storage shim
     svg.headers.get("content-security-policy"),
     "sandbox; default-src 'none'; base-uri 'none'; form-action 'none'",
   );
+  assert.equal(await svg.text(), fs.readFileSync(path.join(project, "site/pic.svg"), "utf8"));
 
   const ranged = await serve(body.url.replace("index.html", "style.css"), {
     headers: { range: "bytes=0-3" },

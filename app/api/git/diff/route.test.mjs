@@ -647,7 +647,7 @@ test(
   },
 );
 
-test("a tracked file turned into a link is not shown as its target's diff", async () => {
+test("a tracked file turned into a link is not shown as its target's diff", async (t) => {
   const root = largeRepo();
   fs.writeFileSync(path.join(root, "target.txt"), "before\n");
   fs.writeFileSync(path.join(root, "turned.txt"), "file\n");
@@ -655,7 +655,13 @@ test("a tracked file turned into a link is not shown as its target's diff", asyn
   commit(root, "seed");
   fs.writeFileSync(path.join(root, "target.txt"), "after\n");
   fs.rmSync(path.join(root, "turned.txt"));
-  fs.symlinkSync("target.txt", path.join(root, "turned.txt"));
+  try {
+    fs.symlinkSync("target.txt", path.join(root, "turned.txt"));
+  } catch (error) {
+    if (process.platform === "win32" && error.code === "EPERM")
+      return t.skip("Windows denied creation of the file symlink");
+    throw error;
+  }
 
   assert.deepEqual(await diffOf(root, path.join(root, "turned.txt")), { supported: false });
 });
