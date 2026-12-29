@@ -110,8 +110,9 @@ function cli(args: string[], input = "") {
         timeout: 60000,
         maxBuffer: 4 * 1024 * 1024,
       },
-      ({ error, stdout }: { error: Error | null; stdout: string }) => {
-        if (error) reject(new ClaudeSettingsError(422, "Claude CLI 未完成操作，请检查名称、配置和本机网络"));
+      ({ error, stdout, timedOut }: { error: Error | null; stdout: string; timedOut: boolean }) => {
+        if (timedOut) reject(new ClaudeSettingsError(422, "Claude CLI 操作超时，请检查本机网络后重试"));
+        else if (error) reject(new ClaudeSettingsError(422, "Claude CLI 未完成操作，请检查名称、配置和本机网络"));
         else resolve(stdout);
       },
     );

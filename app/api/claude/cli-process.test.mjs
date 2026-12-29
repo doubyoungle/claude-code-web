@@ -48,6 +48,42 @@ function forceKill(pid) {
   } catch {}
 }
 
+test("a CLI deadline releases inherited stdout after its launcher exits", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "claude-orphan-pipe-"));
+  const pidFile = join(dir, "child.pid");
+  t.after(() => {
+    if (existsSync(pidFile)) forceKill(Number(readFileSync(pidFile, "utf8")));
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const launcher = join(dir, "launcher.cjs");
+  writeFileSync(launcher, `
+    const { spawn } = require("node:child_process");
+    const fs = require("node:fs");
+    const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 12000)"], {
+      stdio: ["ignore", "inherit", "inherit"],
+    });
+    fs.writeFileSync(process.argv[2], String(child.pid));
+    child.unref();
+  `);
+  const result = await cliProcess(process.execPath, [launcher, pidFile], {
+    cwd: dir,
+    env: process.env,
+    timeout: 1500,
+  });
+  assert.ok(existsSync(pidFile));
+  assert.equal(result.status, "timeout");
+  assert.ok(result.elapsedMs < 8000, `deadline settled after ${result.elapsedMs} ms`);
+});
+
+test("an already-aborted SDK spawn does not start a process", () => {
+  assert.throws(() => spawnClaudeCodeProcess({
+    command: process.execPath,
+    args: ["-e", "process.exit(0)"],
+    env: process.env,
+    signal: AbortSignal.abort(),
+  }), { name: "AbortError" });
+});
+
 test("Windows .cmd CLI timeout and abort terminate the real grandchild process", {
   skip: process.platform !== "win32",
 }, async (t) => {
@@ -63,6 +99,10 @@ test("Windows .cmd CLI timeout and abort terminate the real grandchild process",
   writeFileSync(cmd, `@echo off\r\nnode "${grand}" %*\r\n`);
   const pids = [];
   t.after(() => {
+    for (const file of ["timeout.pid", "abort.pid", "kill.pid", "overflow.pid"]) {
+      const pidFile = join(dir, file);
+      if (existsSync(pidFile)) pids.push(Number(readFileSync(pidFile, "utf8")));
+    }
     for (const pid of pids) forceKill(pid);
     rmSync(dir, { recursive: true, force: true });
   });
@@ -113,4 +153,19 @@ test("Windows .cmd CLI timeout and abort terminate the real grandchild process",
   second.kill("SIGTERM");
   const [exitAgain] = await Promise.all([exitedAgain, waitUntilDead(killPid)]);
   assert.ok(exitAgain.code !== null || exitAgain.signal !== null);
+
+  const overflowPidFile = join(dir, "overflow.pid");
+  writeFileSync(grand,
+    "require('node:fs').writeFileSync(process.argv[2], String(process.pid));\n" +
+    "process.stdout.write('x'.repeat(65536));\n" +
+    "setInterval(() => {}, 1000);\n",
+  );
+  const overflow = await cliProcess(cmd, [overflowPidFile], {
+    cwd: dir,
+    env: process.env,
+    timeout: 5000,
+    maxBuffer: 1024,
+  });
+  assert.equal(overflow.status, "failure");
+  await waitUntilDead(await waitForPid(overflowPidFile));
 });
