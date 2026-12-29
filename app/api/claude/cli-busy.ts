@@ -26,7 +26,10 @@ async function localDomain(domain: unknown) {
       readFile("/proc/sys/kernel/random/boot_id", "utf8"),
       readlink("/proc/self/ns/pid"),
     ]);
-    return domain === `linux:${boot.trim()}:${namespace}`;
+    const [, token, ...scope] = domain.split(":");
+    if (scope.join(":") !== namespace || token.length < 8) return false;
+    const bootId = boot.trim();
+    return bootId.startsWith(token) || bootId.replaceAll("-", "").startsWith(token);
   }
   return false;
 }

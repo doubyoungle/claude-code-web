@@ -48,6 +48,8 @@ test("busy marker ignores unrelated, idle, malformed and stale processes", async
     const ns = await readlink("/proc/self/ns/pid");
     for (const [pidDomain, expected] of [
       [`linux:${boot}:${ns}`, true],
+      [`linux:${boot.slice(0, 8)}:${ns}`, true],
+      [`linux:${boot.slice(0, 2)}:${ns}`, false],
       [`linux:${randomUUID()}:${ns}`, false],
       [`linux:${boot}:pid:[0]`, false],
     ]) {

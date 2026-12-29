@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { realpathSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, realpath, rm, writeFile, readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readlink, realpath, rm, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -103,6 +103,19 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
       if (!/^\d+\.json$/.test(name)) continue;
       const entry = await readFile(join(sessions, name), "utf8").then(JSON.parse).catch(() => null);
       if (entry?.sessionId === id && entry.status === "busy") {
+        if (process.platform === "linux") {
+          const [, token, ...ns] = String(entry.pidDomain).split(":");
+          const boot = (await readFile("/proc/sys/kernel/random/boot_id", "utf8")).trim();
+          const machine = (await readFile("/etc/machine-id", "utf8").catch(() => "")).trim();
+          const stat = await readFile(`/proc/${entry.pid}/stat`, "utf8");
+          console.log(JSON.stringify({
+            tokenLength: token?.length,
+            namespaceMatches: ns.join(":") === await readlink("/proc/self/ns/pid"),
+            bootMatches: boot.startsWith(token),
+            machineMatches: machine.startsWith(token),
+            startMatches: entry.procStart === stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19],
+          }));
+        }
         console.log(JSON.stringify({
           stage: "marker",
           pidMatches: entry.pid === Number(name.slice(0, -5)),
