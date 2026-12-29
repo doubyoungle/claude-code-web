@@ -37,7 +37,7 @@ jobs:
           $dir = Join-Path $env:RUNNER_TEMP 'Candidate Test'
           $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
           $name = 'Claude Code Web'
-          if (Get-ItemPropertyValue $run $name -ErrorAction SilentlyContinue) { throw 'Existing login item' }
+          if ($null -ne [Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run', $name, $null)) { throw 'Existing login item' }
           $p = Start-Process $setup -ArgumentList "/CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$dir`"" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Install failed $($p.ExitCode)" }
           node packaging/windows/smoke.mjs "$dir"
@@ -48,7 +48,7 @@ jobs:
           Set-ItemProperty $run $name ('"' + $dir + '\Claude Code Web.exe" --login')
           $p = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
           if ($p.ExitCode -ne 0 -or (Test-Path "$dir\Claude Code Web.exe")) { throw 'Uninstall failed' }
-          if (Get-ItemPropertyValue $run $name -ErrorAction SilentlyContinue) { throw 'Stale login item' }
+          if ($null -ne [Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run', $name, $null)) { throw 'Stale login item' }
           $hash = (Get-FileHash $setup).Hash.ToLower()
           "$hash  $(Split-Path $setup -Leaf)" | Set-Content build/windows/SHA256SUMS.txt -Encoding ascii
           "Candidate installer SHA256 $hash"
