@@ -46,6 +46,7 @@ namespace ClaudeCodeWeb
         const string Port = "30142";
         const string Url = "http://127.0.0.1:30142/";
         const string MutexName = @"Local\local.claudecodeweb.desktop";
+        const string OpenEventName = MutexName + ".open";
 
         readonly string appDir = Path.GetDirectoryName(Application.ExecutablePath);
         readonly Control ui = new Control();
@@ -53,6 +54,8 @@ namespace ClaudeCodeWeb
         readonly Queue<string> logTail = new Queue<string>();
 
         Mutex single;
+        EventWaitHandle openEvent;
+        RegisteredWaitHandle openRequest;
         NotifyIcon tray;
         ContextMenuStrip menu;
         ToolStripMenuItem statusItem;
@@ -72,16 +75,26 @@ namespace ClaudeCodeWeb
         bool quitting;
         bool openWhenReady;
         bool startupDialogShown;
+        bool loginLaunch;
         string detail = "正在启动";
 
         public bool Start(bool atLogin)
         {
             ui.CreateControl();
+            loginLaunch = atLogin;
             bool created;
             single = new Mutex(true, MutexName, out created);
             if (!created)
             {
-                if (!atLogin) OpenUrl();
+                if (!atLogin)
+                {
+                    try
+                    {
+                        using (EventWaitHandle existing = EventWaitHandle.OpenExisting(OpenEventName))
+                            existing.Set();
+                    }
+                    catch (WaitHandleCannotBeOpenedException) { }
+                }
                 single.Dispose();
                 single = null;
                 return false;
@@ -96,7 +109,7 @@ namespace ClaudeCodeWeb
             }
             if (!PortAvailable())
             {
-                MessageBox.Show(
+                if (!atLogin) MessageBox.Show(
                     "端口 " + Port + " 已被占用。请先关闭占用该端口的程序，再重新启动 Claude Code Web。",
                     AppName,
                     MessageBoxButtons.OK,
@@ -105,6 +118,20 @@ namespace ClaudeCodeWeb
                 return false;
             }
             BuildTray();
+            openEvent = new EventWaitHandle(false, EventResetMode.AutoReset, OpenEventName);
+            openRequest = ThreadPool.RegisterWaitForSingleObject(openEvent, delegate
+            {
+                try
+                {
+                    ui.BeginInvoke(new Action(delegate
+                    {
+                        if (quitting) return;
+                        if (ready) OpenUrl();
+                        else openWhenReady = true;
+                    }));
+                }
+                catch (InvalidOperationException) { }
+            }, null, Timeout.Infinite, false);
             openWhenReady = !atLogin;
             try
             {
@@ -208,7 +235,9 @@ namespace ClaudeCodeWeb
             if (!File.Exists(node) || !File.Exists(script))
                 throw new Exception("应用文件不完整，请重新安装 Claude Code Web。");
 
-            string localData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string localData = Environment.GetEnvironmentVariable("LOCALAPPDATA");
+            if (string.IsNullOrEmpty(localData) || !Path.IsPathRooted(localData))
+                localData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             if (string.IsNullOrEmpty(localData))
                 localData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AppData", "Local");
             string logs = Path.Combine(localData, AppName, "Logs");
@@ -414,10 +443,11 @@ namespace ClaudeCodeWeb
                 if (!ready && !startupDialogShown) FailStartup("服务启动失败，请查看日志。", true);
                 return;
             }
-            if (PingServer())
+            if (PingServer(server))
             {
                 if (checkTimer != null) checkTimer.Stop();
                 ready = true;
+                AppendLog("[Claude Code Web] Verified listener PID " + server.Id.ToString(CultureInfo.InvariantCulture));
                 detail = "运行中";
                 UpdateMenu();
                 if (openWhenReady)
@@ -434,25 +464,62 @@ namespace ClaudeCodeWeb
             }
         }
 
-        static bool PingServer()
+        static bool PingServer(Process process)
         {
             try
             {
+                if (HasExited(process) || !OwnsListener(process.Id)) return false;
                 HttpWebRequest request = (HttpWebRequest)WebRequest.Create(Url);
                 request.Method = "HEAD";
                 request.Proxy = null;
                 request.Timeout = 1000;
                 request.ReadWriteTimeout = 1000;
                 request.KeepAlive = false;
+                request.AllowAutoRedirect = false;
                 using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
                 {
-                    return response.StatusCode == HttpStatusCode.OK;
+                    return response.StatusCode == HttpStatusCode.OK && !HasExited(process) && OwnsListener(process.Id);
                 }
             }
             catch (Exception)
             {
                 return false;
             }
+        }
+
+        // Windows exposes the PID of each IPv4 listener. Our child must own
+        // 127.0.0.1:30142 even when another HTTP service answers during startup.
+        static bool OwnsListener(int pid)
+        {
+            const int InsufficientBuffer = 122;
+            const int OwnerPidListeners = 3;
+            const int RowSize = 24;
+            int size = 0;
+            int result = Native.GetExtendedTcpTable(IntPtr.Zero, ref size, false, 2, OwnerPidListeners, 0);
+            int port = int.Parse(Port, CultureInfo.InvariantCulture);
+            for (int attempt = 0; attempt < 2 && result == InsufficientBuffer && size > 4 && size <= 16 * 1024 * 1024; attempt++)
+            {
+                int capacity = size;
+                IntPtr table = Marshal.AllocHGlobal(capacity);
+                try
+                {
+                    result = Native.GetExtendedTcpTable(table, ref size, false, 2, OwnerPidListeners, 0);
+                    if (result != 0) continue;
+                    int count = Marshal.ReadInt32(table);
+                    if (count < 0 || count > (capacity - 4) / RowSize) return false;
+                    for (int index = 0; index < count; index++)
+                    {
+                        int offset = 4 + index * RowSize;
+                        int address = Marshal.ReadInt32(table, offset + 4);
+                        int wirePort = Marshal.ReadInt32(table, offset + 8) & 0xffff;
+                        int localPort = (ushort)IPAddress.NetworkToHostOrder((short)wirePort);
+                        int owner = Marshal.ReadInt32(table, offset + 20);
+                        if (address == 0x0100007f && localPort == port && owner == pid) return true;
+                    }
+                }
+                finally { Marshal.FreeHGlobal(table); }
+            }
+            return false;
         }
 
         void ServerExited(Process process)
@@ -486,7 +553,7 @@ namespace ClaudeCodeWeb
             stopping = true;
             StopServer();
             stopping = false;
-            MessageBox.Show(text, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (!loginLaunch) MessageBox.Show(text, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
             quitting = true;
             Cleanup();
             ExitThread();
@@ -608,6 +675,8 @@ namespace ClaudeCodeWeb
         void Cleanup()
         {
             quitting = true;
+            if (openRequest != null) { openRequest.Unregister(null); openRequest = null; }
+            if (openEvent != null) { openEvent.Dispose(); openEvent = null; }
             if (checkTimer != null)
             {
                 checkTimer.Stop();
@@ -640,8 +709,9 @@ namespace ClaudeCodeWeb
             base.ExitThreadCore();
         }
 
-        static void OpenUrl()
+        void OpenUrl()
         {
+            if (!ready || server == null || !PingServer(server)) return;
             try
             {
                 Process.Start(new ProcessStartInfo(Url) { UseShellExecute = true });
@@ -794,5 +864,8 @@ namespace ClaudeCodeWeb
 
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool CloseHandle(IntPtr handle);
+
+        [DllImport("iphlpapi.dll")]
+        public static extern int GetExtendedTcpTable(IntPtr table, ref int size, bool order, int family, int tableClass, int reserved);
     }
 }
