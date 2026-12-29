@@ -62,6 +62,8 @@ type ForegroundState = boolean | undefined;
 // while the interactive host is reading the next top-level command. Keeping
 // this out of the PTY means neither a custom prompt nor output like "PS >"
 // can make a running command look idle. The kernel object dies with the shell.
+// Set() must stay in the condition. As a standalone statement it overwrites
+// the previous command's `$?` before PSReadLine or a custom reader can see it.
 function powerShellStartup(id: string): string {
   return `& {
     if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { return }
@@ -70,8 +72,9 @@ function powerShellStartup(id: string): string {
     $ccwIdle = [Threading.EventWaitHandle]::new($false, 'ManualReset', 'Local\\ClaudeCodeWeb-${id}')
     $function:global:PSConsoleHostReadLine = {
       try {
-        if (!$NestedPromptLevel) { [void]$ccwIdle.Set() }
-        & $ccwReadLine @args
+        if ($NestedPromptLevel -or $ccwIdle.Set()) {
+          & $ccwReadLine @args
+        }
       } finally {
         [void]$ccwIdle.Reset()
       }

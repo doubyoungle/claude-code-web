@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { appendFileSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { get } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -11,6 +11,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 assert.equal(process.platform, "win32", "Requires a running Windows desktop build");
 const cwd = realpathSync.native(mkdtempSync(join(tmpdir(), "ccw-detach-")));
+const results = join(cwd, "results.log");
 const api = "http://127.0.0.1:30142/api";
 const terminals = ["idle", "external", "builtin", "loop", "subscribed"].map((name) => ({
   name, id: randomBytes(16).toString("hex"),
@@ -22,7 +23,7 @@ const tasks = terminals.slice(1);
 function log(event, data) {
   const line = [new Date().toISOString(), event, JSON.stringify(data)].join(" ");
   console.log(line);
-  appendFileSync(join(cwd, "results.log"), line + "\n");
+  if (event !== "passed") appendFileSync(results, line + "\n");
 }
 
 function marker(name) {
@@ -200,15 +201,37 @@ async function check() {
 }
 
 log("fixture", basename(cwd));
+let checked = false;
 try {
   await check();
+  checked = true;
 } finally {
   for (const t of terminals) t.response?.destroy();
   const cleanup = await Promise.allSettled(terminals.filter((t) => t.created).map(async (t) => {
     assert.equal(await status(t, "DELETE"), 200);
     assert.equal(await status(t), 404);
   }));
-  assert.ok(cleanup.every((result) => result.status === "fulfilled"), "Check fixture cleanup");
+  const failures = cleanup.filter((result) => result.status === "rejected");
+  if (failures.length) {
+    const error = new AggregateError(failures.map((result) => result.reason), "Check fixture cleanup");
+    if (checked) throw error;
+    console.error(error); // Preserve the original check failure.
+  }
+}
+// DELETE/404 confirms registry removal, but ConPTY may still hold the cwd.
+const original = terminals.flatMap((t) => [t.guard, t.shell]).concat(external.child);
+await until(() => {
+  const table = processes();
+  return original.every((p) => table.get(p.ProcessId)?.born !== p.born);
+}, "the original guards, shells and foreground task to exit");
+
+const evidence = readFileSync(results);
+try {
+  rmSync(cwd, { recursive: true, maxRetries: 10, retryDelay: 150 });
+} catch (error) {
+  // Recursive removal may have deleted the log before hitting a locked file.
+  try { writeFileSync(results, evidence, { flag: "wx" }); }
+  catch (restore) { if (restore.code !== "EEXIST") console.error(restore); }
+  throw error;
 }
 log("passed", terminals.map((t) => t.name));
-rmSync(cwd, { recursive: true });

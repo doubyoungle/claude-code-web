@@ -120,10 +120,7 @@ test("Windows process probe distinguishes a confirmed idle shell from a failure"
   assert.equal(await runsWindowsChildProcess(4242, async () => "0", true, "bad'id"), undefined);
 });
 
-test("a PowerShell cmdlet with no child survives expiry, then Ctrl+C makes the shell reclaimable", {
-  skip: process.platform !== "win32",
-  timeout: 60000,
-}, async (t) => {
+async function powerShellFixture(t, beforeStartup = "") {
   const home = await mkdtemp(join(tmpdir(), "ccw-ps-idle-"));
   let id;
   t.after(async () => {
@@ -136,6 +133,10 @@ test("a PowerShell cmdlet with no child survives expiry, then Ctrl+C makes the s
   // Exercise the production startup and expiry paths without loading a developer's profile.
   t.mock.method(pty, "spawn", (file, args, options) => {
     assert.match(file, /(?:powershell|pwsh)\.exe$/i);
+    if (beforeStartup) {
+      assert.equal(args.at(-2), "-Command");
+      args = [...args.slice(0, -1), beforeStartup + "\n" + args.at(-1)];
+    }
     return start(file, ["-NoProfile", ...args], {
       ...options,
       env: { ...options.env, USERPROFILE: home, HOME: home, APPDATA: home, LOCALAPPDATA: home },
@@ -146,19 +147,29 @@ test("a PowerShell cmdlet with no child survives expiry, then Ctrl+C makes the s
   const subscribe = () => manager.subscribeTerminal(id, (event) => {
     if (event.type === "output" && event.data.includes("\x1b[6n")) manager.writeTerminal(id, "\x1b[1;1R");
   });
-  async function waitFor(pattern) {
+  async function waitFor(pattern, from = 0) {
     const deadline = Date.now() + 15000;
-    while (!pattern.test(record.backlog)) {
+    while (!pattern.test(record.backlog.slice(from))) {
       assert.ok(!record.exited && Date.now() < deadline, "Expected " + pattern);
       await pause(50);
     }
+    return record.backlog.slice(from);
   }
+  return { id, record, subscribe, waitFor };
+}
+
+test("a PowerShell cmdlet with no child survives expiry, then Ctrl+C makes the shell reclaimable", {
+  skip: process.platform !== "win32",
+  timeout: 60000,
+}, async (t) => {
+  const { id, record, subscribe, waitFor } = await powerShellFixture(t);
   async function expire() {
     clearTimeout(record.cleanupTimer);
     await expireTerminal(id, record);
   }
   const first = subscribe();
-  await waitFor(/> /);
+  // ConPTY may encode the trailing space as a one-column cursor advance.
+  await waitFor(/>(?: |\x1b\[1C)/);
   await pause(250);
   manager.writeTerminal(id, "function prompt { 'PROMPT-'+$PID+' ' }; Write-Output ('RUNNING-'+$PID); Start-Sleep 90\r");
   await waitFor(/RUNNING-\d+/);
@@ -177,6 +188,40 @@ test("a PowerShell cmdlet with no child survives expiry, then Ctrl+C makes the s
   assert.equal(manager.hasTerminal(id), false);
 });
 
+test("PowerShell preserves command status for the prompt, the original reader and the next command", {
+  skip: process.platform !== "win32",
+  timeout: 60000,
+}, async (t) => {
+  // Install a profile-like reader before the production startup script wraps it.
+  // Capture $? as its very first statement, just as PSReadLine does.
+  const { id, record, subscribe, waitFor } = await powerShellFixture(t, `
+    function global:prompt { 'PROMPT-' + $PID + '-' + $? + ' ' }
+    function global:PSConsoleHostReadLine {
+      $global:readStatus = $?
+      $global:readExit = $LASTEXITCODE
+      $Host.UI.ReadLine()
+    }
+  `);
+  subscribe();
+  await waitFor(/PROMPT-\d+-(True|False)/);
+  const pid = record.pty.pid;
+  const prompt = new RegExp("PROMPT-" + pid + "-(True|False)");
+  async function run(line) {
+    const from = record.backlog.length;
+    assert.ok(manager.writeTerminal(id, line + "\r"));
+    return waitFor(prompt, from);
+  }
+  for (const [command, status, code] of [
+    ["cmd.exe /d /c exit 0", "True", 0],
+    ["Write-Error 'expected' -ErrorAction SilentlyContinue", "False", 0],
+    ["cmd.exe /d /c exit 7", "False", 7],
+  ]) {
+    assert.match(await run(command), new RegExp("PROMPT-" + pid + "-" + status));
+    const result = await run('Write-Output "CHECK-$PID-$readStatus-$?-$readExit-$LASTEXITCODE"');
+    assert.match(result, new RegExp("CHECK-" + [pid, status, status, code, code].join("-")));
+  }
+});
+
 test(
   "Windows terminal busy check finds a live child process and ignores an idle process",
   { skip: process.platform !== "win32" },
@@ -190,6 +235,7 @@ test(
     const children = [];
     t.after(() => {
       for (const child of children) {
+        if (!child.pid || child.exitCode !== null || child.signalCode !== null) continue;
         try {
           execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
         } catch {
@@ -197,40 +243,32 @@ test(
         }
       }
     });
-    const busy = spawn(
-      process.execPath,
-      [
-        "-e",
-        'const {spawn}=require("child_process"); spawn(process.execPath,["-e","setTimeout(()=>{},30000)"],{stdio:"ignore"}); console.log("ready"); setTimeout(()=>{},30000);',
-      ],
-      { stdio: ["ignore", "pipe", "ignore"], windowsHide: true },
-    );
-    children.push(busy);
-    await new Promise((resolve, reject) => {
-      let output = "";
-      busy.stdout.on("data", (chunk) => {
-        output += chunk;
-        if (output.includes("ready")) resolve();
+    // Forward stdout through each parent so only the innermost process can
+    // signal readiness. Windows may take seconds to start a grandchild.
+    async function startTree(role) {
+      const child = spawn(process.execPath, ["scripts/windows-terminal-process-fixture.mjs", role], {
+        stdio: ["ignore", "pipe", "ignore"], windowsHide: true,
       });
-      busy.once("exit", () => reject(new Error("busy fixture exited")));
-    });
+      children.push(child);
+      await new Promise((resolve, reject) => {
+        let output = "";
+        child.stdout.on("data", (chunk) => {
+          output += chunk;
+          if (output.includes("ready")) resolve();
+        });
+        child.once("error", reject);
+        child.once("exit", () => reject(new Error("Process tree exited before readiness")));
+      });
+      return child;
+    }
+    const busy = await startTree("shell");
     assert.equal(await observe(busy.pid), true);
 
     assert.equal(await observe(busy.pid, true), false, "idle shell under a guard");
-    const guard = spawn(process.execPath, ["-e",
-      'require("child_process").spawn(process.execPath,["-e",process.argv[1]],{stdio:"ignore"});',
-      'require("child_process").spawn(process.execPath,["-e","setTimeout(()=>{},30000)"],{stdio:"ignore"});',
-    ], { stdio: "ignore", windowsHide: true });
-    children.push(guard);
-    await pause(500);
+    const guard = await startTree("guard");
     assert.equal(await observe(guard.pid, true), true, "task under a guarded shell");
 
-    const idle = spawn(process.execPath, ["-e", "setTimeout(()=>{},30000)"], {
-      stdio: "ignore",
-      windowsHide: true,
-    });
-    children.push(idle);
-    await pause(100);
+    const idle = await startTree("leaf");
     assert.equal(await observe(idle.pid), false);
   },
 );
