@@ -124,7 +124,7 @@ interface Props {
   onMentionLines?: (relativePath: string, startLine: number, endLine: number) => void;
   /** Insert this file's relative path into the chat input (a mention). */
   onAtMention?: (relativePath: string, isDir: boolean) => void;
-  /** Quote text selected in the Markdown preview; absent while the setting is off or the tab is not shown. */
+  onFileSaved?: () => void;
   gitRefreshKey?: number;
   initialDisplayMode?: DisplayMode;
   /** PDF page to open on first render (`#page=N` from a markdown link). */
@@ -1243,6 +1243,7 @@ export function FileViewer({
   onOpenFile,
   onMentionLines,
   onAtMention,
+  onFileSaved,
   gitRefreshKey,
   initialDisplayMode,
   initialState,
@@ -1305,6 +1306,7 @@ export function FileViewer({
       onOpenFile={onOpenFile}
       onMentionLines={onMentionLines}
       onAtMention={onAtMention}
+      onFileSaved={onFileSaved}
       gitRefreshKey={gitRefreshKey}
       initialDisplayMode={initialDisplayMode}
       initialState={initialState}
@@ -1322,6 +1324,7 @@ function TextFileViewer({
   onOpenFile,
   onMentionLines,
   onAtMention,
+  onFileSaved,
   gitRefreshKey,
   initialDisplayMode,
   initialState,
@@ -1550,6 +1553,7 @@ function TextFileViewer({
         else if (getFileDraftRevision(filePath, revision)) setSaveError(result.error);
         return;
       }
+      onFileSaved?.();
       const after = fileDraftAfterSave(revision, text);
       const moved = after.kind !== "gone" && after.filePath !== filePath;
       if (after.kind === "done") {
@@ -1567,7 +1571,7 @@ function TextFileViewer({
       savingRef.current = false;
       setSaving(false);
     }
-  }, [fetchContent, filePath, finishEditing]);
+  }, [fetchContent, filePath, finishEditing, onFileSaved]);
 
   // Back to the file as it is on disk, dropping the draft (after asking).
   const reloadDraft = useCallback(async () => {

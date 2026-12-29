@@ -23,7 +23,7 @@ git(
   "-qm",
   "fixture",
 );
-writeFileSync(join(cwd, "example.txt"), "updated-text\n");
+writeFileSync(join(cwd, "example.txt"), "original-text\nupdated-text\n");
 writeFileSync(join(cwd, "other file.md"), "preview-text\n");
 writeFileSync(join(cwd, "denied.html"), "<p>sourceFixture</p><script>window.executed = true</script>");
 const browser = await launchBrowser();
@@ -138,15 +138,17 @@ try {
   await top("Git Diff").click();
   await panel.locator(".sidebar-files-scroll").getByText("example.txt", { exact: true }).first().click();
   await panel.getByText("original-text", { exact: false }).first().waitFor();
+  await panel.getByLabel("3 个变更文件，新增 3 行，删除 0 行", { exact: true }).waitFor();
   console.log("git diff");
   await panel.getByRole("button", { name: "编辑", exact: true }).click();
   const editor = panel.locator("textarea.file-text-editor");
-  await editor.fill("edited-from-diff\n");
+  await editor.fill("edited-from-diff\nupdated-text\n");
   await panel.getByRole("button", { name: "保存", exact: true }).click();
   await editor.waitFor({ state: "detached" });
-  assert.equal(readFileSync(join(cwd, "example.txt"), "utf8"), "edited-from-diff\n");
+  assert.equal(readFileSync(join(cwd, "example.txt"), "utf8"), "edited-from-diff\nupdated-text\n");
   await panel.getByText("edited-from-diff", { exact: false }).first().waitFor();
-  console.log("Git view edit, save and refreshed diff passed");
+  await panel.getByLabel("3 个变更文件，新增 4 行，删除 1 行", { exact: true }).waitFor();
+  console.log("Git save refreshed both the diff and project line counts");
   await button("发送").click();
   await page.getByText("已检查引用的文件。接下来可以在 Git Diff 中核对修改。").waitFor();
   assert.deepEqual(sent, [

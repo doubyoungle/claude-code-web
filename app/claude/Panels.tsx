@@ -233,6 +233,7 @@ function Files({
   const [count, setCount] = useState(0);
   const [uploading, setUploading] = useState(false);
   const [reload, setReload] = useState(0);
+  const refreshFiles = useCallback(() => setReload((n) => n + 1), []);
   const toastId = useRef(0);
   const [queue, setQueue] = useState<(FileExplorerToast & { id: number })[]>([]);
   const toast = queue[0];
@@ -356,7 +357,7 @@ function Files({
             草稿 ({recovery.length})
           </button>
         )}
-        <button title="刷新文件和变更" onClick={() => setReload((n) => n + 1)}>
+        <button title="刷新文件和变更" onClick={refreshFiles}>
           <RefreshIcon />
         </button>
       </div>
@@ -424,6 +425,7 @@ function Files({
                     <FileViewer
                       filePath={tab.filePath}
                       cwd={cwd}
+                      onFileSaved={refreshFiles}
                       gitRefreshKey={refresh}
                       initialDisplayMode={tab.initialDisplayMode}
                       initialPage={tab.page}
