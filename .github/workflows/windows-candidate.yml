@@ -6,6 +6,7 @@ on:
       - .github/workflows/windows-candidate.yml
       - packaging/windows/**
       - package.json
+      - next.config.ts
   workflow_dispatch:
 permissions:
   contents: read

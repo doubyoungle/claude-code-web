@@ -107,6 +107,7 @@ if [[ "$verify_stage" == 1 ]]; then
   exit 0
 fi
 codesign --force --sign - "$app"
+node packaging/macos/smoke.mjs "$app"
 codesign --verify --strict "$app"
 pkg="$out/Claude-Code-Web-$version-$arch.pkg"
 pkgbuild --analyze --root "$stage" "$out/components.plist"

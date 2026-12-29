@@ -12,7 +12,11 @@ const nextConfig: NextConfig = {
   devIndicators: false,
   outputFileTracingRoot: configDir,
   // Proxy buffers API bodies. Allow 100 MiB multipart uploads plus framing.
-  experimental: { proxyClientMaxBodySize: "128mb" },
+  experimental: {
+    proxyClientMaxBodySize: "128mb",
+    // Desktop resources are sealed on macOS and may be read-only on Windows.
+    ...(process.env.CLAUDE_DESKTOP_BUILD === "1" ? { isrFlushToDisk: false } : {}),
+  },
   images: { unoptimized: true },
   turbopack: {
     rules: {
