@@ -107,7 +107,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
           stage: "marker",
           pidMatches: entry.pid === Number(name.slice(0, -5)),
           childMatches: entry.pid === child.pid,
-          domain: String(entry.pidDomain).replace(/[a-f0-9-]{8,}/gi, "#").slice(0, 80),
+          domainKind: String(entry.pidDomain).split(":")[0],
           startType: typeof entry.procStart,
         }));
         return true;

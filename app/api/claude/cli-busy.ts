@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, readlink } from "node:fs/promises";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -16,6 +17,20 @@ async function marker(path: string) {
   }
 }
 
+// A shared profile can hold markers from other boots and PID namespaces.
+async function localDomain(domain: unknown) {
+  if (domain == null || domain === process.platform) return true;
+  if (process.platform === "win32") return domain === "win32:" + hostname().toLowerCase();
+  if (process.platform === "linux" && typeof domain === "string" && domain.startsWith("linux:")) {
+    const [boot, namespace] = await Promise.all([
+      readFile("/proc/sys/kernel/random/boot_id", "utf8"),
+      readlink("/proc/self/ns/pid"),
+    ]);
+    return domain === `linux:${boot.trim()}:${namespace}`;
+  }
+  return false;
+}
+
 // Local Claude Code publishes a per-process marker during a turn. This is
 // advisory: older versions may not publish one, and idle sessions stay open.
 export async function cliBusy(id: string) {
@@ -27,7 +42,7 @@ export async function cliBusy(id: string) {
       const info = await marker(join(dir, file.name));
       if (info.sessionId !== id || info.status !== "busy" || info.pid !== Number(file.name.slice(0, -5)))
         continue;
-      if (info.pidDomain && info.pidDomain !== process.platform) continue;
+      if (!(await localDomain(info.pidDomain))) continue;
       process.kill(info.pid, 0);
       // macOS markers include the UTC ps start time. Ignore a recycled PID.
       if (process.platform === "darwin" && info.procStart) {

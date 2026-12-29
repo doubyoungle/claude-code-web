@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile, mkdir, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdtemp, writeFile, mkdir, readFile, readlink, rm } from "node:fs/promises";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { createJiti } from "jiti";
 import { randomUUID } from "node:crypto";
@@ -33,6 +33,28 @@ test("busy marker ignores unrelated, idle, malformed and stale processes", async
   await writeFile(path, JSON.stringify(entry));
   assert.equal(await cliBusy(sessionId), true);
   assert.equal(await cliBusy(randomUUID()), false);
+  await writeFile(path, JSON.stringify({ ...entry, pidDomain: "unknown" }));
+  assert.equal(await cliBusy(sessionId), false);
+  await writeFile(path, JSON.stringify({ ...entry, pidDomain: process.platform }));
+  assert.equal(await cliBusy(sessionId), true);
+  if (process.platform === "win32") {
+    await writeFile(path, JSON.stringify({ ...entry, pidDomain: "win32:" + hostname().toLowerCase() }));
+    assert.equal(await cliBusy(sessionId), true);
+    await writeFile(path, JSON.stringify({ ...entry, pidDomain: "win32:other-" + randomUUID() }));
+    assert.equal(await cliBusy(sessionId), false);
+  }
+  if (process.platform === "linux") {
+    const boot = (await readFile("/proc/sys/kernel/random/boot_id", "utf8")).trim();
+    const ns = await readlink("/proc/self/ns/pid");
+    for (const [pidDomain, expected] of [
+      [`linux:${boot}:${ns}`, true],
+      [`linux:${randomUUID()}:${ns}`, false],
+      [`linux:${boot}:pid:[0]`, false],
+    ]) {
+      await writeFile(path, JSON.stringify({ ...entry, pidDomain }));
+      assert.equal(await cliBusy(sessionId), expected);
+    }
+  }
   await writeFile(path, JSON.stringify({ ...entry, status: "idle" }));
   assert.equal(await cliBusy(sessionId), false);
   await writeFile(path, "{");
