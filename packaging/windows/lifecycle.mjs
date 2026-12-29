@@ -90,17 +90,25 @@ async function exercise(actions, control) {
       }, "Launcher did not verify listener", 40000);
       assert.equal((await fetch(endpoint + "/claude", { signal: AbortSignal.timeout(5000) })).status, 200);
       await verifyDesktopTerminal(endpoint, home, async (send) => {
-        async function task(name) {
-          await send(`powershell.exe -NoProfile -Command 'Set-Content ${name}.txt $PID -Encoding ASCII; Start-Sleep 150'\r`);
-          return until(() => Number(read(join(home, name + ".txt")).trim()), "Foreground task did not start");
+        const pidFile = (name) => Number(read(join(home, name + ".txt")).trim());
+        async function task(name, setup = "") {
+          await send(`${setup}powershell.exe -NoProfile -Command 'Set-Content ${name}.txt $PID -Encoding ASCII; Start-Sleep 150'\r`);
+          return until(() => pidFile(name), name + " foreground task did not start");
         }
         if (action === "kill-tray") {
-          const interrupted = await task("interrupt");
+          // PowerShell may still discard input after the native process exits.
+          // Install a prompt hook in the same command as the first task, so
+          // only the original shell returning to its prompt signals readiness.
+          const interrupted = await task("interrupt",
+            "Set-Content shell.txt $PID -Encoding ASCII; function prompt { Set-Content ready.txt $PID -Encoding ASCII; 'PS> ' }; ");
+          const shell = pidFile("shell");
+          assert.ok(shell && !pidFile("ready"), "Expected an active task before Ctrl+C");
           await send("\x03");
           await until(() => {
             try { process.kill(interrupted, 0); return false; }
             catch (error) { if (error.code !== "ESRCH") throw error; return true; }
           }, "Ctrl+C did not stop the foreground task");
+          await until(() => pidFile("ready") === shell, "Original shell did not return to its prompt after Ctrl+C");
         }
         const foreground = await task(action);
         execFileSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", observer], {
