@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
+import { rm } from "node:fs/promises";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -169,5 +170,8 @@ setInterval(()=>{},1000);
   for (const pid of fixturePids) if (alive(pid)) {
     try { kill(pid); } catch { /* Exited during cleanup. */ }
   }
-  rmSync(root, { recursive: true, force: true, maxRetries: 12, retryDelay: 150 });
+  // taskkill can return before the tray's executable has been released.
+  // Let libuv observe process exits before removing the fixture on Windows.
+  await until(() => [...launchers].every(child => !child.pid || exited(child)), "Fixture tray still running");
+  await rm(root, { recursive: true, force: true, maxRetries: 12, retryDelay: 150 });
 }
