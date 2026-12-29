@@ -70,11 +70,16 @@ test("Windows process probe distinguishes a confirmed idle shell from a failure"
   const { runsWindowsChildProcess } = manager;
   assert.equal(await runsWindowsChildProcess(4242, async (_file, args) => {
     const script = args.at(-1);
-    assert.match(script, /ParentProcessId=4242/);
+    assert.match(script, /Get-Children 4242/);
     assert.match(script, /Get-CimInstance.*-ErrorAction Stop/);
     assert.match(script, /Get-WmiObject.*-ErrorAction Stop/);
     return "1\r\n";
   }), true);
+  assert.equal(await runsWindowsChildProcess(4242, async (_file, args) => {
+    assert.match(args.at(-1), /Count -ne 1/);
+    assert.ok(args.at(-1).includes("Get-Children ($commands[0].ProcessId)"));
+    return "0";
+  }, true), false);
   assert.equal(await runsWindowsChildProcess(4242, async () => "0\r\n"), false);
   assert.equal(await runsWindowsChildProcess(4242, async () => ""), undefined);
   assert.equal(await runsWindowsChildProcess(4242, async () => { throw Error("query timed out"); }), undefined);
@@ -86,9 +91,9 @@ test(
   async (t) => {
     // A cold CIM provider may time out under parallel CI load. Like the
     // reaper, retry only an inconclusive observation, never a wrong result.
-    async function observe(pid) {
-      const first = await terminalChecks.runsForegroundProgram(pid);
-      return first ?? terminalChecks.runsForegroundProgram(pid);
+    async function observe(pid, guarded = false) {
+      const first = await terminalChecks.runsForegroundProgram(pid, guarded);
+      return first ?? terminalChecks.runsForegroundProgram(pid, guarded);
     }
     const children = [];
     t.after(() => {
@@ -118,6 +123,15 @@ test(
       busy.once("exit", () => reject(new Error("busy fixture exited")));
     });
     assert.equal(await observe(busy.pid), true);
+
+    assert.equal(await observe(busy.pid, true), false, "idle shell under a guard");
+    const guard = spawn(process.execPath, ["-e",
+      'require("child_process").spawn(process.execPath,["-e",process.argv[1]],{stdio:"ignore"});',
+      'require("child_process").spawn(process.execPath,["-e","setTimeout(()=>{},30000)"],{stdio:"ignore"});',
+    ], { stdio: "ignore", windowsHide: true });
+    children.push(guard);
+    await pause(500);
+    assert.equal(await observe(guard.pid, true), true, "task under a guarded shell");
 
     const idle = spawn(process.execPath, ["-e", "setTimeout(()=>{},30000)"], {
       stdio: "ignore",

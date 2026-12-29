@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 import { execFile } from "child_process";
 import { readFile } from "fs/promises";
+import { win32 } from "node:path";
 import { homedir } from "os";
 import type { IPty } from "node-pty";
 import { samePath } from "./paths";
@@ -17,6 +18,7 @@ type TerminalListener = (event: TerminalEvent) => void;
 
 interface TerminalRecord {
   pty: IPty;
+  guarded: boolean;
   cwd: string;
   /** The directory that this shell opened, before aliases can be retargeted. */
   windowsCwd?: string;
@@ -62,16 +64,20 @@ export async function runsWindowsChildProcess(
       else resolve(stdout);
     });
   }),
+  guarded = false,
 ): Promise<ForegroundState> {
   if (!Number.isSafeInteger(shellPid) || shellPid <= 0) return undefined;
   const powershell =
     resolveWindowsExecutable("powershell.exe", process.env) ||
     `${process.env.SystemRoot || "C:\\Windows"}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
   const script =
-    `$filter = 'ParentProcessId=${shellPid}'; ` +
+    "function Get-Children([int]$parent) { $filter = 'ParentProcessId=' + $parent; " +
     "try { $children = Get-CimInstance Win32_Process -Filter $filter -ErrorAction Stop } " +
     "catch { try { $children = Get-WmiObject Win32_Process -Filter $filter -ErrorAction Stop } catch { exit 2 } }; " +
-    "$commands = $children | Where-Object { $_.Name -notmatch '^(?:conhost|OpenConsole)\\.exe$' }; " +
+    "$children | Where-Object { $_.Name -notmatch '^(?:conhost|OpenConsole)\\.exe$' } }; " +
+    " $commands = @(Get-Children " + shellPid + "); " +
+    // With a desktop guard, the shell itself is not a foreground task.
+    (guarded ? "if ($commands.Count -ne 1) { exit 2 }; $commands = @(Get-Children ($commands[0].ProcessId)); " : "") +
     "if ($commands) { [Console]::Out.Write('1') } else { [Console]::Out.Write('0') }";
   try {
     const stdout = (await run(powershell, ["-NoProfile", "-NonInteractive", "-Command", script])).trim();
@@ -83,8 +89,8 @@ export async function runsWindowsChildProcess(
   return undefined;
 }
 
-async function runsForegroundProgram(shellPid: number): Promise<ForegroundState> {
-  if (process.platform === "win32") return runsWindowsChildProcess(shellPid);
+async function runsForegroundProgram(shellPid: number, guarded = false): Promise<ForegroundState> {
+  if (process.platform === "win32") return runsWindowsChildProcess(shellPid, undefined, guarded);
   // A pty's shell leads its session, so its process group has its pid.
   const foreign = (tpgid: number) => tpgid > 0 && tpgid !== shellPid;
   try {
@@ -182,7 +188,7 @@ function scheduleCleanup(id: string, record: TerminalRecord): void {
 export async function expireTerminal(id: string, record: TerminalRecord): Promise<void> {
   record.cleanupTimer = null;
   record.cleanupAt = null;
-  const busy = !record.exited && (await terminalChecks.runsForegroundProgram(record.pty.pid)) !== false;
+  const busy = !record.exited && (await terminalChecks.runsForegroundProgram(record.pty.pid, record.guarded)) !== false;
   // A stream may have come back, or the terminal been closed, while the check ran.
   if (record.listeners.size || record.cleanupTimer || registry().get(id) !== record) return;
   if (busy) scheduleCleanup(id, record);
@@ -214,9 +220,13 @@ export function createTerminal(cwd: string, cols: number, rows: number, id: stri
       { cause: error },
     );
   }
+  const guarded = process.platform === "win32" && process.env.CLAUDE_WEB_DESKTOP === "1";
   const shell = terminalShell();
+  const command = guarded
+    ? { file: win32.join(win32.dirname(process.execPath), "TerminalHost.exe"), args: [String(process.pid), shell.file] }
+    : shell;
   const windowsCwd = windowsTerminalCwd(cwd);
-  const pty = spawn(shell.file, shell.args, {
+  const pty = spawn(command.file, command.args, {
     name: "xterm-256color",
     cols: dimension(cols, 80),
     rows: dimension(rows, 24),
@@ -225,6 +235,7 @@ export function createTerminal(cwd: string, cols: number, rows: number, id: stri
   });
   const record: TerminalRecord = {
     pty,
+    guarded,
     cwd,
     windowsCwd,
     listeners: new Set(),

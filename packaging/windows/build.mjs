@@ -231,9 +231,15 @@ function compileLauncher() {
     "/win32manifest:" + manifest,
     "/out:" + exe,
     source,
+    join(launcherDir, "ProcessJob.cs"),
   ];
   execFileSync(csc, args, { cwd: framework, stdio: "inherit" });
   assert.ok(fs.existsSync(exe), "Launcher compilation failed");
+  execFileSync(csc, [
+    "/nologo", "/target:exe", "/platform:anycpu", "/optimize+",
+    "/out:" + join(nodeDir, "TerminalHost.exe"),
+    join(launcherDir, "ProcessJob.cs"), join(launcherDir, "TerminalHost.cs"),
+  ], { cwd: framework, stdio: "inherit" });
 }
 
 function copyNotices() {

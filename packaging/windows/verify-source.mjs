@@ -92,6 +92,7 @@ try {
     "/nologo", "/target:winexe", "/platform:anycpu", "/out:" + exe,
     "/r:System.dll", "/r:System.Core.dll", "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll",
     fileURLToPath(new URL("./launcher/Program.cs", import.meta.url)),
+    fileURLToPath(new URL("./launcher/ProcessJob.cs", import.meta.url)),
   ], { cwd: dirname(compiler), stdio: "inherit", timeout: 30000, windowsHide: true });
   writeFileSync(join(runtime, "server.js"), `
 const fs = require("node:fs");
