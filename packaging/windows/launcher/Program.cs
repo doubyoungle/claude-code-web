@@ -227,7 +227,10 @@ namespace ClaudeCodeWeb
                 logTail.Clear();
             }
 
-            ProcessStartInfo info = new ProcessStartInfo(node, "\"" + script + "\"");
+            // Wait for the launcher's one-byte release before loading Next.js.
+            // EOF also covers the launcher being terminated before job assignment.
+            const string startupGate = "const gate=Buffer.alloc(1);if(require('node:fs').readSync(0,gate,0,1,null)!==1||gate[0]!==49)process.exit(1);require('./server.js')";
+            ProcessStartInfo info = new ProcessStartInfo(node, "-e \"" + startupGate + "\"");
             info.UseShellExecute = false;
             info.CreateNoWindow = true;
             info.RedirectStandardOutput = true;
@@ -274,12 +277,22 @@ namespace ClaudeCodeWeb
                     // The UI is already gone.
                 }
             };
-            process.Start();
-            AttachJob(process);
-            process.BeginOutputReadLine();
-            process.BeginErrorReadLine();
-            try { process.StandardInput.Close(); } catch (Exception) { }
-            server = process;
+            try
+            {
+                process.Start();
+                server = process;
+                AttachJob(process);
+                process.BeginOutputReadLine();
+                process.BeginErrorReadLine();
+                process.StandardInput.BaseStream.WriteByte(49);
+                process.StandardInput.Close();
+            }
+            catch
+            {
+                if (server == process) StopServer();
+                else process.Dispose();
+                throw;
+            }
             stopping = false;
             ready = false;
             detail = "正在启动";
@@ -333,31 +346,36 @@ namespace ClaudeCodeWeb
             job = Native.CreateJobObject(IntPtr.Zero, null);
             if (job == IntPtr.Zero)
             {
-                AppendLog("[Claude Code Web] CreateJobObject failed: " + Marshal.GetLastWin32Error().ToString(CultureInfo.InvariantCulture));
-                return;
+                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "无法创建服务进程组。");
             }
             Native.JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = new Native.JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
-            limits.BasicLimitInformation.LimitFlags =
-                Native.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | Native.JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
+            limits.BasicLimitInformation.LimitFlags = Native.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
             int size = Marshal.SizeOf(typeof(Native.JOBOBJECT_EXTENDED_LIMIT_INFORMATION));
             IntPtr buffer = Marshal.AllocHGlobal(size);
-            bool ok = false;
+            int error = 0;
             try
             {
                 Marshal.StructureToPtr(limits, buffer, false);
-                ok = Native.SetInformationJobObject(job, Native.JobObjectExtendedLimitInformation, buffer, (uint)size)
-                    && Native.AssignProcessToJobObject(job, process.Handle);
+                if (!Native.SetInformationJobObject(job, Native.JobObjectExtendedLimitInformation, buffer, (uint)size)
+                    || !Native.AssignProcessToJobObject(job, process.Handle))
+                    error = Marshal.GetLastWin32Error();
             }
             finally
             {
                 Marshal.FreeHGlobal(buffer);
             }
-            if (!ok)
+            if (error != 0)
             {
-                AppendLog("[Claude Code Web] AssignProcessToJobObject failed: " + Marshal.GetLastWin32Error().ToString(CultureInfo.InvariantCulture));
-                Native.CloseHandle(job);
-                job = IntPtr.Zero;
+                CloseJob();
+                throw new System.ComponentModel.Win32Exception(error, "无法将服务加入进程组。");
             }
+        }
+
+        void CloseJob()
+        {
+            if (job == IntPtr.Zero) return;
+            Native.CloseHandle(job);
+            job = IntPtr.Zero;
         }
 
         void AppendLog(string line)
@@ -446,6 +464,8 @@ namespace ClaudeCodeWeb
             if (checkTimer != null) checkTimer.Stop();
             int code = 0;
             try { code = process.ExitCode; } catch (Exception) { }
+            CloseJob();
+            process.Dispose();
             detail = "服务已退出（代码 " + code.ToString(CultureInfo.InvariantCulture) + "）";
             UpdateMenu();
             if (tray != null && !startupDialogShown)
@@ -477,31 +497,15 @@ namespace ClaudeCodeWeb
             Process current = server;
             server = null;
             ready = false;
+            bool contained = job != IntPtr.Zero;
+            CloseJob();
             if (current != null && !HasExited(current))
             {
                 try
                 {
-                    string taskkill = Path.Combine(Environment.SystemDirectory, "taskkill.exe");
-                    ProcessStartInfo info = new ProcessStartInfo(
-                        taskkill,
-                        "/PID " + current.Id.ToString(CultureInfo.InvariantCulture) + " /T /F");
-                    info.UseShellExecute = false;
-                    info.CreateNoWindow = true;
-                    info.WindowStyle = ProcessWindowStyle.Hidden;
-                    using (Process killer = Process.Start(info))
+                    if (!contained || !current.WaitForExit(5000))
                     {
-                        if (killer != null) killer.WaitForExit(5000);
-                    }
-                }
-                catch (Exception)
-                {
-                    // Fall back to killing the process directly.
-                }
-                try
-                {
-                    if (!HasExited(current))
-                    {
-                        current.Kill();
+                        if (!HasExited(current)) current.Kill();
                         current.WaitForExit(5000);
                     }
                 }
@@ -510,11 +514,6 @@ namespace ClaudeCodeWeb
             if (current != null)
             {
                 try { current.Dispose(); } catch (Exception) { }
-            }
-            if (job != IntPtr.Zero)
-            {
-                Native.CloseHandle(job);
-                job = IntPtr.Zero;
             }
             lock (logLock)
             {
@@ -747,7 +746,6 @@ namespace ClaudeCodeWeb
     {
         public const int JobObjectExtendedLimitInformation = 9;
         public const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000;
-        public const uint JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK = 0x1000;
 
         [StructLayout(LayoutKind.Sequential)]
         public struct JOBOBJECT_BASIC_LIMIT_INFORMATION
