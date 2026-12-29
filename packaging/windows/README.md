@@ -47,3 +47,26 @@ node packaging/windows/build.mjs --verify-stage
 ```
 
 该模式使用原生架构，在临时目录执行随附 Node.js 校验、运行时装配、托盘编译和真实本机终端检查。网页在随机回环端口启动，使用隔离资料目录。成功或失败均清理暂存目录。另可运行 `node packaging/windows/verify-source.mjs` 体验托盘源码夹具的端口竞争、单实例和进程回收检查。
+
+### PowerShell 终端专项回归
+
+在隔离的 Windows x64 测试环境中使用空闲的 30142 端口。先安装项目依赖并完成桌面构建，然后分别验证 Windows PowerShell 5.1 和非商店版 PowerShell 7。两轮串行运行，失败时保留日志。
+
+```powershell
+npm ci --ignore-scripts
+npx playwright install chromium --only-shell
+$env:CLAUDE_DESKTOP_BUILD = '1'
+try {
+    npm run build
+    if ($LASTEXITCODE) { throw 'Desktop build failed' }
+    foreach ($version in '5.1', '7') {
+        $env:CCW_WINDOWS_LONG_TEST = $version
+        node packaging/windows/build.mjs --verify-stage
+        if ($LASTEXITCODE) { throw "PowerShell $version failed" }
+    }
+} finally {
+    Remove-Item Env:CCW_WINDOWS_LONG_TEST, Env:CLAUDE_DESKTOP_BUILD -ErrorAction SilentlyContinue
+}
+```
+
+Windows terminal detach 工作流为每个版本分配独立运行器。九组终端在真实托盘及 TerminalHost 下检查连接、原进程创建时间、150 秒任务、临界输入与重连、二次空闲回收和进程退出。W09/W10 另用 Chromium 验证切换项目、标签及面板，不把切换面板计为断流。W06 和 W18 A/B 通过测试入口调用真实菜单处理器，W18 C/D 使用正式托盘。此流程不安装应用，不调用付费模型。Windows Server 结果与 Windows 10/11 安装版实机验收分开记录。

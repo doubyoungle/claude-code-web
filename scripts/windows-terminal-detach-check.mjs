@@ -1,24 +1,33 @@
 // Run explicitly against an isolated Windows desktop build on 30142. Uses the real
 // two-minute lease. No mocked timers, browser visibility changes or model requests.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { get } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
 
 assert.equal(process.platform, "win32", "Requires a running Windows desktop build");
+// The standalone check keeps its original five groups. The staged CI run also
+// owns the launcher and can wait through a second lease in the same process.
+const longTest = process.env.CCW_WINDOWS_LONG_TEST;
+if (longTest) assert.match(longTest, /^(5\.1|7)$/);
 const cwd = realpathSync.native(mkdtempSync(join(tmpdir(), "ccw-detach-")));
 const results = join(cwd, "results.log");
 const api = "http://127.0.0.1:30142/api";
-const terminals = ["idle", "external", "builtin", "loop", "subscribed"].map((name) => ({
+const names = ["idle", "external", "builtin", "loop", "subscribed"];
+if (longTest) names.push("renewal", "write", "pulse", "reconnect");
+const terminals = names.map((name) => ({
   name, id: randomBytes(16).toString("hex"),
 }));
-const [idle, external, , , control] = terminals;
-const detached = terminals.slice(0, -1);
-const tasks = terminals.slice(1);
+const [idle, external, , , control, renewal, write, pulse, reconnect] = terminals;
+const detached = terminals.filter((t) => t !== control);
+const tasks = terminals.slice(1, 5);
+const initialTasks = longTest ? [...tasks, renewal] : tasks;
+const secondExpiry = [renewal, write, pulse];
 
 function log(event, data) {
   const line = [new Date().toISOString(), event, JSON.stringify(data)].join(" ");
@@ -38,10 +47,18 @@ function marker(name) {
 
 async function until(check, description) {
   const deadline = performance.now() + 15000;
-  while (!check()) {
+  while (!(await check())) {
     assert.ok(performance.now() < deadline, "Timed out waiting for " + description);
     await delay(100);
   }
+}
+
+// Wait for every pending reconnect before finally closes the sockets, even
+// when an unrelated snapshot or input fails while a reconnect is in flight.
+async function together(operations) {
+  const results = await Promise.allSettled(operations);
+  const failed = results.find((result) => result.status === "rejected");
+  if (failed) throw failed.reason;
 }
 
 async function post(path, body) {
@@ -62,7 +79,7 @@ async function status(t, method = "GET") {
   return response.status;
 }
 
-// A dedicated socket per listener lets us detach four terminals without touching
+// A dedicated socket per listener lets us detach terminals without touching
 // the control. Reset output on reconnect to prove that the server replayed it.
 async function listen(t, replay = false) {
   const response = await new Promise((resolve, reject) => {
@@ -102,16 +119,37 @@ async function disconnect(t) {
   await closed;
 }
 
+const exec = promisify(execFile);
+async function queryWindows(command) {
+  const shell = join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const { stdout } = await exec(shell, ["-NoProfile", "-NonInteractive", "-Command", command], {
+    windowsHide: true, encoding: "utf8", timeout: 10000,
+  });
+  return stdout;
+}
+
+async function verifySockets(connected) {
+  const ports = await queryWindows("[Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpConnections() | " +
+    "Where-Object { $_.LocalEndPoint.Port -eq 30142 -and $_.State -eq 'Established' } | ForEach-Object { $_.RemoteEndPoint.Port }");
+  const established = new Set(ports.trim().split(/\s+/).map(Number));
+  const attached = terminals.filter((t) => established.has(t.port));
+  log("established", attached.map((t) => [t.name, t.port]));
+  assert.deepEqual(attached.map((t) => t.name), connected ? names : [control.name]);
+}
+
 // Compare creation timestamps as well as PIDs so a reused Windows PID cannot
 // satisfy the survival check or make an already retired shell look alive.
-function processes() {
-  const shell = join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+async function processes() {
   const query = "Get-CimInstance Win32_Process -Property Name,ProcessId,ParentProcessId,CreationDate -ErrorAction Stop | " +
-    "Where-Object CreationDate | Select-Object Name,ProcessId,ParentProcessId,@{n='born';e={$_.CreationDate.ToString('o')}} | ConvertTo-Json -Compress";
-  const rows = JSON.parse(execFileSync(shell, ["-NoProfile", "-NonInteractive", "-Command", query], {
-    windowsHide: true, encoding: "utf8", timeout: 10000,
-  }));
+    "Select-Object Name,ProcessId,ParentProcessId,@{n='born';e={if ($_.CreationDate) { $_.CreationDate.ToString('o') }}} | ConvertTo-Json -Compress";
+  const rows = JSON.parse(await queryWindows(query));
   return new Map(rows.map((row) => [row.ProcessId, row]));
+}
+
+function alive(table, process) {
+  const current = table.get(process.ProcessId);
+  if (current) assert.ok(current.born, "Missing creation time for PID " + process.ProcessId);
+  return current?.born === process.born;
 }
 
 function identify(table, t) {
@@ -119,15 +157,54 @@ function identify(table, t) {
   assert.match(t.shell.Name, /^(powershell|pwsh)\.exe$/i);
   t.guard = table.get(t.shell.ParentProcessId);
   assert.match(t.guard.Name, /^TerminalHost\.exe$/i);
-  assert.ok(t.guard.born <= t.shell.born);
+  assert.ok(t.guard.born && t.shell.born && t.guard.born <= t.shell.born);
+  if (longTest) {
+    assert.match(t.shell.Name, longTest === "7" ? /^pwsh\.exe$/i : /^powershell\.exe$/i);
+    assert.ok(t.version.startsWith(longTest + "."), "Unexpected PowerShell " + t.version);
+    const server = table.get(t.guard.ParentProcessId);
+    const tray = table.get(server.ParentProcessId);
+    assert.equal(server.ProcessId, Number(process.env.CCW_SERVER));
+    assert.equal(tray.ProcessId, Number(process.env.CCW_TRAY));
+    assert.match(server.Name, /^node\.exe$/i);
+    assert.match(tray.Name, /^Claude Code Web\.exe$/i);
+    assert.ok(tray.born && server.born && tray.born <= server.born && server.born <= t.guard.born);
+    if (t === idle) log("desktop", { tray, server });
+  }
   const children = [...table.values()].filter((p) => p.ParentProcessId === t.pid && p.born >= t.shell.born &&
     !/^(conhost|OpenConsole)\.exe$/i.test(p.Name));
   assert.deepEqual(children.map((p) => p.ProcessId), t === external ? [t.task] : [], t.name);
   if (t === external) {
     t.child = children[0];
     assert.match(t.child.Name, /^powershell\.exe$/i);
-  } else if (t !== idle) assert.equal(t.task, t.pid);
-  log(t.name, { guard: t.guard.ProcessId, shell: t.pid, born: t.shell.born, task: t.task });
+  } else if (initialTasks.includes(t)) assert.equal(t.task, t.pid);
+  log(t.name, { guard: t.guard.ProcessId, guardBorn: t.guard.born, shell: t.pid, version: t.version,
+    born: t.shell.born, task: t.task, taskBorn: t.child?.born });
+}
+
+async function runTask(t, wait) {
+  const command = `Set-Content ${t.name}-start.txt $PID -Encoding ASCII; ${wait}` +
+    `Set-Content ${t.name}-done.txt $PID -Encoding ASCII; Write-Output FINISHED-$PID`;
+  await send(t, (t === external
+    ? `powershell.exe -NoProfile -Command '${command}'; Write-Output EXIT-$LASTEXITCODE`
+    : command) + "\r");
+}
+
+async function lateInput(start) {
+  // An immediate pulse distinguishes a fresh lease from a command that merely
+  // looks busy at the old deadline. Only reconnect opens another SSE socket.
+  const targets = [write, pulse, reconnect];
+  await delay(Math.max(0, 117000 - (performance.now() - start)));
+  await together(targets.map(async (t) => {
+    if (t === reconnect) await listen(t, true);
+    await runTask(t, t === pulse ? "" : "Start-Sleep 25; ");
+    t.task = t.pid;
+    log("late input", { name: t.name, ms: Math.round(performance.now() - start), pid: t.pid });
+  }));
+  await until(() => targets.every((t) => marker(t.name + "-start") === t.pid) &&
+    marker("pulse-done") === pulse.pid, "late commands and immediate pulse");
+  const ms = performance.now() - start;
+  assert.ok(ms < 120000, "Commands missed the original deadline at " + ms + " ms");
+  log("pulse finished", { ms: Math.round(ms) });
 }
 
 async function check() {
@@ -136,25 +213,25 @@ async function check() {
     assert.equal((await post("/terminal", { cwd, id: t.id, cols: 320, rows: 50 })).id, t.id);
     t.created = true;
     await listen(t);
+    t.port = t.socket.localPort;
     await until(() => t.output.includes(">"), t.name + " prompt");
     await delay(200);
     // A profile can change the initial location. Never write markers outside the fixture.
-    await send(t, `if ($PWD.ProviderPath -eq '${cwd.replaceAll("'", "''")}') { Write-Output READY-$PID }\r`);
-    await until(() => /READY-\d+/.test(t.output), t.name + " cwd and PID");
-    t.pid = Number(t.output.match(/READY-(\d+)/)[1]);
+    await send(t, `if ($PWD.ProviderPath -eq '${cwd.replaceAll("'", "''")}') { Write-Output ("READY-" + $PID + "-" + $PSVersionTable.PSVersion) }\r`);
+    const ready = /READY-(\d+)-(\d+\.\d+\.\d+)/;
+    await until(() => ready.test(t.output), t.name + " cwd, PID and version");
+    const [, pid, version] = t.output.match(ready);
+    t.pid = Number(pid);
+    t.version = version;
   }
-  for (const t of tasks) {
-    const wait = t.name === "loop"
-      ? "1..30 | ForEach-Object { Start-Sleep 5; Set-Content progress.txt $_ -Encoding ASCII }"
-      : "Start-Sleep -Seconds 150";
-    const command = `Set-Content ${t.name}-start.txt $PID -Encoding ASCII; ${wait}; ` +
-      `Set-Content ${t.name}-done.txt $PID -Encoding ASCII; Write-Output FINISHED-$PID`;
-    await send(t, (t === external
-      ? `powershell.exe -NoProfile -Command '${command}'; Write-Output EXIT-$LASTEXITCODE`
-      : command) + "\r");
+  if (longTest) await verifySockets(true);
+  for (const t of initialTasks) {
+    await runTask(t, t.name === "loop"
+      ? "1..30 | ForEach-Object { Start-Sleep 5; Set-Content progress.txt $_ -Encoding ASCII }; "
+      : "Start-Sleep -Seconds 150; ");
   }
-  await until(() => tasks.every((t) => marker(t.name + "-start")), "all tasks to start");
-  const initial = processes();
+  await until(() => initialTasks.every((t) => marker(t.name + "-start")), "all tasks to start");
+  const initial = await processes();
   for (const t of terminals) {
     t.task = marker(t.name + "-start");
     identify(initial, t);
@@ -162,28 +239,34 @@ async function check() {
   await Promise.all(detached.map(disconnect));
   const start = performance.now();
   log("disconnected", detached.map((t) => t.name));
+  if (longTest) await verifySockets(false);
   const failures = [];
-  for (const seconds of [115, 130, 155]) {
+  async function sampleAt(seconds) {
     await delay(Math.max(0, seconds * 1000 - (performance.now() - start)));
-    const table = processes();
-    const alive = (p) => table.get(p.ProcessId)?.born === p.born;
+    // Capture markers before CIM, which can take seconds. Never block input
+    // at +117s on a slower host while waiting for the +115s process snapshot.
+    const finished = terminals.map((t) => marker(t.name + "-done"));
+    const [table, statuses] = await Promise.all([processes(), Promise.all(terminals.map((t) => status(t)))]);
     const sample = {};
-    for (const t of terminals) {
-      const expected = t !== idle || seconds < 120;
-      const http = await status(t);
-      const shell = alive(t.shell), guard = alive(t.guard);
-      const done = marker(t.name + "-done");
+    for (const [index, t] of terminals.entries()) {
+      const expected = t === idle ? seconds < 120 : seconds < 255 || !secondExpiry.includes(t);
+      const http = statuses[index];
+      const shell = alive(table, t.shell), guard = alive(table, t.guard);
+      const done = finished[index];
       sample[t.name] = { http, shell, guard, done };
       if (http !== (expected ? 200 : 404) || shell !== expected || guard !== expected ||
-          done !== (seconds === 155 ? t.task : 0)) failures.push(t.name + " at " + seconds);
+          done !== (seconds >= (t === pulse ? 130 : 155) ? t.task : 0)) failures.push(t.name + " at " + seconds);
     }
-    const child = alive(external.child);
+    const child = alive(table, external.child);
     const progress = marker("progress");
-    log("sample", { ms: Math.round(performance.now() - start), ...sample, child, progress });
+    log("sample", { seconds, ms: Math.round(performance.now() - start), ...sample, child, progress });
     if (child !== (seconds < 155) || control.socket.destroyed) failures.push("control or child at " + seconds);
   }
+  await together([sampleAt(115), longTest && lateInput(start)]);
+  await sampleAt(130);
+  await sampleAt(155);
   assert.ok(performance.now() - start >= 155000);
-  for (const t of detached) await listen(t, true);
+  for (const t of terminals.slice(0, 4)) await listen(t, true);
   await until(() => idle.missing && tasks.every((t) => t.missing || t.output.includes("FINISHED-" + t.task)), "replay");
   log("result", { name: idle.name, missing: idle.missing });
   for (const t of tasks) {
@@ -197,6 +280,17 @@ async function check() {
   }
   assert.equal(marker("progress"), 30);
   assert.ok(external.output.includes("EXIT-0"));
+  if (longTest) {
+    await sampleAt(230);
+    await sampleAt(255);
+    for (const t of secondExpiry) await listen(t, true);
+    await until(() => secondExpiry.every((t) => t.missing), "second retirement");
+    assert.ok(!reconnect.error && !reconnect.missing && !reconnect.socket.destroyed);
+    assert.ok(reconnect.output.includes("FINISHED-" + reconnect.pid));
+    await send(reconnect, "Write-Output RESUMED-$PID\r");
+    await until(() => reconnect.output.includes("RESUMED-" + reconnect.pid), "reconnected original shell");
+    log("second lease", { missing: secondExpiry.map((t) => t.name), resumed: reconnect.pid });
+  }
   assert.deepEqual(failures, []);
 }
 
@@ -220,9 +314,9 @@ try {
 }
 // DELETE/404 confirms registry removal, but ConPTY may still hold the cwd.
 const original = terminals.flatMap((t) => [t.guard, t.shell]).concat(external.child);
-await until(() => {
-  const table = processes();
-  return original.every((p) => table.get(p.ProcessId)?.born !== p.born);
+await until(async () => {
+  const table = await processes();
+  return original.every((p) => !alive(table, p));
 }, "the original guards, shells and foreground task to exit");
 
 const evidence = readFileSync(results);

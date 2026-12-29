@@ -8,6 +8,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { verifyDesktopTerminal } from "../check-runtime.mjs";
 
 assert.equal(process.platform, "win32", "Windows lifecycle test requires Windows");
@@ -15,6 +16,8 @@ const appRoot = resolve(process.argv[2] || "build/windows/work-x64/stage/Claude 
 const endpoint = "http://127.0.0.1:30142";
 const powershell = join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 const observer = readFileSync(new URL("./verify-tree.ps1", import.meta.url), "utf8");
+const longTest = process.argv.includes("--test-menu") && process.env.CCW_WINDOWS_LONG_TEST;
+if (longTest) assert.match(longTest, /^(5\.1|7)$/);
 async function until(check, reason, timeout = 15000) {
   const deadline = Date.now() + timeout;
   do {
@@ -48,7 +51,23 @@ function running(child) {
   return child.exitCode === null && child.signalCode === null;
 }
 
-async function exercise(actions, control) {
+async function longChecks(tray, server) {
+  // Both checks own distinct workspaces and terminals. Wait for both cleanup
+  // paths before testing shutdown on this same production launcher.
+  const checks = await Promise.allSettled(["detach", "ui"].map(async (name) => {
+    const script = fileURLToPath(new URL("../../scripts/windows-terminal-" + name + "-check.mjs", import.meta.url));
+    const child = spawn(process.execPath, [script], {
+      env: { ...process.env, CCW_TRAY: String(tray), CCW_SERVER: String(server), CLAUDE_TEST_CHROMIUM: "1" },
+      windowsHide: true, stdio: "inherit", timeout: 480000,
+    });
+    const [code, signal] = await once(child, "exit");
+    assert.equal(code, 0, name + " check exited with " + (signal ?? code));
+  }));
+  const errors = checks.filter((item) => item.status === "rejected").map((item) => item.reason);
+  if (errors.length) throw new AggregateError(errors, "Windows PowerShell " + longTest + " checks failed");
+}
+
+async function exercise(actions, control, { shell = longTest, idle = false } = {}) {
   assert.ok(await portFree(), "Port 30142 is already in use");
   const menu = actions.includes("stop");
   const exe = join(appRoot, menu ? "TrayTest.exe" : "Claude Code Web.exe");
@@ -64,7 +83,7 @@ async function exercise(actions, control) {
   };
   mkdirSync(env.APPDATA, { recursive: true });
   mkdirSync(local, { recursive: true });
-  if (actions.includes("kill-server")) {
+  if (shell === "5.1") {
     // CI typically has unpackaged pwsh. Force the Store-only PATH shape
     // for this run. Trying to execute the alias sentinel must fail the test.
     const aliases = join(local, "Microsoft", "WindowsApps");
@@ -89,11 +108,33 @@ async function exercise(actions, control) {
         return Number(read(log).match(/Verified listener PID (\d+)/)?.[1]);
       }, "Launcher did not verify listener", 40000);
       assert.equal((await fetch(endpoint + "/claude", { signal: AbortSignal.timeout(5000) })).status, 200);
+      if (longTest) {
+        assert.equal((await fetch(endpoint + "/", { signal: AbortSignal.timeout(5000) })).status, 200);
+        if (action === "kill-tray") await longChecks(launcher.pid, server);
+      }
+      const observe = (script, foreground = 0) => execFileSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", script], {
+        env: { ...env, CCW_ACTION: action, CCW_TASK: String(foreground),
+          CCW_TRAY: String(launcher.pid), CCW_SERVER: String(server) },
+        timeout: 45000, windowsHide: true, stdio: "inherit",
+      });
+      if (idle) {
+        observe(readFileSync(new URL("./verify-idle.ps1", import.meta.url), "utf8"));
+        await until(portFree, "Idle server did not release 30142");
+        assert.ok(running(control), "An unrelated PowerShell was terminated");
+        continue;
+      }
       await verifyDesktopTerminal(endpoint, home, async (send) => {
         const pidFile = (name) => Number(read(join(home, name + ".txt")).trim());
         async function task(name, setup = "") {
-          await send(`${setup}powershell.exe -NoProfile -Command 'Set-Content ${name}.txt $PID -Encoding ASCII; Start-Sleep 150'\r`);
-          return until(() => pidFile(name), name + " foreground task did not start");
+          const version = longTest ? `Set-Content ${name}-ps.txt ($PSVersionTable.PSVersion.ToString()) -Encoding ASCII; ` : "";
+          await send(`${setup}${version}powershell.exe -NoProfile -Command 'Set-Content ${name}.txt $PID -Encoding ASCII; Start-Sleep 150'\r`);
+          const pid = await until(() => pidFile(name), name + " foreground task did not start");
+          if (longTest) {
+            const actual = read(join(home, name + "-ps.txt")).trim();
+            assert.ok(actual.startsWith(shell + "."), "Expected PowerShell " + shell + ", got " + actual);
+            console.log(name, "PowerShell", actual);
+          }
+          return pid;
         }
         if (action === "kill-tray") {
           // PowerShell may still discard input after the native process exits.
@@ -111,11 +152,7 @@ async function exercise(actions, control) {
           await until(() => pidFile("ready") === shell, "Original shell did not return to its prompt after Ctrl+C");
         }
         const foreground = await task(action);
-        execFileSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", observer], {
-          env: { ...env, CCW_ACTION: action, CCW_TASK: String(foreground),
-            CCW_TRAY: String(launcher.pid), CCW_SERVER: String(server) },
-          timeout: 45000, windowsHide: true, stdio: "inherit",
-        });
+        observe(observer, foreground);
       });
       await until(portFree, "Server did not release 30142");
       assert.ok(running(control), "An unrelated PowerShell was terminated");
@@ -127,13 +164,15 @@ async function exercise(actions, control) {
   }
 }
 
-const control = spawn(powershell, ["-NoProfile", "-Command", "Start-Sleep 600"], {
+const control = spawn(powershell, ["-NoProfile", "-Command", longTest ? "Start-Sleep 1200" : "Start-Sleep 600"], {
   stdio: "ignore", windowsHide: true,
 });
 try {
   await once(control, "spawn");
+  if (longTest) await exercise(["stop", "quit"], control, { idle: true });
   await exercise(["kill-tray"], control);
-  await exercise(["kill-server"], control);
+  await exercise(["kill-server"], control, { shell: "5.1" });
+  if (longTest === "7") await exercise(["kill-server"], control);
   if (process.argv.includes("--test-menu")) await exercise(["stop", "quit"], control);
 } finally {
   if (running(control)) control.kill();

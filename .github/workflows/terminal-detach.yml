@@ -1,0 +1,32 @@
+name: Windows terminal detach
+on:
+  push:
+    branches: ["integration/terminal-detach-*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  terminal:
+    name: PowerShell ${{ matrix.powershell }} desktop
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        powershell: ["5.1", "7"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npx playwright install chromium --only-shell
+      - run: npm run build
+        env:
+          CLAUDE_DESKTOP_BUILD: "1"
+      - name: Check staged desktop, terminal streams, UI and process cleanup
+        run: node packaging/windows/build.mjs --verify-stage
+        env:
+          CCW_WINDOWS_LONG_TEST: ${{ matrix.powershell }}

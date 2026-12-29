@@ -28,6 +28,10 @@ const mode = process.argv[2];
 assert.ok(process.argv.length <= 3 && [undefined, "--verify-stage"].includes(mode),
   "Usage: node packaging/windows/build.mjs [--verify-stage]");
 const verifyStage = mode === "--verify-stage";
+if (process.env.CCW_WINDOWS_LONG_TEST) {
+  assert.ok(verifyStage, "CCW_WINDOWS_LONG_TEST requires --verify-stage");
+  assert.match(process.env.CCW_WINDOWS_LONG_TEST, /^(5\.1|7)$/);
+}
 if (verifyStage) {
   assert.equal(arch, process.arch, "Native Node architecture required for staging verification");
 }
@@ -267,6 +271,8 @@ function verifyStagedTree() {
       if (entry.name === ".git" || entry.name.startsWith(".env") || entry.name.startsWith(".claude")) {
         bad.push(rel);
       }
+      if (/^(windows-terminal-(detach|ui)-check\.mjs|verify-(idle|tree)\.ps1)$/.test(entry.name) ||
+          (!verifyStage && entry.name === "TrayTest.exe")) bad.push(rel);
       if (entry.isSymbolicLink()) {
         const destination = relative(appRoot, fs.realpathSync(full));
         if (isAbsolute(destination) || destination === ".." || destination.startsWith(".." + sep)) bad.push(rel);
