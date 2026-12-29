@@ -12,3 +12,9 @@
 | 安装器、登录项、升级和卸载 | 暂存测试结束于编译及启动检查 | 待候选安装包，检查首次安装、覆盖、卸载和登录项残留。 |
 
 暂存模式结束后回收载荷和资料目录。Mac 独立运行同类暂存验证，由本机 Swift 工具链编译菜单栏程序，再使用锁定的 Node.js 运行 standalone 服务及原生 PTY。两个平台各自使用对应的载荷布局及本机运行时。
+
+## P3 原生运行记录
+
+[第二轮 Windows 作业](https://github.com/doubyoungle/claude-code-web/actions/runs/52439650387/job/162219248068) 在 x64 上通过 275 / 283 项、十组 Chromium、托盘源码生命周期和 standalone 构建。8 项平台跳过为 POSIX 继承管道、字面反斜杠管理与上传、Git 尾空格，另有 macOS SDK 别名、卷大小写、Git 大小写改名和文件元数据 4 项。
+
+该轮同时复现同会话发送返回 200 和临时终端等待输出超时。复验须看到同会话 409、其他会话 200、退出后恢复，以及临时目录下实际命令的输出。Windows 进程标记按本机主机名核对，终端检查等待交互提示并响应光标请求。最终状态以[整合分支对应提交的工作流](https://github.com/doubyoungle/claude-code-web/actions/workflows/ci.yml?query=branch%3Aintegration%2Fwindows-macos)为准。

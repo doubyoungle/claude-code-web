@@ -15,17 +15,22 @@ export async function verifyDesktopTerminal(endpoint, cwd) {
   }
   await post("/api/cwd/validate", { cwd });
   const id = randomBytes(16).toString("hex");
-  assert.equal((await post("/api/terminal", { cwd, id })).id, id);
+  assert.equal((await post("/api/terminal", { cwd, id, cols: 200, rows: 40 })).id, id);
   const path = "/api/terminal/" + id;
   const signal = AbortSignal.timeout(15000);
   let reader;
+  let output = "";
   try {
     const events = await fetch(endpoint + "/api/terminal/events?t=" + id, { signal });
     assert.equal(events.status, 200);
     assert.ok(events.body);
     reader = events.body.pipeThrough(new TextDecoderStream()).getReader();
-    await post(path, { type: "input", data: `node -p "'claude-stage-'+'pty-ok'"\r` });
-    let output = "";
+    const send = (data) => post(path, { type: "input", data });
+    const command = `node -p "'claude-stage-'+'pty-ok'"\r`;
+    // PowerShell can discard input sent before its interactive prompt opens.
+    let sent = process.platform !== "win32";
+    if (sent) await send(command);
+    let pending = "";
     let buffer = "";
     while (!output.includes("claude-stage-pty-ok")) {
       const { done, value } = await reader.read();
@@ -35,10 +40,28 @@ export async function verifyDesktopTerminal(endpoint, cwd) {
       for (const line of lines) {
         if (!line.startsWith("data: ")) continue;
         const frame = JSON.parse(line.slice(6));
-        if (frame.type === "output") output = (output + frame.data).slice(-65536);
+        if (frame.type === "exit" || frame.type === "missing") assert.fail("Unexpected PTY " + frame.type);
+        if (frame.type !== "output") continue;
+        output = (output + frame.data).slice(-65536);
+        if (process.platform === "win32") {
+          // ConPTY may query the terminal cursor before presenting a prompt.
+          pending += frame.data;
+          if (pending.includes("\x1b[6n")) {
+            await send("\x1b[1;1R");
+            pending = "";
+          }
+          pending = pending.slice(-3);
+          if (!sent && output.includes(">")) {
+            sent = true;
+            await send(command);
+          }
+        }
       }
     }
     console.log("Bundled native terminal command and event delivery passed");
+  } catch (error) {
+    console.error("Staged terminal tail", JSON.stringify(output.slice(-800)));
+    throw error;
   } finally {
     if (reader) await reader.cancel().catch(() => {});
     const response = await fetch(endpoint + path + "?" + new URLSearchParams({ cwd }), {

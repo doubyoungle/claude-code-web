@@ -44,3 +44,9 @@
 在 30142 空闲且开发服务已停止时，依次运行 `npm ci --ignore-scripts`、`npm run typecheck`、`npm run lint`、`npm test`、T3、`npm run build`、`npx playwright install chromium --only-shell` 和 `npm run test:browser:ci`。浏览器入口自动启动隔离的生产服务器，端口占用时退出。保留原有 `npm run test:browser` 供已启动的本地服务和 Chrome 使用。
 
 本地 macOS 共 283 项，267 通过，16 项 Windows 专用，0 失败。类型检查、Lint、生产构建、独立 CLI 2.1.358 本机版与 SDK 版回环测试、Chrome 和原生 WKWebView 预览通过。未使用付费模型。桌面验证止于临时运行目录，不生成正式安装包。真实 Windows 桌面验收完成前保留整合分支。
+
+## 首轮回归后的修正
+
+[真实 CLI 回归](https://github.com/doubyoungle/claude-code-web/actions/runs/52439650387) 发现单凭平台名称会漏判会话占用。Linux 需核对启动标识和 PID 命名空间，Windows 需核对主机名。保留旧版平台标识和 macOS 启动时间检查。每个平台都必须通过真实 CLI 互通检查，其他测试可在该检查失败时独立报告。该轮 Ubuntu 262 通过、21 跳过，Windows 275 通过、8 跳过，macOS 267 通过、16 跳过。各平台十组浏览器均通过。
+
+macOS arm64 另用临时编译的启动器验证监听端口竞争、已有服务保护和连续 10 轮退出。保持终端事件流打开时，每轮约 8.4 秒，服务与 PTY 均退出。临时桌面验证覆盖实际 Node.js、原生模块、静态资源、两个页面入口、API 边界与终端命令输出。
