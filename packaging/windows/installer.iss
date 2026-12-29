@@ -43,3 +43,17 @@ Name: "{autodesktop}\Claude Code Web"; Filename: "{app}\Claude Code Web.exe"; Wo
 
 [Run]
 Filename: "{app}\Claude Code Web.exe"; Description: "启动 Claude Code Web"; Flags: nowait postinstall skipifsilent
+
+[Code]
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  RunKey, Command: String;
+begin
+  if CurUninstallStep = usUninstall then
+  begin
+    RunKey := 'Software\Microsoft\Windows\CurrentVersion\Run';
+    if RegQueryStringValue(HKCU, RunKey, 'Claude Code Web', Command) then
+      if CompareText(Command, ExpandConstant('"{app}\Claude Code Web.exe" --login')) = 0 then
+        RegDeleteValue(HKCU, RunKey, 'Claude Code Web');
+  end;
+end;

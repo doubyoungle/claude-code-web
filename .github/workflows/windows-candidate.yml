@@ -1,0 +1,61 @@
+name: Windows candidate installer
+on:
+  push:
+    branches: [integration/windows-macos]
+    paths:
+      - .github/workflows/windows-candidate.yml
+      - packaging/windows/**
+      - package.json
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Install pinned Inno Setup compiler
+        run: |
+          $file = Join-Path $env:RUNNER_TEMP inno.exe
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe' -OutFile $file
+          if ((Get-FileHash $file).Hash -ne '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0') { throw 'Compiler checksum mismatch' }
+          $dir = Join-Path $env:RUNNER_TEMP inno
+          $p = Start-Process $file -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$dir`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Inno Setup failed $($p.ExitCode)" }
+          "ISCC=$dir\ISCC.exe" >> $env:GITHUB_ENV
+      - run: npm run package:win
+      - name: Verify installer, installed runtime, launcher and uninstall
+        run: |
+          $setup = (Get-Item build/windows/Claude-Code-Web-Setup-*-x64.exe).FullName
+          $dir = Join-Path $env:RUNNER_TEMP 'Candidate Test'
+          $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          $name = 'Claude Code Web'
+          if (Get-ItemPropertyValue $run $name -ErrorAction SilentlyContinue) { throw 'Existing login item' }
+          $p = Start-Process $setup -ArgumentList "/CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$dir`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Install failed $($p.ExitCode)" }
+          node packaging/windows/smoke.mjs "$dir"
+          if ($LASTEXITCODE) { throw 'Installed runtime failed' }
+          node packaging/windows/lifecycle.mjs "$dir"
+          if ($LASTEXITCODE) { throw 'Installed lifecycle failed' }
+          if (!(Test-Path $run)) { New-Item $run -Force | Out-Null }
+          Set-ItemProperty $run $name ('"' + $dir + '\Claude Code Web.exe" --login')
+          $p = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or (Test-Path "$dir\Claude Code Web.exe")) { throw 'Uninstall failed' }
+          if (Get-ItemPropertyValue $run $name -ErrorAction SilentlyContinue) { throw 'Stale login item' }
+          $hash = (Get-FileHash $setup).Hash.ToLower()
+          "$hash  $(Split-Path $setup -Leaf)" | Set-Content build/windows/SHA256SUMS.txt -Encoding ascii
+          "Candidate installer SHA256 $hash"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Claude-Code-Web-Setup-${{ github.sha }}-x64
+          path: |
+            build/windows/Claude-Code-Web-Setup-*-x64.exe
+            build/windows/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
