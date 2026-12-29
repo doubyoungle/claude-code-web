@@ -72,6 +72,12 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>LSUIElement</key><true/>
 </dict></plist>
 PLIST
+candidate=""
+if [[ -n "${CLAUDE_WEB_CANDIDATE:-}" ]]; then
+  [[ "$CLAUDE_WEB_CANDIDATE" =~ ^RC[1-9][0-9]*$ ]] || exit 2
+  candidate="-$CLAUDE_WEB_CANDIDATE"
+  plutil -insert ClaudeWebCandidate -string "$CLAUDE_WEB_CANDIDATE" "$app/Contents/Info.plist"
+fi
 plutil -lint "$app/Contents/Info.plist"
 tar -xzf "$archive" --strip-components 1 -C "$resources" "$nodeName/bin/node" "$nodeName/LICENSE"
 mv "$resources/LICENSE" "$resources/NODE-LICENSE"
@@ -109,7 +115,7 @@ fi
 codesign --force --sign - "$app"
 node packaging/macos/smoke.mjs "$app"
 codesign --verify --strict "$app"
-pkg="$out/Claude-Code-Web-$version-$arch.pkg"
+pkg="$out/Claude-Code-Web-$version$candidate-$arch.pkg"
 pkgbuild --analyze --root "$stage" "$out/components.plist"
 plutil -replace 0.BundleIsRelocatable -bool false "$out/components.plist"
 pkgbuild --root "$stage" --component-plist "$out/components.plist" --identifier "$id.pkg" \

@@ -49,12 +49,13 @@ jobs:
           $p = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
           if ($p.ExitCode -ne 0 -or (Test-Path "$dir\Claude Code Web.exe")) { throw 'Uninstall failed' }
           if ($null -ne [Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run', $name, $null)) { throw 'Stale login item' }
+          $setup = (Rename-Item -LiteralPath $setup -NewName ((Split-Path $setup -Leaf) -replace '-x64\.exe$', '-RC2-x64.exe') -PassThru).FullName
           $hash = (Get-FileHash $setup).Hash.ToLower()
           "$hash  $(Split-Path $setup -Leaf)" | Set-Content build/windows/SHA256SUMS.txt -Encoding ascii
           "Candidate installer SHA256 $hash"
       - uses: actions/upload-artifact@v4
         with:
-          name: Claude-Code-Web-Setup-${{ github.sha }}-x64
+          name: Claude-Code-Web-Setup-RC2-${{ github.sha }}-x64
           path: |
             build/windows/Claude-Code-Web-Setup-*-x64.exe
             build/windows/SHA256SUMS.txt
