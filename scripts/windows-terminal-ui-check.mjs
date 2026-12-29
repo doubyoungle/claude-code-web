@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { join, normalize } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fixturePath, launchBrowser } from "./browser-fixture.mjs";
 
@@ -64,7 +64,8 @@ async function project(cwd) {
   await page.getByLabel("项目绝对路径").fill(cwd);
   await top("终端").click();
   await terminal.locator(".terminal-status-dot.is-ready").waitFor();
-  assert.equal(await terminal.locator(".terminal-panel-path").getAttribute("title"), cwd);
+  // Tabs use forward slashes on Windows. Compare the native absolute paths.
+  assert.equal(normalize(await terminal.locator(".terminal-panel-path").getAttribute("title")), cwd);
 }
 
 async function identify(label, cwd) {
@@ -110,7 +111,7 @@ try {
   }));
   await page.route("**/api/terminal", (route) => {
     const { id, cwd } = route.request().postDataJSON();
-    if (![a, b].includes(cwd) || !/^[a-f0-9]{32}$/.test(id)) return route.abort();
+    if (typeof cwd !== "string" || ![a, b].includes(normalize(cwd)) || !/^[a-f0-9]{32}$/.test(id)) return route.abort();
     terminals.set(id, cwd);
     return route.continue();
   });
