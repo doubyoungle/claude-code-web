@@ -51,6 +51,12 @@ const top = (name) => page.locator("main > header").getByRole("button", { name, 
 const button = (name) => page.getByRole("button", { name, exact: true });
 try {
   const sent = [];
+  // Watch can refresh history as soon as the streamed session gets an ID.
+  // Return the same accepted turns and usage even on an immediate refresh.
+  const id = "00000000-0000-4000-8000-000000000000";
+  const answer = "已检查引用的文件。接下来可以在 Git Diff 中核对修改。";
+  const usage = { used: 5800, total: 200000, model: "opus" };
+  const messages = [];
   await page.route("**/api/claude/runtime**", (route) =>
     route.fulfill({
       json: {
@@ -66,13 +72,14 @@ try {
   // belongs to our synthetic session, never to the local user's projects.
   await page.route(/\/api\/claude(?:\?.*)?$/, (route) => {
     if (new URL(route.request().url()).searchParams.has("id"))
-      return route.fulfill({ json: { messages: [] } });
+      return route.fulfill({ json: { messages, usage: sent.length ? usage : undefined } });
     if (route.request().method() === "POST") {
       sent.push(route.request().postDataJSON());
+      messages.push({ role: "user", text: sent.at(-1).prompt }, { role: "assistant", text: answer });
       const events = [
-        { id: "00000000-0000-4000-8000-000000000000", cwd },
-        { delta: "已检查引用的文件。接下来可以在 Git Diff 中核对修改。" },
-        { usage: { used: 5800, total: 200000, model: "opus" }, done: true },
+        { id, cwd },
+        { delta: answer },
+        { usage, done: true },
       ];
       return route.fulfill({
         contentType: "application/x-ndjson",
@@ -83,7 +90,7 @@ try {
       json: {
         version: "2.1.358",
         defaultCwd: cwd,
-        sessions: [],
+        sessions: sent.length ? [{ sessionId: id, cwd, summary: "测试", lastModified: 1000 }] : [],
         models: ["sonnet", "opus", "haiku"],
         defaultModel: "sonnet",
         defaultEffort: "high",
