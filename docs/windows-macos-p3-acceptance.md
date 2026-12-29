@@ -50,3 +50,15 @@
 [真实 CLI 回归](https://github.com/doubyoungle/claude-code-web/actions/runs/52439650387) 发现单凭平台名称会漏判会话占用。[Linux 诊断](https://github.com/doubyoungle/claude-code-web/actions/runs/52441679051/job/162226001934) 确认需核对机器标识、PID 命名空间和进程启动时刻，Windows 需核对主机名。保留旧版平台标识和 macOS 启动时间检查。每个平台都必须通过真实 CLI 互通检查。该轮 Ubuntu 262 通过、21 跳过，Windows 275 通过、8 跳过，macOS 267 通过、16 跳过。各平台十组浏览器均通过。
 
 macOS arm64 另用临时编译的启动器验证监听端口竞争、已有服务保护和连续 10 轮退出。保持终端事件流打开时，每轮约 8.4 秒，服务与 PTY 均退出。临时桌面验证覆盖实际 Node.js、原生模块、静态资源、两个页面入口、API 边界与终端命令输出。
+
+## 最终自动化验收
+
+[代码提交 0e4c9686 的三平台 CI](https://github.com/doubyoungle/claude-code-web/actions/runs/52444797192) 全部通过。上表 22 项与 T1 至 T5 在列出的自动化范围内通过。每个平台均完成独立 CLI 互通、TypeScript、ESLint、生产构建与十组 Chromium 检查。
+
+| 平台 | Node 通过 / 总计 | 跳过 | 失败 | 桌面专项 |
+| --- | --- | --- | --- | --- |
+| [Windows x64](https://github.com/doubyoungle/claude-code-web/actions/runs/52444797192/job/162236346743) | 276 / 284 | 8 | 0 | 托盘生命周期、临时运行目录及原生终端通过 |
+| [macOS](https://github.com/doubyoungle/claude-code-web/actions/runs/52444797192/job/162236347204) | 268 / 284 | 16 | 0 | 临时运行目录及原生终端通过 |
+| [Ubuntu](https://github.com/doubyoungle/claude-code-web/actions/runs/52444797192/job/162236347228) | 263 / 284 | 21 | 0 | 无桌面打包目标 |
+
+Windows 跳过 4 项 macOS 和 4 项 POSIX 专项。macOS 跳过 16 项 Windows 专项。Ubuntu 另跳过该环境不适用的卷与路径用例。真实用户环境、安装及桌面交互仍按独立记录验收。

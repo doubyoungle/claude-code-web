@@ -22,3 +22,7 @@
 [Windows 复测](https://github.com/doubyoungle/claude-code-web/actions/runs/52441679051/job/162226001513) 已通过真实 CLI、完整 Node 测试、浏览器和托盘源码检查。临时目录内的 Shell 在输出前退出。后续复验保留系统运行库变量，并按托盘启动器顺序将随附 Node 放在原 PATH 之前。用户目录和 Claude 配置仍隔离。
 
 [浏览器复测](https://github.com/doubyoungle/claude-code-web/actions/runs/52443549769/job/162232223780) 通过全部十组场景。临时载荷在首条输出前返回 PTY 退出码 -1。原脚本只检查 package.json，无法识别 Next.js 追踪遗漏的 ConPTY 工作线程。现按 pi-web 保留完整运行代码和目标架构预构建模块，新增 `scripts/windows-stage.test.mjs` 模拟残缺的追踪目录，覆盖 x64 和 arm64 文件清单。原生执行仍以 Windows 作业中的命令输出为准。
+
+## 最终结果
+
+[0e4c9686 Windows x64 作业](https://github.com/doubyoungle/claude-code-web/actions/runs/52444797192/job/162236346743) 通过。284 项中 276 通过、8 项平台专用跳过、0 失败。真实 CLI 占用与恢复、托盘进程树、十组 Chromium、普通与 standalone 构建均通过。补齐工作线程后，临时运行目录内的原生终端成功执行命令，并通过事件流返回预期结果。该轮没有 Windows 交互式实机结果，文首待验项全部保留。
