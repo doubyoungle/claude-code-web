@@ -51,10 +51,17 @@ namespace ClaudeCodeWeb
                     }))
                     {
                         bool member;
-                        if (!Native.IsProcessInJob(shell.Handle, job, out member) || !member)
+                        bool queried = Native.IsProcessInJob(shell.Handle, job, out member);
+                        int error = queried ? 0 : Marshal.GetLastWin32Error();
+                        if (!queried || !member)
                         {
-                            if (!shell.HasExited) shell.Kill();
-                            throw new InvalidOperationException("Shell did not join the terminal job.");
+                            bool exited = shell.HasExited;
+                            string state = exited ? "exited=" + shell.ExitCode : "running";
+                            if (!exited) shell.Kill();
+                            throw new InvalidOperationException((queried
+                                ? "Shell did not join the terminal job (member=false"
+                                : "IsProcessInJob failed (Win32=" + error)
+                                + ", " + Path.GetFileName(args[1]) + ", " + state + ").");
                         }
                         uint result = WaitForMultipleObjects(2, new IntPtr[] { owner, shell.Handle }, false, uint.MaxValue);
                         if (result == 1) return shell.ExitCode;

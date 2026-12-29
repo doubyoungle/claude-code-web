@@ -6,7 +6,7 @@ import { homedir } from "os";
 import type { IPty } from "node-pty";
 import { samePath } from "./paths";
 import { sanitizeProjectCommandEnvironment } from "./project-command-env";
-import { resolveWindowsExecutable } from "./claude-env.mjs";
+import { resolveWindowsExecutable, windowsEnvironmentValue } from "./claude-env.mjs";
 import { windowsTerminalCwd } from "./terminal-cwd";
 
 export type TerminalEvent =
@@ -145,11 +145,16 @@ export function shellEnvironment(
   return env;
 }
 
-/**
- * A new terminal's shell. Windows: PowerShell as Claude Code's `powershell` tool resolves it (PowerShell 7,
- * then Windows PowerShell; `where` keeps a Store install's WindowsApps alias), else ComSpec / cmd.
- */
 function resolveWindowsPowerShell(env: NodeJS.ProcessEnv = process.env): { shell: string } {
+  // Store activation can place pwsh outside TerminalHost's job on Windows 10.
+  // Search for an unpackaged pwsh first, then Windows PowerShell. Keep the
+  // original PATH for commands inside the shell and for Claude itself.
+  if (env.CLAUDE_WEB_DESKTOP === "1") {
+    const PATH = (windowsEnvironmentValue(env, "PATH") ?? "").split(";")
+      .filter((dir: string) => !/(?:^|[\\/])WindowsApps(?:[\\/]|$)/i.test(dir.trim().replace(/^"|"$/g, "")))
+      .join(";");
+    env = { ...env, PATH };
+  }
   for (const name of ["pwsh.exe", "powershell.exe"]) {
     const found = resolveWindowsExecutable(name, env);
     if (found) return { shell: found };

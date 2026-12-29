@@ -47,6 +47,20 @@ test("Windows shell lookup preserves non-ASCII paths and validates candidates", 
   assert.equal(resolveWindowsExecutable("powershell.exe", env), "");
   const { terminalShell } = await jiti.import("../../../lib/terminal-manager.ts");
   assert.deepEqual(terminalShell("win32", env), { file: pwsh, args: [] });
+
+  // Store pwsh starts in a different job on Windows 10. Model both the
+  // execution alias and a package directory without requiring Store in CI.
+  const alias = path.join(parent, "Microsoft", "WindowsApps");
+  const packaged = path.join(alias, "Microsoft.PowerShell_fixture");
+  await mkdir(packaged, { recursive: true });
+  for (const folder of [alias, packaged]) await writeFile(path.join(folder, "pwsh.exe"), "");
+  const legacy = path.join(parent, "powershell.exe");
+  await writeFile(legacy, "");
+  const PATH = `"${alias}";${packaged};${parent}`;
+  assert.equal(terminalShell("win32", { PATH }).file, path.join(alias, "pwsh.exe"));
+  const desktop = { PATH, CLAUDE_WEB_DESKTOP: "1" };
+  assert.equal(terminalShell("win32", desktop).file, legacy);
+  assert.equal(terminalShell("win32", { ...desktop, PATH: PATH + ";" + dir }).file, pwsh);
 });
 
 test("terminal routes reject malformed and oversized requests before dispatch", async () => {

@@ -25,6 +25,7 @@
 - 安装完成后启动 `Claude Code Web`：托盘出现图标，自动启动内置服务并打开 `http://127.0.0.1:30142/`。默认访问 `http://127.0.0.1:30142/`；端口 30142 被占用时会拒绝启动并提示先关闭占用进程。
 - 托盘菜单：打开工作台、复制地址、查看日志（`%LOCALAPPDATA%\Claude Code Web\Logs\server.log`）、停止/启动服务、登录时启动、退出。
 - 退出或强制结束托盘进程时，作业对象会一并结束内置 Node 服务及其子进程；退出前请结束正在运行的 Claude 任务和终端进程。
+- 桌面内置终端优先使用 PATH 中独立安装的 PowerShell 7。Windows 10 上商店版 PowerShell 可能脱离终端作业对象，因此选择 Shell 时跳过 WindowsApps 目录，仅有商店版时使用 Windows PowerShell。终端内命令和 Claude CLI 的 PATH 不变。
 - 安装包未做代码签名与公证，仅适合本机测试；不会把用户的 Claude 配置、认证信息或会话打入安装包。
 
 ## 打包额外检查（可选）

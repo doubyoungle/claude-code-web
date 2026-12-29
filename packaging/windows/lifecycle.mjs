@@ -6,7 +6,7 @@ import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { verifyDesktopTerminal } from "../check-runtime.mjs";
 
@@ -64,6 +64,15 @@ async function exercise(actions, control) {
   };
   mkdirSync(env.APPDATA, { recursive: true });
   mkdirSync(local, { recursive: true });
+  if (actions.includes("kill-server")) {
+    // CI typically has unpackaged pwsh. Force the Store-only PATH shape
+    // for this run. Trying to execute the alias sentinel must fail the test.
+    const aliases = join(local, "Microsoft", "WindowsApps");
+    mkdirSync(aliases, { recursive: true });
+    writeFileSync(join(aliases, "pwsh.exe"), "not a native executable");
+    for (const key of Object.keys(env)) if (key.toUpperCase() === "PATH") delete env[key];
+    env.PATH = [aliases, dirname(powershell), join(process.env.SystemRoot, "System32")].join(";");
+  }
   const launcher = spawn(exe, ["--login"], { env, stdio: "ignore" });
   try {
     await once(launcher, "spawn");
