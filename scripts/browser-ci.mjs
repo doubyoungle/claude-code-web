@@ -1,0 +1,51 @@
+// Run against our own production server only. A busy port must fail the suite.
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { createRequire } from "node:module";
+
+const next = createRequire(import.meta.url).resolve("next/dist/bin/next");
+const home = await mkdtemp(join(tmpdir(), "claude-browser-"));
+const env = {
+  ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(ANTHROPIC_|CLAUDE)/i.test(key))),
+  HOME: home,
+  USERPROFILE: home,
+  APPDATA: join(home, "roaming"),
+  LOCALAPPDATA: join(home, "local"),
+  CLAUDE_CONFIG_DIR: join(home, ".claude"),
+  ANTHROPIC_BASE_URL: "http://127.0.0.1:1",
+};
+const server = spawn(process.execPath, [next, "start", "-H", "127.0.0.1", "-p", "30142"], {
+  env, stdio: ["ignore", "pipe", "inherit"],
+});
+const exited = once(server, "exit");
+const lines = createInterface({ input: server.stdout });
+const startup = setTimeout(() => server.kill(), 60000);
+try {
+  await new Promise((resolve, reject) => {
+    lines.on("line", (line) => {
+      console.log(line);
+      if (/Ready in/i.test(line)) resolve();
+    });
+    exited.then(() => reject(new Error("Next exited during startup")), reject);
+  });
+  clearTimeout(startup);
+  for (const name of ["ui", "message-actions", "search-settings", "workspace", "batch2", "navigation", "long", "send-recovery", "p1", "stop"]) {
+    console.log("Browser check", name);
+    const check = spawn(process.execPath, [`scripts/claude-${name}-check.mjs`], {
+      env: { ...process.env, CLAUDE_TEST_CHROMIUM: "1" }, stdio: "inherit", timeout: 180000,
+    });
+    const [code, signal] = await once(check, "exit");
+    if (code !== 0 || server.exitCode !== null || server.signalCode) throw new Error(`${name} failed (${signal ?? code})`);
+  }
+} finally {
+  clearTimeout(startup);
+  server.kill();
+  const force = setTimeout(() => server.kill("SIGKILL"), 5000);
+  await exited;
+  clearTimeout(force);
+  await rm(home, { recursive: true, force: true, maxRetries: 5 });
+}

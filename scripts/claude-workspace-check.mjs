@@ -1,6 +1,6 @@
 // Exercise the real local file, Git and PTY endpoints. Never submit a prompt.
 import assert from "node:assert/strict";
-import { chromium } from "playwright";
+import { launchBrowser } from "./browser-fixture.mjs";
 import { rmSync, mkdtempSync, realpathSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -26,7 +26,7 @@ git(
 writeFileSync(join(cwd, "example.txt"), "updated-text\n");
 writeFileSync(join(cwd, "other file.md"), "preview-text\n");
 writeFileSync(join(cwd, "denied.html"), "<p>sourceFixture</p><script>window.executed = true</script>");
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await launchBrowser();
 const page = await browser.newPage({
   locale: "zh-CN",
   viewport: { width: 1450, height: 900 },

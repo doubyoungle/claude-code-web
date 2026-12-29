@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, basename } from "node:path";
 import { tmpdir } from "node:os";
-import { chromium } from "playwright";
+import { launchBrowser } from "./browser-fixture.mjs";
 
 const cwd = realpathSync(mkdtempSync(join(tmpdir(), "claude-batch2-")));
 process.once("exit", () => rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }));
@@ -34,7 +34,7 @@ const history = [
     text: `[相对链接](sub/note.txt)\n\n[反斜杠链接](<${spacedPath}>)\n\n![图片](sub/pic.png)`,
   },
 ];
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await launchBrowser();
 const page = await browser.newPage({ locale: "zh-CN", viewport: { width: 1450, height: 900 }, serviceWorkers: "block" });
 const pageErrors = [];
 page.on("pageerror", (error) => pageErrors.push(error.message));

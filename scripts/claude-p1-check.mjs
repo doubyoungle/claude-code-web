@@ -1,9 +1,9 @@
 // Isolated command discovery and first-connect races. Never submit to a real CLI.
 import assert from "node:assert/strict";
-import { chromium } from "playwright";
+import { launchBrowser, fixturePath } from "./browser-fixture.mjs";
 
-const browser = await chromium.launch({ channel: "chrome", headless: true });
-const cwd = "/tmp/p1-fixture";
+const browser = await launchBrowser();
+const cwd = fixturePath("p1-fixture");
 const errors = [];
 async function setup() {
   const page = await browser.newPage({ locale: "zh-CN", viewport: { width: 1450, height: 900 } });

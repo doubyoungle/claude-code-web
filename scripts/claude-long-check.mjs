@@ -1,10 +1,10 @@
-import { chromium } from "playwright";
+import { launchBrowser, fixturePath } from "./browser-fixture.mjs";
 import assert from "node:assert/strict";
-const browser = await chromium.launch({ channel: "chrome" });
+const browser = await launchBrowser();
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const id = "00000000-0000-4000-8000-000000000009",
-    cwd = "/tmp/long",
+    cwd = fixturePath("long"),
     errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   const messages = Array.from({ length: 1000 }, (_, i) => ({

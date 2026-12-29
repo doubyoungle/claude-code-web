@@ -1,9 +1,9 @@
 // Browser regression test for message actions, task progress and subagents.
 import assert from "node:assert/strict";
-import { chromium } from "playwright";
+import { launchBrowser, fixturePath } from "./browser-fixture.mjs";
 
 const origin = "http://127.0.0.1:30142";
-const cwd = "/tmp/claude-actions-test";
+const cwd = fixturePath("claude-actions-test");
 const id = "11111111-1111-4111-8111-111111111111";
 const image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/HH8AAAAASUVORK5CYII=";
 const original = [
@@ -31,7 +31,7 @@ const original = [
         {
           id: "call-read",
           name: "Read",
-          input: { file_path: "/tmp/example.txt" },
+          input: { file_path: fixturePath("example.txt") },
           status: "done",
           output: "NESTED_FILE_CONTENT",
         },
@@ -99,7 +99,7 @@ function fork(body) {
   return { id: sessionId };
 }
 
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await launchBrowser();
 try {
   const page = await browser.newPage({ serviceWorkers: "block" });
   page.setDefaultTimeout(12000);

@@ -1,14 +1,13 @@
 import assert from "node:assert/strict";
-import { chromium } from "playwright";
+import { launchBrowser, fixturePath } from "./browser-fixture.mjs";
 
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await launchBrowser();
 try {
   const page = await browser.newPage({ serviceWorkers: "block" });
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   page.setDefaultTimeout(10000);
-  await page.addInitScript(() => {
-    const cwd = "/tmp/claude-send-recovery";
+  await page.addInitScript((cwd) => {
     const id = "11111111-1111-4111-8111-111111111111";
     const caseState = window.recoveryFixture = { posts: [], peeks: [], scenario: "reject", outcome: "unknown" };
     const original = window.fetch;
@@ -48,7 +47,7 @@ try {
       if (url.pathname === "/api/claude/runtime") return Response.json({ auth: "native", version: "fixture", models: [] });
       return original(input, options);
     };
-  });
+  }, fixturePath("claude-send-recovery"));
   await page.goto("http://127.0.0.1:30142/claude", { timeout: 90000 });
   await page.locator('button[title="Fixture"]').click();
   await page.getByText("fixture history", { exact: true }).waitFor();

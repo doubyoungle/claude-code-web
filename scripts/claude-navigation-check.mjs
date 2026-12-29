@@ -1,7 +1,7 @@
 // Use an isolated browser context and a synthetic transcript. No model requests.
 import assert from "node:assert/strict";
-import { chromium } from "playwright";
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+import { launchBrowser, fixturePath } from "./browser-fixture.mjs";
+const browser = await launchBrowser();
 try {
   const page = await browser.newPage({
     viewport: { width: 1280, height: 820 },
@@ -12,7 +12,7 @@ try {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   const id = "00000000-0000-4000-8000-000000000001";
-  const cwd = "/tmp/navigation-test";
+  const cwd = fixturePath("navigation-test");
   const messages = Array.from({ length: 18 }, (_, i) => [
     { role: "user", text: "问题 " + i },
     {

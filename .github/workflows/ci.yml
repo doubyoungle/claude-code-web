@@ -12,10 +12,13 @@ jobs:
           node-version: 26
           cache: npm
       - run: npm ci --ignore-scripts
+      - run: node scripts/claude-active-check.mjs --bundled
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - run: npx playwright install chromium --only-shell
+      - run: npm run test:browser:ci
 
   windows-paths:
     runs-on: windows-latest
@@ -27,6 +30,7 @@ jobs:
           node-version: 26
           cache: npm
       - run: npm ci --ignore-scripts
+      - run: node scripts/claude-active-check.mjs --bundled
       - run: npm run typecheck
       - run: npm run lint
       - name: Run the full test suite on Windows
@@ -34,6 +38,8 @@ jobs:
       - name: Compile and verify Windows tray source in an isolated fixture
         run: node packaging/windows/verify-source.mjs
       - run: npm run build
+      - run: npx playwright install chromium --only-shell
+      - run: npm run test:browser:ci
 
   macos:
     runs-on: macos-latest
@@ -45,7 +51,10 @@ jobs:
           node-version: 26
           cache: npm
       - run: npm ci --ignore-scripts
+      - run: node scripts/claude-active-check.mjs --bundled
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - run: npx playwright install chromium --only-shell
+      - run: npm run test:browser:ci

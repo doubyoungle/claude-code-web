@@ -1,10 +1,10 @@
 // Browser regression test. Intercept every Claude request, including POST.
 import assert from "node:assert/strict";
-import { chromium } from "playwright";
+import { launchBrowser, fixturePath } from "./browser-fixture.mjs";
 
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await launchBrowser();
 const id = "00000000-0000-4000-8000-000000000000";
-const cwd = "/tmp/claude-ui-test";
+const cwd = fixturePath("claude-ui-test");
 try {
   const page = await browser.newPage({ serviceWorkers: "block" });
   page.setDefaultTimeout(10000);

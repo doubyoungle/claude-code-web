@@ -1,15 +1,14 @@
 // Interactive stop and navigation races. No model, credentials or live sessions.
 import assert from "node:assert/strict";
-import { chromium } from "playwright";
+import { launchBrowser, fixturePath } from "./browser-fixture.mjs";
 
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await launchBrowser();
 try {
   const page = await browser.newPage({ serviceWorkers: "block" });
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   page.setDefaultTimeout(10000);
-  await page.addInitScript(() => {
-    const cwd = "/tmp/claude-stop";
+  await page.addInitScript((cwd) => {
     const a = "11111111-1111-4111-8111-111111111111";
     const b = "22222222-2222-4222-8222-222222222222";
     const task = { id: b, runId: "original-run", cwd, status: "running", summary: "Beta", started: 1 };
@@ -68,7 +67,7 @@ try {
         version: "fixture", defaultCwd: cwd, sessions, models: ["sonnet"], defaultModel: "sonnet", tasks: [],
       });
     };
-  });
+  }, fixturePath("claude-stop"));
   await page.goto("http://127.0.0.1:30142/claude", { timeout: 90000 });
   const input = page.getByLabel("消息", { exact: true });
   const stop = page.getByRole("button", { name: "停止", exact: true });

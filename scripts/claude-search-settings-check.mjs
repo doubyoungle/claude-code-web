@@ -1,9 +1,9 @@
 // Browser regression test for full-text search, session UI state and redacted settings.
 import assert from "node:assert/strict";
-import { chromium } from "playwright";
+import { launchBrowser, fixturePath } from "./browser-fixture.mjs";
 
 const origin = "http://127.0.0.1:30142";
-const cwd = "/tmp/claude-search-settings-test";
+const cwd = fixturePath("claude-search-settings-test");
 const activeA = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const activeB = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const archivedC = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
@@ -28,7 +28,7 @@ const messages = new Map([
         tool: {
           id: "call_read",
           name: "Read",
-          input: { file_path: "/tmp/example.txt" },
+          input: { file_path: fixturePath("example.txt") },
           output: "needle tool result from read",
           status: "done",
         },
@@ -82,7 +82,7 @@ let settingsView = {
   secretFields: ["env.ANTHROPIC_AUTH_TOKEN"],
   revision: settingsRevision,
   exists: true,
-  path: "/tmp/claude-search-settings-home/.claude/settings.json",
+  path: fixturePath("claude-search-settings-home/.claude/settings.json"),
   displayPath: "~/.claude/settings.json",
 };
 const searchRequests = [];
@@ -94,7 +94,7 @@ function jsonResponse(route, body, status = 200) {
   return route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 }
 
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await launchBrowser();
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 820 }, serviceWorkers: "block" });
   page.setDefaultTimeout(15000);
@@ -340,7 +340,10 @@ try {
   await allowRules.pressSequentially("Read");
   await allowRules.press("Enter");
   await allowRules.pressSequentially("Write");
-  assert.equal(await allowRules.inputValue(), "Read\nWrite");
+  const rule = "Read(//C/Users/测试/**)";
+  await allowRules.press("Enter");
+  await page.keyboard.insertText(rule);
+  assert.equal(await allowRules.inputValue(), `Read\nWrite\n${rule}`);
   await dialog.getByRole("tab", { name: "Web 偏好" }).click();
   await page.keyboard.press("Control+s");
   assert.equal(settingsPost, null);
@@ -364,7 +367,7 @@ try {
   assert.equal(settingsPost.settings.cleanupPeriodDays, 45);
   assert.equal(settingsPost.settings.env.ANTHROPIC_AUTH_TOKEN, MASK);
   assert.equal(JSON.stringify(settingsPost).includes(SECRET), false);
-  assert.deepEqual(settingsPost.settings.permissions.allow, ["Read", "Write"]);
+  assert.deepEqual(settingsPost.settings.permissions.allow, ["Read", "Write", rule]);
   await dialog.getByRole("button", { name: "关闭设置" }).click();
   await dialog.waitFor({ state: "detached" });
   console.log("Redacted settings form, full JSON edit, mask preservation and save passed");
