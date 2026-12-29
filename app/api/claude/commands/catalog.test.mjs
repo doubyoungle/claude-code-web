@@ -1,17 +1,25 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, mkdir, writeFile, access } from "node:fs/promises";
+import { mkdtemp, rm, mkdir, writeFile, access, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { spawnSync } from "node:child_process";
 import { commandCatalog } from "./catalog.ts";
 
 test(
   "Claude command discovery finds project skills without running SessionStart",
-  {
-    skip: spawnSync("which", ["claude"]).status !== 0,
-  },
   async (t) => {
+    const bundled = join(
+      process.cwd(),
+      `node_modules/@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}`,
+      process.platform === "win32" ? "claude.exe" : "claude",
+    );
+    const executable = await realpath(bundled);
+    const previous = process.env.CLAUDE_WEB_CLI;
+    process.env.CLAUDE_WEB_CLI = executable;
+    t.after(() => {
+      if (previous === undefined) delete process.env.CLAUDE_WEB_CLI;
+      else process.env.CLAUDE_WEB_CLI = previous;
+    });
     const root = await mkdtemp(join(tmpdir(), "claude-command-catalog-"));
     t.after(() => rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }));
     const project = join(root, "project");
@@ -24,17 +32,24 @@ test(
     const commands = join(root, "config", "commands");
     await mkdir(commands, { recursive: true });
     await writeFile(join(commands, "user-command.md"), "---\ndescription: User command\n---\nTest");
-    const marker = join(root, "hook");
+    const marker = join(project, "hook-fired");
     await writeFile(
       join(project, ".claude", "settings.json"),
       JSON.stringify({
-        hooks: { SessionStart: [{ hooks: [{ type: "command", command: 'touch "' + marker + '"' }] }] },
+        hooks: { SessionStart: [{ hooks: [{ type: "command", command: "echo ran > hook-fired" }] }] },
       }),
     );
+    const system = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
+      /^(?:PATH|PATHEXT|SYSTEMROOT|WINDIR|COMSPEC|TEMP|TMP|TMPDIR)$/i.test(name),
+    ));
     const result = await commandCatalog(project, {
-      PATH: process.env.PATH,
+      ...system,
       HOME: root,
+      USERPROFILE: root,
+      APPDATA: join(root, "roaming"),
+      LOCALAPPDATA: join(root, "local"),
       CLAUDE_CONFIG_DIR: join(root, "config"),
+      ANTHROPIC_BASE_URL: "http://127.0.0.1:1",
     });
     assert.ok(result.some(({ name, source }) => name === "compact" && source === "prompt"));
     assert.ok(result.some(({ name }) => name === "user-command"));

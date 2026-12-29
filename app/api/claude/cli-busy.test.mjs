@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createJiti } from "jiti";
 import { randomUUID } from "node:crypto";
+import { writeCliFixture } from "../../../scripts/claude-cli-fixture.mjs";
 
 const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() } });
 async function fixture(t) {
@@ -43,20 +44,21 @@ test("busy marker ignores unrelated, idle, malformed and stale processes", async
   }
 });
 
-test("catalog shares concurrent version probes and does not cache a failed version", {
-  skip: process.platform === "win32",
-}, async (t) => {
+test("catalog shares concurrent version probes and does not cache a failed version", async (t) => {
   const dir = await fixture(t);
+  process.env.CLAUDE_WEB_CLI = writeCliFixture(dir, 'console.error("fixture-secret"); process.exit(21);');
   const { GET } = await jiti.import("./route.ts");
   const get = () => GET(new Request("http://127.0.0.1:30142/api/claude", {
     headers: { host: "127.0.0.1:30142", "x-claude-web": "1" },
   }));
-  const binary = process.env.CLAUDE_WEB_CLI;
-  await writeFile(binary, "#!/bin/sh\necho fixture-secret >&2\nexit 21\n", { mode: 0o700 });
   const failed = await get();
   assert.equal(failed.status, 503);
   assert.doesNotMatch(await failed.text(), /fixture-secret/);
-  await writeFile(binary, '#!/bin/sh\necho hit >> "$CLAUDE_CONFIG_DIR/calls"\nsleep 0.15\necho "2.1.358 fixture-secret"\n');
+  assert.equal(writeCliFixture(dir, `
+    const fs = require("node:fs");
+    fs.appendFileSync(${JSON.stringify(join(dir, "calls"))}, "hit\\n");
+    setTimeout(() => console.log("2.1.358 fixture-secret"), 150);
+  `), process.env.CLAUDE_WEB_CLI);
   const results = await Promise.all(Array.from({ length: 4 }, () => get()));
   for (const response of results) {
     assert.equal(response.status, 200);

@@ -4,6 +4,7 @@ import { createJiti } from "jiti";
 import { mkdtemp, rm, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { writeCliFixture } from "../../../scripts/claude-cli-fixture.mjs";
 const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() } });
 const headers = { host: "localhost:30142", "x-claude-web": "1" };
 test("command catalog requires an authorized project and handles malformed input", async (t) => {
@@ -51,15 +52,15 @@ test("checkpoint diffs omit credentials and private keys", async () => {
   );
 });
 
-test("alias discovery rejects unauthorized, busy, mismatched and cancelled submissions before CLI", {
-  skip: process.platform === "win32",
-}, async (t) => {
-  const { writeFile, readFile } = await import("node:fs/promises");
+test("alias discovery rejects unauthorized, busy, mismatched and cancelled submissions before CLI", async (t) => {
+  const { readFile } = await import("node:fs/promises");
   const { randomUUID } = await import("node:crypto");
   const cwd = await realpath(await mkdtemp(join(tmpdir(), "alias-guard-")));
-  const executable = join(cwd, "fake-cli");
   const calls = join(cwd, "calls");
-  await writeFile(executable, '#!/bin/sh\necho called >> "$CLAUDE_CONFIG_DIR/calls"\nexit 1\n', { mode: 0o700 });
+  const executable = writeCliFixture(cwd, `
+    require("node:fs").appendFileSync(${JSON.stringify(calls)}, "called\\n");
+    process.exitCode = 1;
+  `);
   const overrides = { CLAUDE_CONFIG_DIR: cwd, CLAUDE_WEB_AUTH: "native", CLAUDE_WEB_CLI: executable };
   for (const [name, value] of Object.entries(overrides)) {
     const old = process.env[name];
@@ -101,8 +102,10 @@ test("alias discovery rejects unauthorized, busy, mismatched and cancelled submi
   assert.equal((await readFile(calls, "utf8")).trim(), "called");
   // An in-progress discovery must be interrupted, not left holding the
   // session until its 10 second timeout. No user turn may start afterwards.
-  await writeFile(executable, '#!/usr/bin/env node\nrequire("node:fs").writeFileSync(' +
-    JSON.stringify(calls) + ', "discovering");\nprocess.stdin.resume();\n');
+  writeCliFixture(cwd, `
+    require("node:fs").writeFileSync(${JSON.stringify(calls)}, "discovering");
+    process.stdin.resume();
+  `);
   const delayedKey = randomUUID();
   const delayed = call({}, delayedKey);
   for (let i = 0; i < 200 && (await readFile(calls, "utf8")) !== "discovering"; i++)
@@ -116,8 +119,7 @@ test("alias discovery rejects unauthorized, busy, mismatched and cancelled submi
   // Simulate the SDK handshake and record only fixture user inputs. A project
   // command wins over the built-in spelling, including for a multipart prompt.
   for (const custom of [true, false]) {
-    await writeFile(executable, `#!/usr/bin/env node
-const fs = require("node:fs");
+    writeCliFixture(cwd, `const fs = require("node:fs");
 require("node:readline").createInterface({input: process.stdin}).on("line", line => {
   const msg = JSON.parse(line);
   if (msg.type === "control_request") {
