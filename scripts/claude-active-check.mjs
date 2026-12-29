@@ -102,15 +102,24 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
     for (const name of await readdir(sessions).catch(() => [])) {
       if (!/^\d+\.json$/.test(name)) continue;
       const entry = await readFile(join(sessions, name), "utf8").then(JSON.parse).catch(() => null);
-      if (entry?.sessionId === id && entry.status === "busy") return true;
+      if (entry?.sessionId === id && entry.status === "busy") {
+        console.log(JSON.stringify({
+          stage: "marker",
+          pidMatches: entry.pid === Number(name.slice(0, -5)),
+          childMatches: entry.pid === child.pid,
+          domain: String(entry.pidDomain).replace(/[a-f0-9-]{8,}/gi, "#").slice(0, 80),
+          startType: typeof entry.procStart,
+        }));
+        return true;
+      }
     }
     return false;
   }
   for (let n = 0; n < 200; n++) {
     if (launchError) throw Error("CLI fixture process could not start");
     assert.equal(child.exitCode, null, "CLI terminated during startup");
-    if (pending && await isBusy() &&
-        (await readFile(file(id), "utf8").catch(() => "")).includes('"type":"user"')) break;
+    if (pending &&
+        (await readFile(file(id), "utf8").catch(() => "")).includes('"type":"user"') && await isBusy()) break;
     assert.ok(n < 199, "CLI startup timed out before busy marker and transcript");
     await delay(50);
   }
