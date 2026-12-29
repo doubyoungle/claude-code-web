@@ -7,6 +7,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
+import { verifyDesktopTerminal } from "../check-runtime.mjs";
 
 assert.equal(process.platform, "win32", "Windows smoke test requires Windows");
 const appRoot = resolve(process.argv[2] || "build/windows/work-x64/stage/Claude Code Web");
@@ -25,16 +26,23 @@ mkdirSync(join(home, "AppData", "Roaming"), { recursive: true });
 mkdirSync(join(home, "AppData", "Local"), { recursive: true });
 const log = join(home, "server-output.txt");
 const output = [];
+const systemRoot = process.env.SystemRoot || "C:\\Windows";
+const system32 = join(systemRoot, "System32");
 const child = spawn(nodeExe, ["server.js"], {
   cwd: runtime,
   env: {
-    ...process.env,
     HOME: home,
     USERPROFILE: home,
     APPDATA: join(home, "AppData", "Roaming"),
     LOCALAPPDATA: join(home, "AppData", "Local"),
     CLAUDE_CONFIG_DIR: join(home, ".claude"),
-    PATH: join(appRoot, "payload", "node") + ";" + (process.env.PATH || ""),
+    SystemRoot: systemRoot,
+    WINDIR: systemRoot,
+    ComSpec: join(system32, "cmd.exe"),
+    PATHEXT: ".COM;.EXE;.BAT;.CMD",
+    TEMP: home,
+    TMP: home,
+    PATH: [join(appRoot, "payload", "node"), join(system32, "WindowsPowerShell", "v1.0"), system32].join(";"),
     HOSTNAME: host,
     PORT: port,
     CLAUDE_WEB_DESKTOP: "1",
@@ -63,6 +71,7 @@ try {
     assert.equal((await fetch(endpoint + path)).status, 200, path);
   }
   assert.equal((await fetch(endpoint + "/api/claude")).status, 403);
+  await verifyDesktopTerminal(endpoint, home);
   console.log("Windows packaged runtime, static assets, routes and API boundary OK");
 } catch (error) {
   writeFileSync(log, output.join(""));
@@ -71,7 +80,9 @@ try {
 } finally {
   if (child.exitCode === null) {
     try {
-      execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+      execFileSync(join(system32, "taskkill.exe"), ["/PID", String(child.pid), "/T", "/F"], {
+        stdio: "ignore", windowsHide: true,
+      });
     } catch {
       child.kill();
     }

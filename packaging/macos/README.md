@@ -9,3 +9,12 @@
 5. 默认访问 http://127.0.0.1:30142/ 。端口占用时会保留已运行的服务。日志位于 `~/Library/Logs/ClaudeCodeWeb/server.log`。退出前请结束正在运行的 Claude 任务和终端进程。
 
 本地构建使用临时签名，pkg 未使用 Developer ID 签名，未做公证。请仅用于本机测试。不会将你的 Claude 配置、认证信息和会话打入安装包。
+
+### CI 暂存验证
+
+```sh
+CLAUDE_DESKTOP_BUILD=1 npm run build
+bash packaging/macos/build.sh --verify-stage
+```
+
+此模式在临时目录编译菜单栏程序并装配实际应用载荷，校验随附 Node.js，在临时回环端口检查网页资源、API 边界和打包后的本机终端，结束后删除临时应用。正式签名与安装包生成在发布流程中执行。

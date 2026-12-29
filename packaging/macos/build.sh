@@ -2,6 +2,12 @@
 # Run after CLAUDE_DESKTOP_BUILD=1 npm run build.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+verify_stage=0
+case "${1:-}" in
+  --verify-stage) verify_stage=1 ;;
+  "") ;;
+  *) echo "Usage: packaging/macos/build.sh [--verify-stage]" >&2; exit 2 ;;
+esac
 [[ "$(uname)" == Darwin && -f .next/standalone/server.js ]] || {
   echo "Requires macOS and a Next.js standalone build" >&2
   exit 1
@@ -13,10 +19,24 @@ case "$arch" in
   x64) sha=584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272; target=x86_64 ;;
   *) exit 1 ;;
 esac
+verify_root=""
+iconRoot=""
+cleanup() {
+  if [[ -n "$iconRoot" ]]; then node -e 'require("node:fs").rmSync(process.argv[1],{recursive:true,force:true})' "$iconRoot"; fi
+  if [[ -n "$verify_root" ]]; then node -e 'require("node:fs").rmSync(process.argv[1],{recursive:true,force:true})' "$verify_root"; fi
+}
+trap cleanup EXIT
 out="$PWD/build/macos"
+if [[ "$verify_stage" == 1 ]]; then
+  verify_root="$(mktemp -d "${TMPDIR:-/tmp}/claude-stage-mac.XXXXXXXX")"
+  out="$verify_root"
+fi
 mkdir -p "$out"
 nodeName="node-v24.24.0-darwin-$arch"
 archive="$out/$nodeName.tar.gz"
+if [[ "$verify_stage" == 1 && -f "$PWD/build/macos/$nodeName.tar.gz" ]]; then
+  archive="$PWD/build/macos/$nodeName.tar.gz"
+fi
 if [[ ! -f "$archive" ]]; then
   curl -fsSL --retry 2 "https://nodejs.org/dist/v24.24.0/$nodeName.tar.gz" -o "$archive.download"
   mv "$archive.download" "$archive"
@@ -34,11 +54,6 @@ runtime="$resources/runtime"
 mkdir -p "$app/Contents/MacOS" "$resources" "$runtime"
 swiftc -O -target "$target-apple-macosx14.0" packaging/macos/main.swift -o "$app/Contents/MacOS/ClaudeCodeWeb"
 iconRoot="$(mktemp -d "$out/icon.XXXXXXXX")"
-# The .app is an advertised output. Only remove this run's transient iconset.
-cleanup_iconset() {
-  node -e 'require("node:fs").rmSync(process.argv[1],{recursive:true,force:true})' "$iconRoot"
-}
-trap cleanup_iconset EXIT
 icons="$iconRoot/Claude.iconset"
 mkdir "$icons"
 swift packaging/macos/icon.swift "$icons"
@@ -82,9 +97,14 @@ chmod +x "$runtime/node_modules/node-pty/prebuilds/darwin-$arch/spawn-helper"
     if (typeof query !== "function" || typeof spawn !== "function") process.exit(1)
   '
 )
-if [[ -d "$runtime/build" || -n "$(find "$resources" \( -name .git -o -name '.env*' -o -name .claude \) -print -quit)" ]]; then
+if [[ -d "$runtime/build" || -n "$(find "$resources" \( -name .git -o -name '.env*' -o -name '.claude*' \) -print -quit)" ]]; then
   echo "Unexpected development or configuration files in application resources" >&2
   exit 1
+fi
+if [[ "$verify_stage" == 1 ]]; then
+  node packaging/macos/smoke.mjs "$app"
+  echo "macOS desktop staging and runtime verification passed"
+  exit 0
 fi
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"

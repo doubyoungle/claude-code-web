@@ -7,6 +7,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
+import { verifyDesktopTerminal } from "../check-runtime.mjs";
 
 const resources = resolve(process.argv[2], "Contents/Resources");
 const host = "127.0.0.1";
@@ -20,7 +21,7 @@ const processHandle = spawn(join(resources, "bin/node"), ["server.js"], {
   cwd: join(resources, "runtime"),
   env: {
     HOME: home,
-    PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+    PATH: join(resources, "bin") + ":/usr/bin:/bin:/usr/sbin:/sbin",
     HOSTNAME: host,
     PORT: port,
     CLAUDE_WEB_DESKTOP: "1",
@@ -46,6 +47,7 @@ try {
     assert.equal((await fetch(endpoint + path)).status, 200, path);
   }
   assert.equal((await fetch(endpoint + "/api/claude")).status, 403);
+  await verifyDesktopTerminal(endpoint, home);
   console.log("Desktop runtime, static assets, both routes and API boundary OK");
 } finally {
   if (processHandle.exitCode === null) processHandle.kill("SIGTERM");

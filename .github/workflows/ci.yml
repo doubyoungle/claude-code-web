@@ -40,6 +40,11 @@ jobs:
       - run: npm run build
       - run: npx playwright install chromium --only-shell
       - run: npm run test:browser:ci
+      - name: Build standalone desktop runtime
+        run: npm run build
+        env:
+          CLAUDE_DESKTOP_BUILD: "1"
+      - run: node packaging/windows/build.mjs --verify-stage
 
   macos:
     runs-on: macos-latest
@@ -58,3 +63,8 @@ jobs:
       - run: npm run build
       - run: npx playwright install chromium --only-shell
       - run: npm run test:browser:ci
+      - name: Build standalone desktop runtime
+        run: npm run build
+        env:
+          CLAUDE_DESKTOP_BUILD: "1"
+      - run: bash packaging/macos/build.sh --verify-stage

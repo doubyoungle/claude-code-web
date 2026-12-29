@@ -35,3 +35,14 @@ node packaging/windows/lifecycle.mjs "build/windows/work-x64/stage/Claude Code W
 ```
 
 `lifecycle.mjs` 使用固定端口 30142，验证托盘启动器能启动服务，并验证强制结束启动器时内置 Node 服务随之退出；运行前需停止 dev server。
+
+### CI 暂存验证
+
+```powershell
+$env:CLAUDE_DESKTOP_BUILD = "1"
+npm run build
+Remove-Item Env:CLAUDE_DESKTOP_BUILD
+node packaging/windows/build.mjs --verify-stage
+```
+
+该模式使用原生架构，在临时目录执行随附 Node.js 校验、运行时装配、托盘编译和真实本机终端检查。网页在随机回环端口启动，使用隔离资料目录。成功或失败均清理暂存目录。另可运行 `node packaging/windows/verify-source.mjs` 体验托盘源码夹具的端口竞争、单实例和进程回收检查。

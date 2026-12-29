@@ -12,7 +12,8 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -22,13 +23,21 @@ const version = pkg.version;
 const arch = process.env.ARCH || process.arch;
 assert.ok(["x64", "arm64"].includes(arch), "ARCH must be x64 or arm64");
 assert.equal(process.platform, "win32", "The Windows installer must be built on Windows");
+const mode = process.argv[2];
+assert.ok(process.argv.length <= 3 && [undefined, "--verify-stage"].includes(mode),
+  "Usage: node packaging/windows/build.mjs [--verify-stage]");
+const verifyStage = mode === "--verify-stage";
+if (verifyStage) {
+  assert.equal(arch, process.arch, "Native Node architecture required for staging verification");
+}
 
 const NODE_VERSION = "24.24.0";
 const NODE_SHA256 = {
   x64: "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc",
   arm64: "e182bd1026a6811c5ef22d8380dcc0bbb78006f752ee911f830f9b418e0da22f",
 };
-const outDir = join(repo, "build", "windows");
+const temporaryOutput = verifyStage ? fs.mkdtempSync(join(tmpdir(), "claude-stage-win-")) : undefined;
+const outDir = temporaryOutput ?? join(repo, "build", "windows");
 const workDir = join(outDir, "work-" + arch);
 const cacheDir = join(outDir, "cache");
 const stageDir = join(workDir, "stage");
@@ -267,6 +276,10 @@ function verifyStagedTree() {
       if (entry.name === ".git" || entry.name.startsWith(".env") || entry.name.startsWith(".claude")) {
         bad.push(rel);
       }
+      if (entry.isSymbolicLink()) {
+        const destination = relative(appRoot, fs.realpathSync(full));
+        if (isAbsolute(destination) || destination === ".." || destination.startsWith(".." + sep)) bad.push(rel);
+      }
       if (entry.isDirectory()) walk(full);
       else {
         const fullLength = join("C:\\Users\\Administrator\\AppData\\Local\\Programs\\Claude Code Web", rel).length;
@@ -278,7 +291,7 @@ function verifyStagedTree() {
     }
   };
   walk(appRoot);
-  if (bad.length) throw new Error("Development or configuration files in staged app: " + bad.slice(0, 5).join(", "));
+  if (bad.length) throw new Error("Unexpected payload entries or external links: " + bad.slice(0, 5).join(", "));
   if (!fs.existsSync(join(runtime, "node_modules", "node-pty", "prebuilds", "win32-" + arch, "conpty.node"))) {
     throw new Error("node-pty win32-" + arch + " prebuild is missing");
   }
@@ -327,13 +340,15 @@ async function main() {
   fs.mkdirSync(cacheDir, { recursive: true });
   fs.mkdirSync(appRoot, { recursive: true });
 
-  log("Build Next.js standalone app");
-  const nextBin = join(repo, "node_modules", "next", "dist", "bin", "next");
-  execFileSync(process.execPath, [nextBin, "build", "--webpack"], {
-    cwd: repo,
-    env: { ...process.env, CLAUDE_DESKTOP_BUILD: "1" },
-    stdio: "inherit",
-  });
+  if (!verifyStage) {
+    log("Build Next.js standalone app");
+    const nextBin = join(repo, "node_modules", "next", "dist", "bin", "next");
+    execFileSync(process.execPath, [nextBin, "build", "--webpack"], {
+      cwd: repo,
+      env: { ...process.env, CLAUDE_DESKTOP_BUILD: "1" },
+      stdio: "inherit",
+    });
+  }
   assert.ok(fs.existsSync(join(repo, ".next", "standalone", "server.js")), "Next.js standalone output missing");
 
   await prepareNode();
@@ -346,6 +361,10 @@ async function main() {
   log("Smoke test staged app");
   execFileSync(process.execPath, [join(here, "smoke.mjs"), appRoot], { stdio: "inherit" });
 
+  if (verifyStage) {
+    console.log("Windows desktop staging and runtime verification passed");
+    return;
+  }
   buildInstaller();
   const zip = makePortableZip();
   const installer = join(outDir, `Claude-Code-Web-Setup-${version}-${arch}.exe`);
@@ -360,4 +379,10 @@ async function main() {
   console.log("Staged:    " + appRoot);
 }
 
-await main();
+try {
+  await main();
+} finally {
+  if (temporaryOutput) {
+    fs.rmSync(temporaryOutput, { recursive: true, force: true, maxRetries: 12, retryDelay: 150 });
+  }
+}
