@@ -13,17 +13,12 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: node scripts/claude-active-check.mjs --bundled
-        id: interop
-        continue-on-error: true
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test
       - run: npm run build
       - run: npx playwright install chromium --only-shell
       - run: npm run test:browser:ci
-      - name: Require successful CLI interop
-        if: steps.interop.outcome != 'success'
-        run: exit 1
 
   windows-paths:
     runs-on: windows-latest
@@ -36,8 +31,6 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: node scripts/claude-active-check.mjs --bundled
-        id: interop
-        continue-on-error: true
       - run: npm run typecheck
       - run: npm run lint
       - name: Run the full test suite on Windows
@@ -52,9 +45,6 @@ jobs:
         env:
           CLAUDE_DESKTOP_BUILD: "1"
       - run: node packaging/windows/build.mjs --verify-stage
-      - name: Require successful CLI interop
-        if: steps.interop.outcome != 'success'
-        run: exit 1
 
   macos:
     runs-on: macos-latest
@@ -67,8 +57,6 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: node scripts/claude-active-check.mjs --bundled
-        id: interop
-        continue-on-error: true
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test
@@ -80,6 +68,3 @@ jobs:
         env:
           CLAUDE_DESKTOP_BUILD: "1"
       - run: bash packaging/macos/build.sh --verify-stage
-      - name: Require successful CLI interop
-        if: steps.interop.outcome != 'success'
-        run: exit 1

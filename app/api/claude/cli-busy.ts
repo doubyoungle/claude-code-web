@@ -17,19 +17,23 @@ async function marker(path: string) {
   }
 }
 
-// A shared profile can hold markers from other boots and PID namespaces.
-async function localDomain(domain: unknown) {
+// A shared profile can hold markers from other machines and PID namespaces.
+async function localDomain(domain: unknown, pid: number, start: unknown) {
   if (domain == null || domain === process.platform) return true;
   if (process.platform === "win32") return domain === "win32:" + hostname().toLowerCase();
   if (process.platform === "linux" && typeof domain === "string" && domain.startsWith("linux:")) {
-    const [boot, namespace] = await Promise.all([
-      readFile("/proc/sys/kernel/random/boot_id", "utf8"),
+    const [machine, namespace] = await Promise.all([
+      readFile("/etc/machine-id", "utf8"),
       readlink("/proc/self/ns/pid"),
     ]);
-    const [, token, ...scope] = domain.split(":");
-    if (scope.join(":") !== namespace || token.length < 8) return false;
-    const bootId = boot.trim();
-    return bootId.startsWith(token) || bootId.replaceAll("-", "").startsWith(token);
+    if (!machine.trim() || domain !== `linux:${machine.trim()}:${namespace}`) return false;
+    // Field 22 is the start time in clock ticks. The parenthesized comm
+    // field can contain whitespace and closing parentheses.
+    if (start != null) {
+      const stat = await readFile(`/proc/${pid}/stat`, "utf8");
+      return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19] === start;
+    }
+    return true;
   }
   return false;
 }
@@ -45,7 +49,7 @@ export async function cliBusy(id: string) {
       const info = await marker(join(dir, file.name));
       if (info.sessionId !== id || info.status !== "busy" || info.pid !== Number(file.name.slice(0, -5)))
         continue;
-      if (!(await localDomain(info.pidDomain))) continue;
+      if (!(await localDomain(info.pidDomain, info.pid, info.procStart))) continue;
       process.kill(info.pid, 0);
       // macOS markers include the UTC ps start time. Ignore a recycled PID.
       if (process.platform === "darwin" && info.procStart) {

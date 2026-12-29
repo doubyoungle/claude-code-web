@@ -44,16 +44,17 @@ test("busy marker ignores unrelated, idle, malformed and stale processes", async
     assert.equal(await cliBusy(sessionId), false);
   }
   if (process.platform === "linux") {
-    const boot = (await readFile("/proc/sys/kernel/random/boot_id", "utf8")).trim();
+    const machine = (await readFile("/etc/machine-id", "utf8")).trim();
     const ns = await readlink("/proc/self/ns/pid");
-    for (const [pidDomain, expected] of [
-      [`linux:${boot}:${ns}`, true],
-      [`linux:${boot.slice(0, 8)}:${ns}`, true],
-      [`linux:${boot.slice(0, 2)}:${ns}`, false],
-      [`linux:${randomUUID()}:${ns}`, false],
-      [`linux:${boot}:pid:[0]`, false],
+    const stat = await readFile("/proc/self/stat", "utf8");
+    const ticks = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+    for (const [pidDomain, procStart, expected] of [
+      [`linux:${machine}:${ns}`, ticks, true],
+      [`linux:${machine}:${ns}`, "0", false],
+      [`linux:${randomUUID()}:${ns}`, ticks, false],
+      [`linux:${machine}:pid:[0]`, ticks, false],
     ]) {
-      await writeFile(path, JSON.stringify({ ...entry, pidDomain }));
+      await writeFile(path, JSON.stringify({ ...entry, pidDomain, procStart }));
       assert.equal(await cliBusy(sessionId), expected);
     }
   }

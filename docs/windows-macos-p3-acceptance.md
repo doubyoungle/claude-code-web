@@ -47,6 +47,6 @@
 
 ## 首轮回归后的修正
 
-[真实 CLI 回归](https://github.com/doubyoungle/claude-code-web/actions/runs/52439650387) 发现单凭平台名称会漏判会话占用。Linux 需核对启动标识和 PID 命名空间，Windows 需核对主机名。保留旧版平台标识和 macOS 启动时间检查。每个平台都必须通过真实 CLI 互通检查，其他测试可在该检查失败时独立报告。该轮 Ubuntu 262 通过、21 跳过，Windows 275 通过、8 跳过，macOS 267 通过、16 跳过。各平台十组浏览器均通过。
+[真实 CLI 回归](https://github.com/doubyoungle/claude-code-web/actions/runs/52439650387) 发现单凭平台名称会漏判会话占用。[Linux 诊断](https://github.com/doubyoungle/claude-code-web/actions/runs/52441679051/job/162226001934) 确认需核对机器标识、PID 命名空间和进程启动时刻，Windows 需核对主机名。保留旧版平台标识和 macOS 启动时间检查。每个平台都必须通过真实 CLI 互通检查。该轮 Ubuntu 262 通过、21 跳过，Windows 275 通过、8 跳过，macOS 267 通过、16 跳过。各平台十组浏览器均通过。
 
 macOS arm64 另用临时编译的启动器验证监听端口竞争、已有服务保护和连续 10 轮退出。保持终端事件流打开时，每轮约 8.4 秒，服务与 PTY 均退出。临时桌面验证覆盖实际 Node.js、原生模块、静态资源、两个页面入口、API 边界与终端命令输出。
