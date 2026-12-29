@@ -40,7 +40,7 @@ export async function verifyDesktopTerminal(endpoint, cwd) {
       for (const line of lines) {
         if (!line.startsWith("data: ")) continue;
         const frame = JSON.parse(line.slice(6));
-        if (frame.type === "exit" || frame.type === "missing") assert.fail("Unexpected PTY " + frame.type);
+        if (frame.type === "exit" || frame.type === "missing") assert.fail("Unexpected PTY " + frame.type + " " + (frame.exitCode ?? ""));
         if (frame.type !== "output") continue;
         output = (output + frame.data).slice(-65536);
         if (process.platform === "win32") {

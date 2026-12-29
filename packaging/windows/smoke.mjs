@@ -28,9 +28,15 @@ const log = join(home, "server-output.txt");
 const output = [];
 const systemRoot = process.env.SystemRoot || "C:\\Windows";
 const system32 = join(systemRoot, "System32");
+// Keep Windows runtime discovery consistent with the tray launcher while
+// isolating the user profile and excluding provider credentials.
+const runtimeEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+  /^(?:SystemDrive|ProgramFiles(?:\(x86\))?|ProgramW6432|CommonProgramFiles(?:\(x86\))?|CommonProgramW6432|ProgramData|ALLUSERSPROFILE|PROCESSOR_.*|NUMBER_OF_PROCESSORS|OS|COMPUTERNAME|USERNAME|USERDOMAIN|PUBLIC|PSModulePath)$/i.test(key),
+));
 const child = spawn(nodeExe, ["server.js"], {
   cwd: runtime,
   env: {
+    ...runtimeEnv,
     HOME: home,
     USERPROFILE: home,
     APPDATA: join(home, "AppData", "Roaming"),
@@ -42,7 +48,7 @@ const child = spawn(nodeExe, ["server.js"], {
     PATHEXT: ".COM;.EXE;.BAT;.CMD",
     TEMP: home,
     TMP: home,
-    PATH: [join(appRoot, "payload", "node"), join(system32, "WindowsPowerShell", "v1.0"), system32].join(";"),
+    PATH: [join(appRoot, "payload", "node"), process.env.PATH, system32].join(";"),
     HOSTNAME: host,
     PORT: port,
     CLAUDE_WEB_DESKTOP: "1",

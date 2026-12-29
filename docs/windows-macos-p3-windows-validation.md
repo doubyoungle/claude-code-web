@@ -18,3 +18,5 @@
 [第二轮 Windows 作业](https://github.com/doubyoungle/claude-code-web/actions/runs/52439650387/job/162219248068) 在 x64 上通过 275 / 283 项、十组 Chromium、托盘源码生命周期和 standalone 构建。8 项平台跳过为 POSIX 继承管道、字面反斜杠管理与上传、Git 尾空格，另有 macOS SDK 别名、卷大小写、Git 大小写改名和文件元数据 4 项。
 
 该轮同时复现同会话发送返回 200 和临时终端等待输出超时。复验须看到同会话 409、其他会话 200、退出后恢复，以及临时目录下实际命令的输出。Windows 进程标记按本机主机名核对，终端检查等待交互提示并响应光标请求。最终状态以[整合分支对应提交的工作流](https://github.com/doubyoungle/claude-code-web/actions/workflows/ci.yml?query=branch%3Aintegration%2Fwindows-macos)为准。
+
+[Windows 复测](https://github.com/doubyoungle/claude-code-web/actions/runs/52441679051/job/162226001513) 已通过真实 CLI、完整 Node 测试、浏览器和托盘源码检查。临时目录内的 Shell 在输出前退出。后续复验保留系统运行库变量，并按托盘启动器顺序将随附 Node 放在原 PATH 之前。用户目录和 Claude 配置仍隔离。
