@@ -188,6 +188,10 @@ function copyStandalone() {
 async function prepareNode() {
   const name = `node-v${NODE_VERSION}-win-${arch}`;
   const archive = join(cacheDir, name + ".zip");
+  // Reuse the local package download for offline staging. Verify the
+  // temporary copy below, leaving the original build cache untouched.
+  const cached = join(repo, "build", "windows", "cache", name + ".zip");
+  if (verifyStage && fs.existsSync(cached)) fs.copyFileSync(cached, archive);
   if (!fs.existsSync(archive)) {
     await download(`https://nodejs.org/dist/v${NODE_VERSION}/${name}.zip`, archive);
   }

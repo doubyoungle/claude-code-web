@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -71,11 +71,23 @@ try {
   }
   assert.equal(response?.status, 200);
   const html = await response.text();
-  const script = html.match(/src="(\/_next\/static\/[^"]+\.js[^"]*)"/)?.[1];
-  assert.ok(script, "No Next.js script tag in page");
-  for (const path of [script, "/claude", "/icon.svg"]) {
-    assert.equal((await fetch(endpoint + path)).status, 200, path);
+  const scripts = new Set();
+  const claude = await fetch(endpoint + "/claude");
+  assert.equal(claude.status, 200);
+  for (const [name, page] of [["index", html], ["claude", await claude.text()]]) {
+    const seed = readFileSync(join(runtime, ".next", "server", "app", name + ".html"), "utf8");
+    assert.ok(page === seed, name + " served stale HTML after installation");
+    const assets = Array.from(page.matchAll(/src="(\/_next\/static\/[^"]+\.js)"/g), match => match[1]);
+    assert.ok(assets.length, "No Next.js script tag in " + name);
+    for (const asset of assets) scripts.add(asset);
   }
+  for (const asset of scripts) {
+    const res = await fetch(endpoint + asset);
+    assert.equal(res.status, 200, asset);
+    const disk = readFileSync(join(runtime, ".next", asset.slice("/_next/".length)));
+    assert.ok(disk.equals(Buffer.from(await res.arrayBuffer())), "Stale asset " + asset);
+  }
+  assert.equal((await fetch(endpoint + "/icon.svg")).status, 200);
   assert.equal((await fetch(endpoint + "/api/claude")).status, 403);
   await verifyDesktopTerminal(endpoint, home);
   console.log("Windows packaged runtime, static assets, routes and API boundary OK");

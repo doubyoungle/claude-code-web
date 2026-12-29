@@ -33,6 +33,12 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务："; Flags: unchecked
 
+; Earlier versions left scoped Next responses that take precedence over
+; server\app even when the new build disables disk writes. Only invalidate
+; the generated route cache, never the profile or the whole install tree.
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\payload\runtime\.next\server\route-cache"
+
 [Files]
 Source: "__STAGE_DIR__\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
@@ -45,6 +51,29 @@ Name: "{autodesktop}\Claude Code Web"; Filename: "{app}\Claude Code Web.exe"; Wo
 Filename: "{app}\Claude Code Web.exe"; Description: "启动 Claude Code Web"; Flags: nowait postinstall skipifsilent
 
 [Code]
+function GetFileAttributesW(Path: String): LongWord;
+  external 'GetFileAttributesW@kernel32.dll stdcall';
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Path, Root: String;
+  Attr: LongWord;
+begin
+  Result := '';
+  Root := ExpandConstant('{app}');
+  Path := Root + '\payload\runtime\.next\server\route-cache';
+  while Length(Path) > Length(Root) do
+  begin
+    Attr := GetFileAttributesW(Path);
+    if (Attr <> $FFFFFFFF) and ((Attr and $400) <> 0) then
+    begin
+      Result := 'Cannot upgrade through a reparse point: ' + Path;
+      Exit;
+    end;
+    Path := ExtractFileDir(Path);
+  end;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   RunKey, Command: String;

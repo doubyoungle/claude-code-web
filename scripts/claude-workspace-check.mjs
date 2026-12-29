@@ -1,29 +1,32 @@
 // Exercise the real local file, Git and PTY endpoints. Never submit a prompt.
 import assert from "node:assert/strict";
 import { launchBrowser } from "./browser-fixture.mjs";
-import { rmSync, mkdtempSync, realpathSync, writeFileSync, readFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import { rmSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
-const cwd = realpathSync(mkdtempSync(join(tmpdir(), "claude-workspace-")));
+const root = realpathSync(mkdtempSync(join(tmpdir(), "claude-workspace-")));
+process.once("exit", () => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
+const cwd = join(root, "multi");
+const single = join(root, "单文件 验收");
+const sample = join(single, "子 目录", "样例.txt");
+const example = join(cwd, "example.txt");
+function git(project, ...args) {
+  return execFileSync("git", ["-c", "core.hooksPath=/dev/null", ...args], { cwd: project, encoding: "utf8" });
+}
+function setup(project, file, original, appended) {
+  mkdirSync(dirname(file), { recursive: true });
+  git(project, "init", "-q");
+  git(project, "config", "core.autocrlf", "false");
+  writeFileSync(file, original);
+  git(project, "add", ".");
+  git(project, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--no-gpg-sign", "-qm", "fixture");
+  writeFileSync(file, original + appended);
+}
+setup(single, sample, "before\r\n", "after\r\n");
+setup(cwd, example, "original-text\n", "updated-text\n");
 const terminalKey =
   "claude:terminals:" + (process.platform === "win32" ? "resolved:" + realpathSync.native(cwd).replace(/\\/g, "/") : cwd);
-process.once("exit", () => rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }));
-const git = (...args) => execFileSync("git", ["-c", "core.hooksPath=/dev/null", ...args], { cwd });
-git("init", "-q");
-writeFileSync(join(cwd, "example.txt"), "original-text\n");
-git("add", "example.txt");
-git(
-  "-c",
-  "user.name=Test",
-  "-c",
-  "user.email=test@example.invalid",
-  "commit",
-  "--no-gpg-sign",
-  "-qm",
-  "fixture",
-);
-writeFileSync(join(cwd, "example.txt"), "original-text\nupdated-text\n");
 writeFileSync(join(cwd, "other file.md"), "preview-text\n");
 writeFileSync(join(cwd, "denied.html"), "<p>sourceFixture</p><script>window.executed = true</script>");
 const browser = await launchBrowser();
@@ -49,6 +52,52 @@ page.setDefaultTimeout(12000);
 const panel = page.locator("#file-panel");
 const top = (name) => page.locator("main > header").getByRole("button", { name, exact: true });
 const button = (name) => page.getByRole("button", { name, exact: true });
+const changes = panel.locator(".sidebar-files-scroll");
+const diff = panel.locator(".file-diff-view");
+async function saveAndCheckGit(project, file, text, count, additions, deletions) {
+  await panel.getByRole("button", { name: "编辑", exact: true }).click();
+  const editor = panel.locator("textarea.file-text-editor");
+  await editor.fill(text);
+  // The viewer's file watch can update the diff even when the save callback
+  // is missing. Require an actual scan of this project after the write.
+  const scans = new Set();
+  let written = false;
+  const onResponse = (res) => {
+    if (res.ok() && res.request().method() === "POST" && new URL(res.url()).searchParams.get("type") === "write")
+      written = true;
+  };
+  const onRequest = (req) => {
+    const url = new URL(req.url());
+    if (written && url.pathname === "/api/git/status" && url.searchParams.get("cwd") === project) scans.add(req);
+  };
+  page.on("response", onResponse);
+  page.on("request", onRequest);
+  try {
+    const [response] = await Promise.all([
+      page.waitForResponse((res) => scans.has(res.request()) && res.ok()),
+      panel.getByRole("button", { name: "保存", exact: true }).click(),
+    ]);
+    const status = await response.json();
+    assert.equal(status.isGitRepository, true);
+    assert.deepEqual([status.files.length, status.additions, status.deletions], [count, additions, deletions]);
+  } finally {
+    page.off("response", onResponse);
+    page.off("request", onRequest);
+  }
+  await editor.waitFor({ state: "detached" });
+  assert.equal(readFileSync(file, "utf8"), text);
+  await panel.getByText(`变更 (${count})`, { exact: true }).waitFor();
+  if (count) {
+    await panel.getByLabel(`${count} 个变更文件，新增 ${additions} 行，删除 ${deletions} 行`, { exact: true }).waitFor();
+    await diff.getByText(text.split(/\r?\n/)[0], { exact: false }).first().waitFor();
+  } else {
+    await changes.getByText("未发现 Git 变更").waitFor();
+    await diff.waitFor({ state: "detached" });
+    await panel.getByText("before", { exact: true }).first().waitFor();
+    assert.equal(await changes.getByText("样例.txt", { exact: true }).count(), 0);
+    assert.equal(await changes.locator('[aria-label*="个变更文件"]').count(), 0);
+  }
+}
 try {
   const sent = [];
   // Watch can refresh history as soon as the streamed session gets an ID.
@@ -99,6 +148,19 @@ try {
   });
   await page.goto("http://127.0.0.1:30142/claude", { timeout: 90000 });
   await page.locator('[aria-label="同步在线"]').waitFor();
+  const projectPath = page.getByLabel("项目绝对路径");
+  await projectPath.fill(single);
+  await top("Git Diff").click();
+  await changes.getByText("样例.txt", { exact: true }).first().click();
+  await panel.getByLabel("1 个变更文件，新增 1 行，删除 0 行", { exact: true }).waitFor();
+  await diff.getByText("after", { exact: false }).first().waitFor();
+  await saveAndCheckGit(single, sample, "before-edited\r\nafter\r\n", 1, 2, 1);
+  assert.match(git(single, "diff", "--numstat"), /^2\t1\t/);
+  await saveAndCheckGit(single, sample, "before\r\n", 0, 0, 0);
+  assert.equal(git(single, "status", "--short"), "");
+  await top("Git Diff").click();
+  await projectPath.fill(cwd);
+  console.log("Single-file Git save and restore to zero changes passed");
   await button("模型").click();
   await page.getByText("opus", { exact: true }).first().click();
   await page.getByLabel("Effort", { exact: true }).selectOption("medium");
@@ -126,6 +188,8 @@ try {
   await top("文件").click();
   await panel.getByText("example.txt", { exact: true }).first().click();
   await panel.getByText("updated-text", { exact: true }).first().waitFor();
+  assert.equal(await panel.getByText("样例.txt", { exact: true }).count(), 0);
+  assert.equal(await panel.getByText("before", { exact: true }).count(), 0);
   console.log("file preview");
   await page.route("**/api/files/**type=html-preview*", (route) =>
     route.fulfill({ status: 403, json: { error: "fixture denied" } }),
@@ -140,14 +204,7 @@ try {
   await panel.getByText("original-text", { exact: false }).first().waitFor();
   await panel.getByLabel("3 个变更文件，新增 3 行，删除 0 行", { exact: true }).waitFor();
   console.log("git diff");
-  await panel.getByRole("button", { name: "编辑", exact: true }).click();
-  const editor = panel.locator("textarea.file-text-editor");
-  await editor.fill("edited-from-diff\nupdated-text\n");
-  await panel.getByRole("button", { name: "保存", exact: true }).click();
-  await editor.waitFor({ state: "detached" });
-  assert.equal(readFileSync(join(cwd, "example.txt"), "utf8"), "edited-from-diff\nupdated-text\n");
-  await panel.getByText("edited-from-diff", { exact: false }).first().waitFor();
-  await panel.getByLabel("3 个变更文件，新增 4 行，删除 1 行", { exact: true }).waitFor();
+  await saveAndCheckGit(cwd, example, "edited-from-diff\nupdated-text\n", 3, 4, 1);
   console.log("Git save refreshed both the diff and project line counts");
   await button("发送").click();
   await page.getByText("已检查引用的文件。接下来可以在 Git Diff 中核对修改。").waitFor();
