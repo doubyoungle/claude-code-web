@@ -93,6 +93,32 @@ test("detached PowerShell input invalidates an idle result obtained before the c
   assert.equal(TERMINAL_RECONNECT_MS, 120_000);
 });
 
+test("a newer zsh expiry supersedes a delayed idle result even after the next timer fires", async (t) => {
+  const previous = globalThis.__claudeWebTerminals;
+  const id = randomUUID(), record = fakeRecord(4242);
+  record.zshPrompt = { isIdle: () => true, beforeInput: t.mock.fn(), dispose: t.mock.fn() };
+  record.pty.write = t.mock.fn();
+  globalThis.__claudeWebTerminals = new Map([[id, record]]);
+  t.after(() => {
+    clearTimeout(record.cleanupTimer);
+    globalThis.__claudeWebTerminals = previous;
+  });
+  const checks = [];
+  t.mock.method(terminalChecks, "runsForegroundProgram", () => new Promise((resolve) => checks.push(resolve)));
+  const first = expireTerminal(id, record);
+  manager.writeTerminal(id, "read -t 150 reply\r");
+  assert.ok(record.cleanupTimer);
+  clearTimeout(record.cleanupTimer);
+  const second = expireTerminal(id, record);
+  checks[0](false);
+  await first;
+  assert.equal(record.killed, 0);
+  checks[1](true);
+  await second;
+  assert.ok(record.cleanupTimer);
+  assert.equal(record.killed, 0);
+});
+
 test("Windows process probe distinguishes a confirmed idle shell from a failure", async () => {
   const { runsWindowsChildProcess } = manager;
   assert.equal(await runsWindowsChildProcess(4242, async (_file, args) => {
