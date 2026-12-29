@@ -14,6 +14,19 @@ const base = "http://127.0.0.1:30142";
 const home = realpathSync.native(mkdtempSync(join(tmpdir(), "ccw-detach-")));
 const cwd = join(home, "终端 验收");
 mkdirSync(cwd);
+appendFileSync(join(home, ".zshrc"), [
+  "PROMPT='云端[%?] ◇ '",
+  "function long_widget {",
+  "  zmodload zsh/zselect",
+  "  print -r -- $$ >| widget.start",
+  "  zselect -t 15000",
+  "  print -r -- $$ >| widget.done",
+  "  zle -M 完成-$$",
+  "}",
+  "zle -N long_widget",
+  "bindkey '^X^G' long_widget",
+  "",
+].join("\n"));
 const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", "30142"], {
   env: {
     HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: join(home, ".claude"), NEXT_TELEMETRY_DISABLED: "1",
@@ -24,9 +37,11 @@ const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "star
 const exited = once(server, "exit");
 const zselect = "zmodload zsh/zselect && zselect -t 15000";
 const terms = Object.entries({
-  idle: "", read: "read -t 150 reply", zselect, external: "/bin/sleep 150", second: zselect, control: zselect,
+  idle: "", read: "read -t 150 reply", zselect, external: "/bin/sleep 150", second: zselect,
+  loop: "zmodload zsh/zselect; for i in {1..30}; do zselect -t 500; print -r -- $i >| loop.count; done",
+  widget: "", helper: "", late: "", reconnect: "", control: zselect,
 }).map(([name, command]) => ({ name, command }));
-const [idle, read, select, external, second, control] = terms;
+const [idle, read, select, external, second, loop, widget, helper, late, reconnect, control] = terms;
 const detached = terms.filter((t) => t !== control);
 const tracked = new Map();
 
@@ -139,10 +154,19 @@ async function check() {
     await listen(t);
     t.port = t.socket.localPort;
     await send(t, '[[ "$PWD" = "$HOME/终端 验收" ]] && print -r -- 中文终端-$$\r');
-    await until(() => /中文终端-\d+/.test(t.output), t.name + " shell");
+    await until(() => /中文终端-\d+/.test(t.output) && t.output.includes("云端["), t.name + " shell");
     t.pid = Number(t.output.match(/中文终端-(\d+)/)[1]);
     tracked.set(t.pid, inspect(t.pid).born);
   }
+  await send(helper, "/bin/sleep 190 & print -r -- HELPER-${!}-$$\r");
+  await until(() => /HELPER-\d+-\d+/.test(helper.output), "background helper");
+  const background = Number(helper.output.match(/HELPER-(\d+)-/)[1]);
+  tracked.set(background, inspect(background).born);
+  await send(widget, "\x18\x07");
+  await until(() => {
+    try { return Number(readFileSync(join(cwd, "widget.start"), "utf8")) === widget.pid; }
+    catch { return false; }
+  }, "ZLE key binding");
   for (const t of terms.filter((t) => t.command)) {
     await send(t, `print -r -- START-$$; ${t.command}; print -r -- $$ > ${t.name}.done; print -r -- 完成-$$\r`);
   }
@@ -164,7 +188,7 @@ async function check() {
   await until(() => {
     const ports = connectedPorts();
     return ports.includes(control.port) && detached.every((t) => !ports.includes(t.port));
-  }, "five SSE sockets gone");
+  }, "all detached SSE sockets gone");
   log("detached", { ms: elapsed(), closed: detached.map((t) => t.port), kept: control.port });
 
   const failures = [];
@@ -173,16 +197,30 @@ async function check() {
     for (const t of terms) {
       const http = await status(t), ps = inspect(t.pid), done = marker(t);
       log("sample", { ms: elapsed(), name: t.name, pid: t.pid, http, ps, done });
-      const alive = t !== idle || seconds < 120;
+      const alive = (t !== idle && t !== helper) || seconds < 120;
+      const completed = (t.command || t === widget || t === late) && seconds === 155;
       if (http !== (alive ? 200 : 404) || (alive ? ps?.born !== tracked.get(t.pid) : ps !== null) ||
-          done !== (t.command && seconds === 155 ? t.pid : 0)) failures.push(t.name + " at " + seconds);
+          done !== (completed ? t.pid : 0)) failures.push(t.name + " at " + seconds);
     }
     assert.ok(!control.socket.destroyed && !control.error);
+    if (seconds === 115) {
+      await at(117);
+      await listen(reconnect, true);
+      await send(late, "read -t 18 answer; print -r -- $$ > late.done\r");
+      await send(reconnect, "print -r -- 临界重连-$$\r");
+      await until(() => reconnect.output.includes("临界重连-" + reconnect.pid), "near-expiry reconnect");
+      assert.ok(elapsed() < 120000 && !reconnect.error);
+      log("renewed", { ms: elapsed(), input: late.pid, reconnected: reconnect.pid });
+      await until(() => !inspect(idle.pid) && !inspect(helper.pid), "idle shells released");
+      log("reclaimed", { ms: elapsed(), idle: idle.pid, helper: helper.pid, background, helperChild: inspect(background) });
+      assert.ok(elapsed() >= 119900 && !inspect(background));
+    }
   }
   assert.deepEqual(failures, []);
+  assert.equal(Number(readFileSync(join(cwd, "loop.count"), "utf8")), 30);
   await listen(idle, true);
   await until(() => idle.missing, "expired terminal missing");
-  for (const t of [read, select, external, control]) {
+  for (const t of [read, select, external, loop, widget, control]) {
     const after = t.offset;
     if (t !== control) await listen(t, true);
     await until(() => t.output.includes("完成-" + t.pid), t.name + " completion");
@@ -200,10 +238,18 @@ async function check() {
   await send(external, "print -r -- 打断后-$$\r");
   await until(() => external.output.includes("打断后-" + external.pid), "Ctrl+C original shell");
   log("interrupt", { pid: external.pid, child });
-  await at(250);
-  const http = await status(second), ps = inspect(second.pid), done = marker(second);
-  log("second lease", { ms: elapsed(), http, ps, done });
-  assert.ok(http === 404 && !ps && done === second.pid);
+  await at(232);
+  for (const t of [late, second]) {
+    assert.equal(inspect(t.pid)?.born, tracked.get(t.pid));
+    await until(() => !inspect(t.pid), "second lease " + t.name);
+    const http = await status(t), done = marker(t);
+    log("second lease", { ms: elapsed(), name: t.name, pid: t.pid, http, done });
+    assert.ok(http === 404 && done === t.pid);
+  }
+  for (const t of [reconnect, control]) {
+    assert.ok(!t.socket.destroyed && !t.error);
+    assert.equal(inspect(t.pid)?.born, tracked.get(t.pid));
+  }
 }
 
 log("fixture", basename(home));

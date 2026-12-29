@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -20,7 +21,8 @@ async function until(condition, description) {
 
 async function fixture(t, profile = "") {
   const home = await realpath(await mkdtemp(join(tmpdir(), "ccw '中文 $test-")));
-  const env = { HOME: home, TMPDIR: home, ZDOTDIR: home, SHELL: "/bin/zsh", PATH: "/usr/bin:/bin", LANG: "en_US.UTF-8" };
+  const temp = await mkdtemp("/tmp/ccw 'test-");
+  const env = { HOME: home, TMPDIR: temp, ZDOTDIR: home, SHELL: "/bin/zsh", PATH: "/usr/bin:/bin", LANG: "en_US.UTF-8" };
   const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
   Object.assign(process.env, env);
   let id;
@@ -31,13 +33,14 @@ async function fixture(t, profile = "") {
       else process.env[key] = value;
     }
     await rm(home, { recursive: true, force: true });
+    await rm(temp, { recursive: true, force: true });
   });
   for (const name of [".zshenv", ".zprofile", ".zshrc", ".zlogin"]) {
     const verifyRestored = name === ".zshenv" ? '[[ "$HOME" = "$ZDOTDIR" ]] && ' : "";
     await writeFile(join(home, name), verifyRestored + "print -r -- " + name + ' >> "$HOME/order"\n' +
       (name === ".zshrc" ? "PROMPT='Ready-%?%# '\n" + profile : ""));
   }
-  const dirs = async () => (await readdir(home)).filter((name) => name.startsWith("ccw-zsh-"));
+  const dirs = async () => (await readdir(temp)).filter((name) => name.startsWith("ccw-zsh-")).map((name) => join(temp, name));
   function open() {
     id = manager.createTerminal(home, 180, 30);
     const record = globalThis.__claudeWebTerminals.get(id);
@@ -79,6 +82,7 @@ test("macOS zsh preserves login files, ZLE plugins and same-process commands unt
   }
   write("false\r");
   await until(() => record.backlog.includes("Ready-1%") && idle(), "custom prompt sees failure");
+  assert.equal(await record.zshPrompt.confirmIdle(pid), true);
   write("print -r -- STATUS-$?-$$\r");
   await until(() => record.backlog.includes("STATUS-1-" + pid) && idle(), "original status and shell");
   assert.match(await readFile(join(home, "widgets"), "utf8"), /init\nfinish\ninit/);
@@ -105,6 +109,67 @@ test("macOS zsh ignores a stale prompt when a plugin skips finish and clears pre
   await until(() => record.exited, "natural shell exit");
   assert.deepEqual(await dirs(), []);
   assert.equal(await expire(), false);
+});
+
+test("macOS zsh keeps a running key binding and ignores its late idle response", mac, async (t) => {
+  const { home, open, dirs } = await fixture(t, [
+    'function long_widget {',
+    '  zmodload zsh/zselect',
+    '  print -r -- $$ >| "$HOME/started"',
+    '  while [[ ! -f "$HOME/release" ]]; do zselect -t 5; done',
+    '  print -r -- $$ >| "$HOME/finished"',
+    '}',
+    'zle -N long_widget',
+    "bindkey '^X^G' long_widget",
+  ].join("\n"));
+  const { pid, record, idle, write, expire } = open();
+  await until(idle, "first prompt");
+  write("\x18\x07");
+  await until(() => existsSync(join(home, "started")), "key binding started");
+  assert.equal(await manager.terminalChecks.runsForegroundProgram(pid), false);
+  assert.equal(idle(), true, "the line has not been submitted");
+  assert.equal(await expire(), true, "the widget still owns the shell");
+  assert.ok(record.cleanupTimer);
+  await writeFile(join(home, "release"), "");
+  await until(() => existsSync(join(home, "finished")), "key binding returned");
+  write("print -r -- RESUMED-$$\r");
+  await until(() => record.backlog.includes("RESUMED-" + pid) && idle(), "same PID");
+  const [dir] = await dirs();
+  assert.deepEqual((await readdir(dir)).filter((name) => name.startsWith("check-")), []);
+  assert.equal(await expire(), false, "the next genuine prompt is reclaimable");
+});
+
+test("ZLE waiting inside a user widget is not an idle top-level prompt", mac, async (t) => {
+  const { home, open } = await fixture(t, [
+    'function ask_widget { print -r -- $$ >| "$HOME/question"; read -k 1 choice }',
+    'zle -N ask_widget',
+    "bindkey '^Xz' ask_widget",
+  ].join("\n"));
+  process.env.TMPDIR = home; // A multibyte TMPDIR must also support the FIFO.
+  const { pid, record, idle, write, expire } = open();
+  await until(idle, "first prompt");
+  write("\x18z");
+  await until(() => existsSync(join(home, "question")), "nested read");
+  assert.equal(await expire(), true);
+  write("y");
+  write("print -r -- ANSWER-$choice-$$\r");
+  await until(() => record.backlog.includes("ANSWER-y-" + pid) && idle(), "widget consumed the right key");
+  assert.equal(await expire(), false);
+});
+
+test("a broken ZLE probe defers cleanup and never writes to a replacement file", mac, async (t) => {
+  const { open, dirs } = await fixture(t);
+  const { idle, expire, close } = open();
+  await until(idle, "first prompt");
+  const [dir] = await dirs();
+  const fifo = join(dir, "probe");
+  await rm(fifo);
+  assert.equal(await expire(), true);
+  await writeFile(fifo, "unchanged");
+  assert.equal(await expire(), true);
+  assert.equal(await readFile(fifo, "utf8"), "unchanged");
+  close();
+  assert.deepEqual(await dirs(), []);
 });
 
 test("an unset ZDOTDIR stays unset and a background helper does not prevent idle cleanup", mac, async (t) => {

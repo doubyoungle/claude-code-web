@@ -96,7 +96,7 @@ test("detached PowerShell input invalidates an idle result obtained before the c
 test("a newer zsh expiry supersedes a delayed idle result even after the next timer fires", async (t) => {
   const previous = globalThis.__claudeWebTerminals;
   const id = randomUUID(), record = fakeRecord(4242);
-  record.zshPrompt = { isIdle: () => true, beforeInput: t.mock.fn(), dispose: t.mock.fn() };
+  record.zshPrompt = { confirmIdle: async () => true, beforeInput: t.mock.fn(), dispose: t.mock.fn() };
   record.pty.write = t.mock.fn();
   globalThis.__claudeWebTerminals = new Map([[id, record]]);
   t.after(() => {
@@ -117,6 +117,33 @@ test("a newer zsh expiry supersedes a delayed idle result even after the next ti
   await second;
   assert.ok(record.cleanupTimer);
   assert.equal(record.killed, 0);
+});
+
+test("a ZLE reply cannot close a renewed, resubscribed or replaced terminal", async (t) => {
+  const previous = globalThis.__claudeWebTerminals;
+  const map = (globalThis.__claudeWebTerminals = new Map());
+  t.after(() => { globalThis.__claudeWebTerminals = previous; });
+  t.mock.method(terminalChecks, "runsForegroundProgram", async () => false);
+  for (const action of ["input", "reconnect", "replace"]) {
+    const id = randomUUID(), record = fakeRecord(4242);
+    const start = Promise.withResolvers(), reply = Promise.withResolvers();
+    record.zshPrompt = {
+      confirmIdle() { start.resolve(); return reply.promise; },
+      beforeInput: t.mock.fn(), dispose: t.mock.fn(),
+    };
+    record.pty.write = t.mock.fn();
+    map.set(id, record);
+    const expiring = expireTerminal(id, record);
+    await start.promise;
+    if (action === "input") manager.writeTerminal(id, "\x18\x07");
+    if (action === "reconnect") manager.subscribeTerminal(id, () => {});
+    if (action === "replace") map.set(id, fakeRecord(4243));
+    reply.resolve(true);
+    await expiring;
+    clearTimeout(record.cleanupTimer);
+    assert.equal(record.killed, 0, action);
+    assert.equal(map.get(id)?.killed, 0, action);
+  }
 });
 
 test("Windows process probe distinguishes a confirmed idle shell from a failure", async () => {

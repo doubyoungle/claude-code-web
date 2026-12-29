@@ -236,12 +236,17 @@ export async function expireTerminal(id: string, record: TerminalRecord): Promis
   record.cleanupAt = null;
   const probe = Symbol();
   record.cleanupProbe = probe;
-  const busy = !record.exited &&
+  let busy = !record.exited &&
     (await terminalChecks.runsForegroundProgram(record.pty.pid, record.guarded, record.powerShellIdleId)) !== false;
-  // A newer lease may even have started its own check while this one awaited ps.
-  if (record.cleanupProbe !== probe || record.listeners.size || record.cleanupTimer || registry().get(id) !== record) return;
-  const waitingForCommand = record.exited || !record.zshPrompt || record.zshPrompt.isIdle(record.pty.pid);
-  if (busy || !waitingForCommand) scheduleCleanup(id, record);
+  // Both ps and the ZLE reply can race input, resubscription, or a newer lease.
+  const superseded = () => record.cleanupProbe !== probe || record.listeners.size > 0 ||
+    record.cleanupTimer !== null || registry().get(id) !== record;
+  if (superseded()) return;
+  if (!busy && !record.exited && record.zshPrompt) {
+    busy = !(await record.zshPrompt.confirmIdle(record.pty.pid));
+    if (superseded()) return;
+  }
+  if (busy) scheduleCleanup(id, record);
   else killTerminal(id);
 }
 
