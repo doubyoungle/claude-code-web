@@ -2,7 +2,7 @@
 
 ## 认证与启动
 
-在包含 `~/.claude/settings.json` 的 macOS/Linux 本机开发环境中使用。配置中的 `env.ANTHROPIC_BASE_URL` 与 `env.ANTHROPIC_AUTH_TOKEN` 由 CLI 自己加载，浏览器不读取密钥。启动前可检查 `which claude`。
+支持 macOS、Windows 和 Linux。启动前用 `command -v claude` 或 PowerShell 的 `Get-Command claude` 确认 CLI 可用。Windows 也可以运行 `where.exe claude` 检查可执行文件和 npm 包装器。继续使用已有的 `~/.claude/settings.json` 和 CLI 认证，浏览器不读取密钥。详见[双平台验收](windows-macos-p3-acceptance.md)。
 
 ```bash
 npm ci --ignore-scripts

@@ -1,5 +1,7 @@
 # Windows 运行与同步说明
 
+当前整合状态见 [P3 验收矩阵](windows-macos-p3-acceptance.md) 和 [Windows 独立记录](windows-macos-p3-windows-validation.md)。下文中的跳过数量、安装包和实机结果仅适用于当时的版本。
+
 本文记录 2026-12-28 在 Windows 主机上对 claude-code-web 所做的基线修复、验证结果与待 macOS 侧确认的事项。同步方式：双方通过 Git 分支 `fix/windows-baseline` 同步，分支未合并前不要删除；macOS 侧验证后可按需合并到 `main`。
 
 ## Windows 运行步骤
@@ -9,7 +11,7 @@
 ```powershell
 npm install
 npm run dev
-# 打开 http://127.0.0.1:30142/claude
+# 打开 http://127.0.0.1:30142/
 ```
 
 检查命令：
@@ -19,6 +21,9 @@ npm run typecheck
 npm run lint
 npm test
 npm run build
+npx playwright install chromium --only-shell
+npm run test:browser:ci  # 构建后运行，需空闲 30142 端口，自动启停服务
+# 另一种方式
 npm run test:browser   # 需要本机 Chrome 与已启动的 dev server
 ```
 

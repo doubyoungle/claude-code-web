@@ -1,5 +1,7 @@
 # Windows / macOS 双平台 Bug 调查汇总
 
+> 本文保留初次调查的复现条件。22 项问题与 5 类测试缺口的当前判定见 [P3 验收矩阵](windows-macos-p3-acceptance.md)。
+
 - 生成时间：2026-12-28 12:55:53 (+08:00)
 - 调查基线：分支 `fix/windows-baseline`，提交 `e51ac41a`
 - 范围：双平台（Windows + macOS）兼容性 + 现有测试未覆盖的真实使用路径
