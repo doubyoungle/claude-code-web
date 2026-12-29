@@ -31,6 +31,8 @@ jobs:
       - run: npm run lint
       - name: Run the full test suite on Windows
         run: npm test
+      - name: Compile and verify Windows tray source in an isolated fixture
+        run: node packaging/windows/verify-source.mjs
       - run: npm run build
 
   macos:
