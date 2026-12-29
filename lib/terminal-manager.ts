@@ -19,6 +19,7 @@ type TerminalListener = (event: TerminalEvent) => void;
 interface TerminalRecord {
   pty: IPty;
   guarded: boolean;
+  powerShellIdleId?: string;
   cwd: string;
   /** The directory that this shell opened, before aliases can be retargeted. */
   windowsCwd?: string;
@@ -53,8 +54,30 @@ export const TERMINAL_RECONNECT_MS = 120_000;
  *
  * Windows has neither tpgid nor POSIX process groups. There a live child process of the shell
  * (other than the console host) means a command or dev server is still running; keep the shell.
+ * For PowerShell, no children alone cannot distinguish a cmdlet from an idle prompt.
  */
 type ForegroundState = boolean | undefined;
+
+// PowerShell can run a whole pipeline without spawning a child. Signal only
+// while the interactive host is reading the next top-level command. Keeping
+// this out of the PTY means neither a custom prompt nor output like "PS >"
+// can make a running command look idle. The kernel object dies with the shell.
+function powerShellStartup(id: string): string {
+  return `& {
+    if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { return }
+    $ccwReadLine = $function:PSConsoleHostReadLine
+    if (!$ccwReadLine) { $ccwReadLine = { $Host.UI.ReadLine() } }
+    $ccwIdle = [Threading.EventWaitHandle]::new($false, 'ManualReset', 'Local\\ClaudeCodeWeb-${id}')
+    $function:global:PSConsoleHostReadLine = {
+      try {
+        if (!$NestedPromptLevel) { [void]$ccwIdle.Set() }
+        & $ccwReadLine @args
+      } finally {
+        [void]$ccwIdle.Reset()
+      }
+    }.GetNewClosure()
+  }`;
+}
 
 export async function runsWindowsChildProcess(
   shellPid: number,
@@ -65,8 +88,10 @@ export async function runsWindowsChildProcess(
     });
   }),
   guarded = false,
+  powerShellIdleId?: string,
 ): Promise<ForegroundState> {
   if (!Number.isSafeInteger(shellPid) || shellPid <= 0) return undefined;
+  if (powerShellIdleId !== undefined && !/^[0-9a-f-]{36}$/.test(powerShellIdleId)) return undefined;
   const powershell =
     resolveWindowsExecutable("powershell.exe", process.env) ||
     `${process.env.SystemRoot || "C:\\Windows"}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
@@ -78,7 +103,13 @@ export async function runsWindowsChildProcess(
     " $commands = @(Get-Children " + shellPid + "); " +
     // With a desktop guard, the shell itself is not a foreground task.
     (guarded ? "if ($commands.Count -ne 1) { exit 2 }; $commands = @(Get-Children ($commands[0].ProcessId)); " : "") +
-    "if ($commands) { [Console]::Out.Write('1') } else { [Console]::Out.Write('0') }";
+    "if ($commands) { [Console]::Out.Write('1'); exit 0 }; " +
+    // A missing signal (e.g. a restricted host) is inconclusive, never idle.
+    (powerShellIdleId
+      ? "try { $idle = [Threading.EventWaitHandle]::OpenExisting('Local\\ClaudeCodeWeb-" + powerShellIdleId + "'); " +
+        "if (!$idle.WaitOne(0)) { [Console]::Out.Write('1'); exit 0 } } catch { exit 2 }; "
+      : "") +
+    "[Console]::Out.Write('0')";
   try {
     const stdout = (await run(powershell, ["-NoProfile", "-NonInteractive", "-Command", script])).trim();
     if (stdout === "1") return true;
@@ -89,8 +120,8 @@ export async function runsWindowsChildProcess(
   return undefined;
 }
 
-async function runsForegroundProgram(shellPid: number, guarded = false): Promise<ForegroundState> {
-  if (process.platform === "win32") return runsWindowsChildProcess(shellPid, undefined, guarded);
+async function runsForegroundProgram(shellPid: number, guarded = false, powerShellIdleId?: string): Promise<ForegroundState> {
+  if (process.platform === "win32") return runsWindowsChildProcess(shellPid, undefined, guarded, powerShellIdleId);
   // A pty's shell leads its session, so its process group has its pid.
   const foreign = (tpgid: number) => tpgid > 0 && tpgid !== shellPid;
   try {
@@ -193,7 +224,8 @@ function scheduleCleanup(id: string, record: TerminalRecord): void {
 export async function expireTerminal(id: string, record: TerminalRecord): Promise<void> {
   record.cleanupTimer = null;
   record.cleanupAt = null;
-  const busy = !record.exited && (await terminalChecks.runsForegroundProgram(record.pty.pid, record.guarded)) !== false;
+  const busy = !record.exited &&
+    (await terminalChecks.runsForegroundProgram(record.pty.pid, record.guarded, record.powerShellIdleId)) !== false;
   // A stream may have come back, or the terminal been closed, while the check ran.
   if (record.listeners.size || record.cleanupTimer || registry().get(id) !== record) return;
   if (busy) scheduleCleanup(id, record);
@@ -230,6 +262,12 @@ export function createTerminal(cwd: string, cols: number, rows: number, id: stri
   const command = guarded
     ? { file: win32.join(win32.dirname(process.execPath), "TerminalHost.exe"), args: [String(process.pid), shell.file] }
     : shell;
+  let powerShellIdleId: string | undefined;
+  if (process.platform === "win32" && /^(?:pwsh|powershell)\.exe$/i.test(win32.basename(shell.file))) {
+    powerShellIdleId = randomUUID();
+    if (!guarded) command.args.push("-NoExit", "-Command");
+    command.args.push(powerShellStartup(powerShellIdleId));
+  }
   const windowsCwd = windowsTerminalCwd(cwd);
   const pty = spawn(command.file, command.args, {
     name: "xterm-256color",
@@ -241,6 +279,7 @@ export function createTerminal(cwd: string, cols: number, rows: number, id: stri
   const record: TerminalRecord = {
     pty,
     guarded,
+    powerShellIdleId,
     cwd,
     windowsCwd,
     listeners: new Set(),
@@ -362,6 +401,12 @@ export function writeTerminal(id: string, data: string): boolean {
   const record = registry().get(id);
   if (!record || record.exited) return false;
   record.pty.write(data);
+  // Invalidate an in-flight idle observation if input raced the last SSE close.
+  if (record.powerShellIdleId && data && !record.listeners.size) {
+    if (record.cleanupTimer) clearTimeout(record.cleanupTimer);
+    record.cleanupTimer = null;
+    scheduleCleanup(id, record);
+  }
   return true;
 }
 

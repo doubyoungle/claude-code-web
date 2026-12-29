@@ -29,8 +29,20 @@ namespace ClaudeCodeWeb
             try
             {
                 int pid;
-                if (args.Length != 2 || !int.TryParse(args[0], out pid) || pid <= 0 ||
+                if ((args.Length != 2 && args.Length != 3) || !int.TryParse(args[0], out pid) || pid <= 0 ||
                     !Path.IsPathRooted(args[1])) return 1;
+
+                // The optional PowerShell read-line hook is one literal argument.
+                // Keep the normal profile and interactive host inside the same job.
+                string arguments = "";
+                if (args.Length == 3)
+                {
+                    string name = Path.GetFileName(args[1]);
+                    if ((!name.Equals("powershell.exe", StringComparison.OrdinalIgnoreCase) &&
+                         !name.Equals("pwsh.exe", StringComparison.OrdinalIgnoreCase)) ||
+                        args[2].Contains("\"") || args[2].EndsWith("\\")) return 1;
+                    arguments = "-NoExit -Command \"" + args[2] + "\"";
+                }
 
                 using (Process host = Process.GetCurrentProcess())
                 using (Process server = Process.GetProcessById(pid))
@@ -46,6 +58,7 @@ namespace ClaudeCodeWeb
                     // The OS closes the sole handle on every exit, even a kill.
                     IntPtr job = ProcessJob.Attach(host);
                     using (Process shell = Process.Start(new ProcessStartInfo(args[1]) {
+                        Arguments = arguments,
                         UseShellExecute = false,
                         WorkingDirectory = Environment.CurrentDirectory
                     }))

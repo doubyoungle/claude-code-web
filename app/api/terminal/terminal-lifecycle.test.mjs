@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
 import { createJiti } from "jiti";
@@ -66,6 +71,28 @@ test("a detached terminal with a live child is kept and rearmed; an idle one clo
   assert.equal(map.has(id), false);
 });
 
+test("detached PowerShell input invalidates an idle result obtained before the command", async (t) => {
+  const previous = globalThis.__claudeWebTerminals;
+  const id = randomUUID();
+  const record = fakeRecord(4242);
+  record.guarded = true;
+  record.powerShellIdleId = randomUUID();
+  record.pty.write = t.mock.fn();
+  globalThis.__claudeWebTerminals = new Map([[id, record]]);
+  t.after(() => {
+    clearTimeout(record.cleanupTimer);
+    globalThis.__claudeWebTerminals = previous;
+  });
+  const probe = t.mock.method(terminalChecks, "runsForegroundProgram", async () => false);
+  const expiring = expireTerminal(id, record);
+  assert.equal(manager.writeTerminal(id, "Start-Sleep 150\r"), true);
+  await expiring;
+  assert.deepEqual(probe.mock.calls[0].arguments, [4242, true, record.powerShellIdleId]);
+  assert.equal(record.killed, 0);
+  assert.ok(record.cleanupTimer);
+  assert.equal(TERMINAL_RECONNECT_MS, 120_000);
+});
+
 test("Windows process probe distinguishes a confirmed idle shell from a failure", async () => {
   const { runsWindowsChildProcess } = manager;
   assert.equal(await runsWindowsChildProcess(4242, async (_file, args) => {
@@ -83,6 +110,71 @@ test("Windows process probe distinguishes a confirmed idle shell from a failure"
   assert.equal(await runsWindowsChildProcess(4242, async () => "0\r\n"), false);
   assert.equal(await runsWindowsChildProcess(4242, async () => ""), undefined);
   assert.equal(await runsWindowsChildProcess(4242, async () => { throw Error("query timed out"); }), undefined);
+  const idleId = randomUUID();
+  assert.equal(await runsWindowsChildProcess(4242, async (_file, args) => {
+    const script = args.at(-1);
+    assert.ok(script.includes("Local\\ClaudeCodeWeb-" + idleId));
+    assert.match(script, /if \(\$commands\).*OpenExisting.*WaitOne\(0\).*catch \{ exit 2 \}/);
+    return "1";
+  }, true, idleId), true);
+  assert.equal(await runsWindowsChildProcess(4242, async () => "0", true, "bad'id"), undefined);
+});
+
+test("a PowerShell cmdlet with no child survives expiry, then Ctrl+C makes the shell reclaimable", {
+  skip: process.platform !== "win32",
+  timeout: 60000,
+}, async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "ccw-ps-idle-"));
+  let id;
+  t.after(async () => {
+    // Even when an assertion fails, release the shell's cwd before removing it.
+    if (id) manager.killTerminal(id);
+    await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
+  });
+  const pty = createRequire(import.meta.url)("node-pty");
+  const start = pty.spawn;
+  // Exercise the production startup and expiry paths without loading a developer's profile.
+  t.mock.method(pty, "spawn", (file, args, options) => {
+    assert.match(file, /(?:powershell|pwsh)\.exe$/i);
+    return start(file, ["-NoProfile", ...args], {
+      ...options,
+      env: { ...options.env, USERPROFILE: home, HOME: home, APPDATA: home, LOCALAPPDATA: home },
+    });
+  });
+  id = manager.createTerminal(home, 160, 30);
+  const record = globalThis.__claudeWebTerminals.get(id);
+  const subscribe = () => manager.subscribeTerminal(id, (event) => {
+    if (event.type === "output" && event.data.includes("\x1b[6n")) manager.writeTerminal(id, "\x1b[1;1R");
+  });
+  async function waitFor(pattern) {
+    const deadline = Date.now() + 15000;
+    while (!pattern.test(record.backlog)) {
+      assert.ok(!record.exited && Date.now() < deadline, "Expected " + pattern);
+      await pause(50);
+    }
+  }
+  async function expire() {
+    clearTimeout(record.cleanupTimer);
+    await expireTerminal(id, record);
+  }
+  const first = subscribe();
+  await waitFor(/> /);
+  await pause(250);
+  manager.writeTerminal(id, "function prompt { 'PROMPT-'+$PID+' ' }; Write-Output ('RUNNING-'+$PID); Start-Sleep 90\r");
+  await waitFor(/RUNNING-\d+/);
+  first.unsubscribe();
+  const pid = record.pty.pid;
+  assert.equal(await manager.runsWindowsChildProcess(pid, undefined, false, randomUUID()), undefined);
+  await expire();
+  assert.ok(manager.hasTerminal(id) && record.cleanupTimer);
+  const again = subscribe();
+  manager.writeTerminal(id, "\x03");
+  await waitFor(new RegExp("PROMPT-" + pid));
+  manager.writeTerminal(id, "Write-Output ('AFTER-'+$PID)\r");
+  await waitFor(new RegExp("AFTER-" + pid + "[\\s\\S]*PROMPT-" + pid));
+  again.unsubscribe();
+  await expire();
+  assert.equal(manager.hasTerminal(id), false);
 });
 
 test(
