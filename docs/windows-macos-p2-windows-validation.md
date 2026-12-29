@@ -12,3 +12,5 @@
 | 安装、静默安装、卸载及登录项清理 | 本轮范围是临时源代码验证 | 候选安装包准备后验收 |
 
 自动化入口为 `node packaging/windows/verify-source.mjs`。该脚本需要 Windows 与 .NET Framework C# 编译器，在端口 30142 可用时运行。临时文件和测试进程由脚本回收。
+
+首次 Windows CI 成功执行了 CLI 子孙进程回收、npm 参数原样传递和本机终端忙碌检测。首轮另外发现两项差异。Windows 的继承管道夹具会立即正常退出，所以只在 POSIX 上断言延迟超时。Windows 终端授权使用与目标相同的原生路径解析来处理已批准目录的短路径。 [首次 Windows CI](https://github.com/doubyoungle/claude-code-web/actions/runs/52418257951/job/162147300180)

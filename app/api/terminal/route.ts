@@ -6,6 +6,7 @@ import { getAllowedFileRoots, isExistingFilePathAllowed } from "@/lib/file-acces
 import { cwdMissingBody } from "@/lib/missing-cwd";
 import { createTerminal } from "@/lib/terminal-manager";
 import { windowsTerminalCwd } from "@/lib/terminal-cwd";
+import { hasParentDirectorySegment, hasWindowsStreamSegment } from "@/lib/path-security";
 import { errorMessage } from "@/lib/errors";
 
 export const dynamic = "force-dynamic";
@@ -20,6 +21,9 @@ export async function POST(req: Request) {
     }
     if (typeof body.cwd !== "string" || !body.cwd.trim()) {
       return NextResponse.json({ error: "cwd required" }, { status: 400 });
+    }
+    if (hasParentDirectorySegment(body.cwd) || hasWindowsStreamSegment(body.cwd)) {
+      return NextResponse.json({ error: "Access denied" }, { status: 403 });
     }
     const cwd = resolve(body.cwd);
     const terminalCwd = windowsTerminalCwd(cwd) ?? cwd;
@@ -38,7 +42,10 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "cwd must be a directory" }, { status: 400 });
     }
     const roots = await getAllowedFileRoots();
-    if (!isExistingFilePathAllowed(terminalCwd, roots)) {
+    const terminalRoots = process.platform === "win32"
+      ? new Set(Array.from(roots, (root) => windowsTerminalCwd(root)).filter((root): root is string => !!root))
+      : roots;
+    if (!isExistingFilePathAllowed(terminalCwd, terminalRoots)) {
       return NextResponse.json({ error: "Access denied" }, { status: 403 });
     }
     const id = createTerminal(

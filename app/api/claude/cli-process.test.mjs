@@ -48,7 +48,9 @@ function forceKill(pid) {
   } catch {}
 }
 
-test("a CLI deadline releases inherited stdout after its launcher exits", async (t) => {
+test("a CLI deadline releases inherited POSIX stdout after its launcher exits", {
+  skip: process.platform === "win32",
+}, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "claude-orphan-pipe-"));
   const pidFile = join(dir, "child.pid");
   t.after(() => {
