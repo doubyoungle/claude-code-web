@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 
 /** Check that the copied native PTY runs commands in the copied standalone server. */
-export async function verifyDesktopTerminal(endpoint, cwd) {
+export async function verifyDesktopTerminal(endpoint, cwd, shutdownTest) {
   async function post(path, body) {
     const response = await fetch(endpoint + path, {
       method: "POST",
@@ -17,7 +17,7 @@ export async function verifyDesktopTerminal(endpoint, cwd) {
   const id = randomBytes(16).toString("hex");
   assert.equal((await post("/api/terminal", { cwd, id, cols: 200, rows: 40 })).id, id);
   const path = "/api/terminal/" + id;
-  const signal = AbortSignal.timeout(15000);
+  const signal = AbortSignal.timeout(shutdownTest ? 90000 : 15000);
   let reader;
   let output = "";
   try {
@@ -59,15 +59,20 @@ export async function verifyDesktopTerminal(endpoint, cwd) {
       }
     }
     console.log("Bundled native terminal command and event delivery passed");
+    if (shutdownTest) await shutdownTest(send);
   } catch (error) {
     console.error("Staged terminal tail", JSON.stringify(output.slice(-800)));
     throw error;
   } finally {
     if (reader) await reader.cancel().catch(() => {});
-    const response = await fetch(endpoint + path + "?" + new URLSearchParams({ cwd }), {
-      method: "DELETE",
-      signal: AbortSignal.timeout(5000),
-    });
-    assert.equal(response.status, 200);
+    // A lifecycle probe must observe the server taking its PTY down on its
+    // own. A separate DELETE could mask a leak or target a replacement.
+    if (!shutdownTest) {
+      const response = await fetch(endpoint + path + "?" + new URLSearchParams({ cwd }), {
+        method: "DELETE",
+        signal: AbortSignal.timeout(5000),
+      });
+      assert.equal(response.status, 200);
+    }
   }
 }

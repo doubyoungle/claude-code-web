@@ -235,6 +235,10 @@ function compileLauncher() {
   ];
   execFileSync(csc, args, { cwd: framework, stdio: "inherit" });
   assert.ok(fs.existsSync(exe), "Launcher compilation failed");
+  if (verifyStage) {
+    const testArgs = args.map(arg => arg.startsWith("/out:") ? "/out:" + join(appRoot, "TrayTest.exe") : arg);
+    execFileSync(csc, ["/define:LIFECYCLE_TEST", ...testArgs], { cwd: framework, stdio: "inherit" });
+  }
   execFileSync(csc, [
     "/nologo", "/target:exe", "/platform:anycpu", "/optimize+",
     "/out:" + join(nodeDir, "TerminalHost.exe"),
@@ -345,6 +349,7 @@ async function main() {
   execFileSync(process.execPath, [join(here, "smoke.mjs"), appRoot], { stdio: "inherit" });
 
   if (verifyStage) {
+    execFileSync(process.execPath, [join(here, "lifecycle.mjs"), appRoot, "--test-menu"], { stdio: "inherit" });
     console.log("Windows desktop staging and runtime verification passed");
     return;
   }

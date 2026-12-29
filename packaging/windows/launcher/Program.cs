@@ -118,6 +118,9 @@ namespace ClaudeCodeWeb
                 return false;
             }
             BuildTray();
+#if LIFECYCLE_TEST
+            StartFixtureTimer();
+#endif
             openEvent = new EventWaitHandle(false, EventResetMode.AutoReset, OpenEventName);
             openRequest = ThreadPool.RegisterWaitForSingleObject(openEvent, delegate
             {
@@ -150,6 +153,28 @@ namespace ClaudeCodeWeb
             UpdateMenu();
             return true;
         }
+
+#if LIFECYCLE_TEST
+        // Compiled only into the disposable TrayTest.exe. Exercise the real
+        // menu handlers without a GUI automation session on a hosted runner.
+        System.Windows.Forms.Timer fixtureTimer;
+        void StartFixtureTimer()
+        {
+            string command = Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"), "tray-command.txt");
+            fixtureTimer = new System.Windows.Forms.Timer();
+            fixtureTimer.Interval = 100;
+            fixtureTimer.Tick += delegate
+            {
+                if (quitting || !File.Exists(command)) return;
+                string action = File.ReadAllText(command);
+                if (action == "quit") Quit();
+                else if ((action == "stop" && ready) || (action == "start" && server == null))
+                    ToggleServer();
+                File.Delete(command);
+            };
+            fixtureTimer.Start();
+        }
+#endif
 
         void BuildTray()
         {
@@ -567,6 +592,7 @@ namespace ClaudeCodeWeb
             if (stopping) return;
             if (server != null && !HasExited(server))
             {
+#if !LIFECYCLE_TEST
                 DialogResult answer = MessageBox.Show(
                     "停止服务？正在进行的对话、任务和终端将中断。",
                     AppName,
@@ -574,6 +600,7 @@ namespace ClaudeCodeWeb
                     MessageBoxIcon.Warning,
                     MessageBoxDefaultButton.Button2);
                 if (answer != DialogResult.Yes) return;
+#endif
                 stopping = true;
                 StopServer();
                 stopping = false;
@@ -594,7 +621,9 @@ namespace ClaudeCodeWeb
             {
                 StartServer();
                 startedAt = DateTime.UtcNow;
+#if !LIFECYCLE_TEST
                 openWhenReady = true;
+#endif
                 UpdateMenu();
                 if (checkTimer == null)
                 {
@@ -628,6 +657,7 @@ namespace ClaudeCodeWeb
             if (quitting) return;
             if (server != null && !HasExited(server))
             {
+#if !LIFECYCLE_TEST
                 DialogResult answer = MessageBox.Show(
                     "停止服务并退出？正在进行的对话、任务和终端将中断。",
                     AppName,
@@ -635,6 +665,7 @@ namespace ClaudeCodeWeb
                     MessageBoxIcon.Warning,
                     MessageBoxDefaultButton.Button2);
                 if (answer != DialogResult.Yes) return;
+#endif
             }
             stopping = true;
             quitting = true;
