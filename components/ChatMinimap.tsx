@@ -22,6 +22,7 @@ interface Props {
   scrollContainer: RefObject<HTMLDivElement | null>;
   messageRefs: RefObject<(HTMLDivElement | null)[]>;
   onRevealHistory: () => void;
+  jumpTo: (top: number, behavior: ScrollBehavior) => void;
   /** Turns of the branch the server has not sent yet: numbers continue from it (#791). */
   turnsBefore: number;
   /** ChatWindow's getTurnAnchors() over `messages`: the minimap groups and reads refs as it renders. */
@@ -380,6 +381,7 @@ export const ChatMinimap = memo(function ChatMinimap({
   scrollContainer,
   messageRefs,
   onRevealHistory,
+  jumpTo,
   turnsBefore,
   turnAnchors,
   messageLabels,
@@ -393,6 +395,7 @@ export const ChatMinimap = memo(function ChatMinimap({
       scrollContainer,
       getStreamingMessage,
       onRevealHistory,
+      jumpTo,
       messageLabels,
     });
   const [minimapHeight, setMinimapHeight] = useState(600);
@@ -496,7 +499,7 @@ export const ChatMinimap = memo(function ChatMinimap({
       // With no loaded turn, the rail's only target is the earlier turns, even
       // while a locked preview stays closed (#2157).
       if (allNodes.length === 0) {
-        if (turnsBefore > 0) scrollContainer.current?.scrollTo({ top: 0, behavior: "smooth" });
+        if (turnsBefore > 0) jumpTo(0, "smooth");
         draggingRef.current = false;
         return;
       }
@@ -513,7 +516,7 @@ export const ChatMinimap = memo(function ChatMinimap({
       window.addEventListener("mousemove", onMove);
       window.addEventListener("mouseup", onUp);
     },
-    [allNodes.length, findNearestNode, scrollContainer, scrollToNode, showPreview, turnsBefore, visible],
+    [allNodes.length, findNearestNode, jumpTo, scrollToNode, showPreview, turnsBefore, visible],
   );
 
   const nearestNode = mouseYRatio === null ? null : findNearestNode(mouseYRatio);
@@ -671,7 +674,7 @@ export const ChatMinimap = memo(function ChatMinimap({
             turnsBefore={turnsBefore}
             activeIndex={nearestNodeIndex ?? activeIndex}
             // The chat's top sentinel pages the older history in.
-            onEarlier={() => scrollContainer.current?.scrollTo({ top: 0, behavior: "smooth" })}
+            onEarlier={() => jumpTo(0, "smooth")}
             onSelectTurn={(node) => scrollToNode(node, "smooth")}
             onSelectAssistant={(node, assistantIndex) => scrollToAssistant(node, assistantIndex)}
             onSelectHeading={(node, assistantIndex, headingIndex) =>

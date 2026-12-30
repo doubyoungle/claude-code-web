@@ -79,6 +79,7 @@ export interface TurnNavigationOptions {
   getStreamingMessage: () => Partial<AgentMessage> | null;
   /** The target is outside the rendered window: render more messages so it can be measured. */
   onRevealHistory: () => void;
+  jumpTo: (top: number, behavior: ScrollBehavior) => void;
   /** False while a phone's turn sheet is closed; a pending jump keeps measuring until it lands. */
   active?: boolean;
   /** Each message's entry labels, index for index with `messages` (lib/entry-labels.ts). */
@@ -106,6 +107,7 @@ export function useTurnNavigation({
   scrollContainer,
   getStreamingMessage,
   onRevealHistory,
+  jumpTo,
   active = true,
   messageLabels,
 }: TurnNavigationOptions): TurnNavigation {
@@ -262,9 +264,9 @@ export function useTurnNavigation({
       setPending(false);
       lockActiveNode(pendingNode.index);
       const targetOffset = scrollEl.clientHeight * 0.3;
-      scrollEl.scrollTo({ top: Math.max(0, targetTop - targetOffset), behavior: "smooth" });
+      jumpTo(targetTop - targetOffset, "smooth");
     }
-  }, [getStreamingMessage, lockActiveNode, messageRefs, scrollContainer, syncActiveNode]);
+  }, [getStreamingMessage, jumpTo, lockActiveNode, messageRefs, scrollContainer, syncActiveNode]);
 
   const measureNodes = useCallback(() => {
     if (measureThrottleRef.current) return;
@@ -334,9 +336,9 @@ export function useTurnNavigation({
         return;
       }
       const targetTop = Math.max(0, node.targetTurn.scrollTop - scrollEl.clientHeight * 0.3);
-      scrollEl.scrollTo({ top: targetTop, behavior });
+      jumpTo(targetTop, behavior);
     },
-    [lockActiveNode, revealPending, scrollContainer],
+    [jumpTo, lockActiveNode, revealPending, scrollContainer],
   );
 
   const scrollToAssistant = useCallback(
@@ -357,9 +359,9 @@ export function useTurnNavigation({
       const targetTop =
         assistantRect.top - containerRect.top + scrollEl.scrollTop - scrollEl.clientHeight * 0.3;
       lockActiveNode(node.index);
-      scrollEl.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
+      jumpTo(targetTop, "smooth");
     },
-    [lockActiveNode, revealPending, scrollContainer],
+    [jumpTo, lockActiveNode, revealPending, scrollContainer],
   );
 
   const scrollToHeading = useCallback(
@@ -383,9 +385,9 @@ export function useTurnNavigation({
       const targetTop =
         headingRect.top - containerRect.top + scrollEl.scrollTop - scrollEl.clientHeight * 0.3;
       lockActiveNode(node.index);
-      scrollEl.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
+      jumpTo(targetTop, "smooth");
     },
-    [lockActiveNode, revealPending, scrollContainer],
+    [jumpTo, lockActiveNode, revealPending, scrollContainer],
   );
 
   return {

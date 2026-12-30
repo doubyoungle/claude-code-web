@@ -403,6 +403,40 @@ function Workspace() {
   const abort = useRef<AbortController | null>(null);
   const transcript = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  const leavingTail = useRef<number | null>(null);
+  const animatingJump = useRef(false);
+  const followLatest = useCallback(() => {
+    leavingTail.current = null;
+    animatingJump.current = false;
+    follow.current = true;
+    setAway(false);
+  }, []);
+  const jumpTo = useCallback((top: number, behavior: ScrollBehavior) => {
+    const el = transcript.current;
+    if (!el) return;
+    const end = el.scrollHeight - el.clientHeight;
+    if (top >= end - 1 || end <= 1) {
+      followLatest();
+      el.scrollTop = end;
+      return;
+    }
+    // Detach before the first animation frame. A queued scroll event may
+    // still report the old position, even after a new message has arrived.
+    follow.current = false;
+    leavingTail.current = el.scrollTop;
+    animatingJump.current = behavior === "smooth";
+    setAway(true);
+    el.scrollTo({ top: Math.max(0, top), behavior });
+  }, [followLatest]);
+  const interruptJump = useCallback(() => {
+    const el = transcript.current;
+    if (!animatingJump.current || !el) return;
+    // Some browsers keep animating even after a wheel or touch gesture.
+    animatingJump.current = false;
+    leavingTail.current = null;
+    el.scrollTo({ top: el.scrollTop, behavior: "instant" });
+    if (el.scrollHeight - el.clientHeight - el.scrollTop <= 1) followLatest();
+  }, [followLatest]);
   const input = useRef<HTMLTextAreaElement>(null);
   const composition = useRef(-Infinity);
   const searchField = useRef<HTMLInputElement>(null);
@@ -446,6 +480,7 @@ function Workspace() {
     messages: rows,
     getStreamingMessage: emptyStream,
     scrollContainer: transcript,
+    jumpTo,
     messageRefs,
     onRevealHistory: noHistory,
     turnsBefore: 0,
@@ -584,17 +619,17 @@ function Workspace() {
       const target = [
         ...(transcript.current?.querySelectorAll<HTMLElement>("[data-claude-locator]") ?? []),
       ].find((element) => element.dataset.claudeLocator === located);
-      if (!target) return;
-      follow.current = false;
-      setAway(true);
-      target.scrollIntoView({ behavior: "smooth", block: "center" });
+      const el = transcript.current;
+      if (!target || !el) return;
+      const rect = target.getBoundingClientRect();
+      jumpTo(el.scrollTop + rect.top - el.getBoundingClientRect().top + (rect.height - el.clientHeight) / 2, "smooth");
     });
     const clear = setTimeout(() => setLocated(""), 2400);
     return () => {
       cancelAnimationFrame(frame);
       clearTimeout(clear);
     };
-  }, [located, id, reading]);
+  }, [located, id, reading, jumpTo]);
 
   const busy = running || reading;
   const navigating = submitting || reading;
@@ -887,8 +922,7 @@ function Workspace() {
       setId(nextId);
       rememberSession(nextId);
       setCwd(path);
-      follow.current = true;
-      setAway(false);
+      followLatest();
       setMessages(data.messages);
       setReadOnlyReason("readOnly" in data ? data.readOnly ?? "" : "");
       setUsage(data.usage);
@@ -941,8 +975,7 @@ function Workspace() {
     setDraft("");
     drafts.current.delete(draftKey);
     setHistoryOpen(false);
-    setAway(false);
-    follow.current = true;
+    followLatest();
     const history = [...messages, { role: "user", text: prompt, attachments: files }];
     setMessages(history);
     const turn: Message[] = [];
@@ -1642,9 +1675,19 @@ function Workspace() {
           <div
             ref={transcript}
             className={styles.scroll + " scrollbar-subtle"}
+            onWheel={interruptJump}
+            onTouchStart={interruptJump}
+            onScrollEnd={() => { animatingJump.current = false; }}
             onScroll={(e) => {
               const el = e.currentTarget;
-              follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+              const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+              if (leavingTail.current !== null && el.scrollTop <= leavingTail.current &&
+                  distance < 80 && el.scrollHeight > el.clientHeight) {
+                leavingTail.current = el.scrollTop;
+                return;
+              }
+              leavingTail.current = null;
+              follow.current = distance < 80;
               setAway(!follow.current);
             }}
           >
@@ -1727,9 +1770,8 @@ function Workspace() {
                 className={styles.latest}
                 title="回到底部"
                 onClick={() => {
-                  follow.current = true;
+                  followLatest();
                   if (transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
-                  setAway(false);
                 }}
               >
                 ↓

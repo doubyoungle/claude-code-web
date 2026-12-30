@@ -1,6 +1,6 @@
 // Use an isolated browser context and a synthetic transcript. No model requests.
 import assert from "node:assert/strict";
-import { launchBrowser, fixturePath } from "./browser-fixture.mjs";
+import { launchBrowser, fixturePath, installTaskWatch } from "./browser-fixture.mjs";
 const browser = await launchBrowser();
 try {
   const page = await browser.newPage({
@@ -31,9 +31,9 @@ try {
       text: "## 答案 " + i + "\n\n" + "测试文本。\n\n".repeat(6) + "### 详情 " + i + "\n\n补充信息",
     },
   ]).flat();
+  await installTaskWatch(page);
   await page.route("**/api/claude**", (route) => {
     const url = new URL(route.request().url());
-    if (url.pathname.endsWith("/watch")) return route.fulfill({ body: '{"ready":true}\n' });
     return route.fulfill({
       json: url.searchParams.has("id")
         ? { messages }
@@ -132,8 +132,108 @@ try {
     .click();
   await aligned(row(18));
   assert.equal(await page.locator("#chat-minimap-panel").count(), 0);
-  assert.deepEqual(errors, []);
   console.log("Phone jump passed");
+
+  const bottom = page.getByTitle("回到底部", { exact: true });
+  const atEnd = () => page.waitForFunction(() => {
+    const el = document.querySelector(".chat-transcript").parentElement;
+    return el.scrollHeight - el.scrollTop - el.clientHeight < 2;
+  });
+  await page.evaluate(({ id, cwd }) => {
+    const task = { id, cwd, runId: "run", started: 1, status: "running", summary: "导航测试" };
+    const live = { id, runId: task.runId };
+    window.sendTaskEvent({ tasks: [task], live: { ...live, turn: [
+      { role: "user", text: "问题 18" }, { role: "assistant", text: "stream-ready" },
+    ] } });
+    window.pulse = (text, approval) => window.sendTaskEvent({
+      tasks: [task],
+      live: { ...live, turn: [], approval },
+      patch: { runId: task.runId, changes: [], append: [1, "\n\n" + text] },
+    });
+  }, { id, cwd });
+  await page.getByText("stream-ready", { exact: true }).waitFor();
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 820 });
+    if (width === 390) await page.locator("[data-mobile-toolbar-minimap]").waitFor();
+    else await node(18).waitFor({ state: "attached" });
+    // Reflow of a long transcript on resize can put the tail many lines away.
+    await page.locator(".chat-transcript").evaluate((el) => {
+      el.parentElement.scrollTop = el.parentElement.scrollHeight;
+    });
+    await atEnd();
+    await bottom.waitFor({ state: "hidden" });
+    await page.mouse.move(0, 0);
+    if (width === 1280) {
+      // A short final turn clamps to the tail. Interrupt a second jump
+      // before it finishes and manually return, without the latest button.
+      await page.mouse.click(...(await point(18)));
+      await page.mouse.move(0, 0);
+      await bottom.waitFor({ state: "hidden" });
+      await page.mouse.click(...(await point(3)));
+      await page.mouse.move(0, 0);
+      await bottom.waitFor();
+      await page.waitForFunction(() => {
+        const el = document.querySelector(".chat-transcript").parentElement;
+        return el.scrollHeight - el.clientHeight - el.scrollTop > 2;
+      });
+      await page.mouse.move(900, 420);
+      // The first wheel event can be consumed by stopping the smooth scroll.
+      await page.mouse.wheel(0, 50);
+      await page.locator(".chat-transcript").evaluate(async (el) => {
+        for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
+        const scroller = el.parentElement;
+        if (scroller.scrollTop < scroller.scrollHeight / 2) throw Error("wheel did not interrupt jump");
+      });
+      await page.mouse.wheel(0, 20000);
+      await atEnd();
+      await bottom.waitFor({ state: "hidden" });
+      await page.evaluate(() => window.pulse("after-interrupt"));
+      await page.getByText("after-interrupt", { exact: true }).waitFor();
+      await atEnd();
+    }
+    if (width === 390) await page.locator("[data-mobile-toolbar-minimap]").click();
+    // Deliver the first update on the first upward frame, inside the old 80px tolerance.
+    await page.evaluate((width) => {
+      const el = document.querySelector(".chat-transcript").parentElement;
+      const start = el.scrollTop;
+      function onScroll() {
+        if (el.scrollTop >= start) return;
+        el.removeEventListener("scroll", onScroll);
+        let count = 0;
+        function send() {
+          window.pulse("append-" + width + "-" + ++count);
+          if (count < 14) setTimeout(send, 70);
+        }
+        send();
+      }
+      el.addEventListener("scroll", onScroll);
+    }, width);
+    if (width === 390) {
+      await page.locator('#chat-minimap-panel [data-turn-index="6"]').getByText("问题 6", { exact: true }).click();
+    } else {
+      await page.mouse.click(...(await point(6)));
+      await page.mouse.move(0, 0);
+    }
+    await page.getByText("append-" + width + "-14", { exact: true }).waitFor();
+    await aligned(row(18));
+    if (width === 1280) {
+      const tool = row(19).locator("[data-claude-status] button[aria-expanded]").first();
+      await tool.click();
+      await page.evaluate((cwd) => window.pulse("approval-test", {
+        requestId: "test", cwd, tool: { id: "approval", name: "Bash", input: { command: "pwd" }, status: "pending" },
+      }), cwd);
+      await page.getByRole("button", { name: "稍后处理" }).click();
+      await aligned(row(18));
+      await tool.click();
+    }
+    await bottom.click();
+    await atEnd();
+    await page.evaluate((width) => window.pulse("follow-" + width), width);
+    await page.getByText("follow-" + width, { exact: true }).waitFor();
+    await atEnd();
+    console.log("Streaming jump and re-attach passed", width);
+  }
+  assert.deepEqual(errors, []);
 } finally {
   await browser.close();
 }

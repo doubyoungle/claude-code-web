@@ -19,6 +19,7 @@ interface Props {
   scrollContainer: RefObject<HTMLDivElement | null>;
   messageRefs: RefObject<(HTMLDivElement | null)[]>;
   onRevealHistory: () => void;
+  jumpTo: (top: number, behavior: ScrollBehavior) => void;
   /** Turns of the branch the server has not sent yet: numbers continue from it (#791). */
   turnsBefore: number;
   turnAnchors: readonly boolean[];
@@ -37,6 +38,7 @@ export const MobileMinimap = memo(function MobileMinimap({
   scrollContainer,
   messageRefs,
   onRevealHistory,
+  jumpTo,
   turnsBefore,
   turnAnchors,
   messageLabels,
@@ -52,6 +54,7 @@ export const MobileMinimap = memo(function MobileMinimap({
     scrollContainer,
     getStreamingMessage,
     onRevealHistory,
+    jumpTo,
     active: open,
     messageLabels,
   });
@@ -126,7 +129,7 @@ export const MobileMinimap = memo(function MobileMinimap({
           activeIndex={activeIndex}
           emptyLabel={t("chatMinimap.empty")}
           onEarlier={() => {
-            scrollContainer.current?.scrollTo({ top: 0, behavior: "smooth" });
+            jumpTo(0, "smooth");
             onClose();
           }}
           onSelectTurn={(node) => {
