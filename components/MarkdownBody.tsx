@@ -1,32 +1,20 @@
 "use client";
 
 import {
-  createContext,
   Fragment,
   memo,
-  useContext,
   useMemo,
   useState,
-  type ComponentProps,
-  type MouseEvent,
   type ReactNode,
 } from "react";
-import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
+import ReactMarkdown, { type Components } from "react-markdown";
 import type { Element, Root } from "hast";
 import { useI18n } from "@/hooks/useI18n";
 import { useLazyMarkdownPlugins } from "@/hooks/useLazyMarkdownPlugins";
 import { copyText } from "@/lib/clipboard";
-import {
-  resolveLocalFileHref,
-  resolveLocalFileLink,
-  shouldOpenLocalFileInApp,
-  type FileLinkTarget,
-} from "@/lib/file-links";
-import { encodeFilePathForApi } from "@/lib/file-paths";
-import { isAudioPath, isVideoPath } from "@/lib/file-types";
+import type { OpenMarkdownFile } from "@/lib/file-links";
 import {
   isExternalMarkdownHref,
-  jumpToMarkdownFragment,
   markdownAppUrlTransform,
   markdownDocumentRehypePlugins,
   markdownRehypePlugins,
@@ -39,7 +27,7 @@ import {
 import { parseFenceBlock, splitMarkdownBlocks } from "@/lib/markdown-blocks";
 import { isPlantUmlLang } from "@/lib/plantuml";
 import { parseUnifiedPatch } from "@/lib/patch";
-import { ImagePreview } from "./ImagePreview";
+import { MarkdownFileLink, MarkdownImage, MarkdownLinkContext } from "./MarkdownFiles";
 import { MermaidBlock, CodeBlock, PreviewFrame } from "./MermaidBlock";
 import { PlantUmlBlock } from "./PlantUmlBlock";
 import { SvgBlock } from "./SvgBlock";
@@ -50,47 +38,18 @@ function isUnifiedPatch(text: string): boolean {
   return parseUnifiedPatch(text) !== null;
 }
 
-const MarkdownLinkContext = createContext(false);
-
 interface MarkdownBodyProps {
   children: string;
   className?: string;
   isStreaming?: boolean;
   cwd?: string;
-  onOpenFile?: (filePath: string, target?: FileLinkTarget) => void;
+  onOpenFile?: OpenMarkdownFile;
   /** A document reader's own links: relative paths and `#headings` stay in the reader. */
   onNavigateLink?: (href: string) => void;
   /** Text the user typed: every line ending is a line break and raw HTML shows as text, as in Claude Code's terminal UI. */
   keepLineBreaks?: boolean;
   /** An extension's custom message: keepLineBreaks, plus each paragraph line's indent, as in Claude Code's terminal UI. */
   keepTextLayout?: boolean;
-}
-
-function MarkdownImage({ src, alt, cwd, ...props }: ComponentProps<"img"> & ExtraProps & { cwd?: string }) {
-  const insideLink = useContext(MarkdownLinkContext);
-  delete props.node;
-  const href = typeof src === "string" ? src : undefined;
-  const filePath = href ? resolveLocalFileHref(href, cwd) : null;
-  const mediaSrc = filePath ? `/api/files/${encodeFilePathForApi(filePath)}?type=read` : href;
-  // `![](take.wav)` is how a model shows a sound or clip it made, and an <img>
-  // cannot play it. The file API already streams both with range requests.
-  const mediaPath = filePath ?? href?.split(/[?#]/, 1)[0] ?? "";
-  const label = alt?.trim() ? alt : undefined;
-  if (isAudioPath(mediaPath)) {
-    return <audio controls preload="metadata" src={mediaSrc} aria-label={label} />;
-  }
-  if (isVideoPath(mediaPath)) {
-    return <video controls playsInline preload="metadata" src={mediaSrc} aria-label={label} />;
-  }
-  // Dynamic local paths are served directly by the file API.
-  // eslint-disable-next-line @next/next/no-img-element
-  const image = <img src={mediaSrc} alt={alt ?? ""} loading="lazy" {...props} />;
-  if (!mediaSrc || insideLink) return image;
-  return (
-    <ImagePreview src={mediaSrc} alt={alt ?? ""} className="markdown-image">
-      {image}
-    </ImagePreview>
-  );
 }
 
 /**
@@ -302,46 +261,16 @@ export const MarkdownBody = memo(function MarkdownBody({
             </MarkdownLinkContext.Provider>
           );
         }
-        if (href?.startsWith("#")) {
-          // An in-page link: never a second tab of Claude Web.
-          return (
-            <MarkdownLinkContext.Provider value={true}>
-              <a href={href} {...props} onClick={jumpToMarkdownFragment}>
-                {children}
-              </a>
-            </MarkdownLinkContext.Provider>
-          );
-        }
-        const fileLink = onOpenFile ? resolveLocalFileLink(href, cwd) : null;
-        const openFile = onOpenFile;
-        if (!fileLink || !openFile) {
-          return (
-            <MarkdownLinkContext.Provider value={true}>
-              <a href={href} {...props} target="_blank" rel="noopener noreferrer">
-                {children}
-              </a>
-            </MarkdownLinkContext.Provider>
-          );
-        }
-
-        const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
-          if (!shouldOpenLocalFileInApp(event)) return;
-          const target = event.currentTarget.getAttribute("target");
-          if (target && target !== "_self") return;
-          event.preventDefault();
-          openFile(fileLink.path, fileLink.target);
-        };
-
         return (
           <MarkdownLinkContext.Provider value={true}>
-            <a href={href} {...props} onClick={handleClick}>
+            <MarkdownFileLink href={href} {...props} baseDir={cwd} onOpenFile={onOpenFile}>
               {children}
-            </a>
+            </MarkdownFileLink>
           </MarkdownLinkContext.Provider>
         );
       },
       img(props) {
-        return <MarkdownImage cwd={cwd} {...props} />;
+        return <MarkdownImage {...props} baseDir={cwd} chat />;
       },
       ol({ node, start, style, ...props }) {
         // An outside marker wider than the list's start padding is clipped by

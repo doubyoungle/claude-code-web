@@ -62,6 +62,7 @@ interface Props {
   onMention: (path: string) => void;
   refreshKey?: number;
   fileRequest: FileRequest | null;
+  onValidated: (cwd: string) => void;
   onFileHandled: (request: FileRequest) => void;
 }
 interface FileIdentity {
@@ -75,7 +76,7 @@ const getDefaultWidth = () => Math.min(640, Math.round(window.innerWidth * 0.42)
 const nameOf = (path: string) => getFileName(path) || path;
 
 export function Panels(props: Props) {
-  const { cwd, active, onChange } = props;
+  const { cwd, active, onChange, onValidated } = props;
   const widthRef = useRef(490);
   const resize = useResizablePanel({
     ariaLabel: "调整工作区宽度",
@@ -95,6 +96,9 @@ export function Panels(props: Props) {
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
   const open = !!active;
+  // All spellings of a chat link use existing permissions, including an
+  // absolute or relative path that happens to resolve inside the home folder.
+  const requireAccess = !!props.fileRequest;
   useEffect(() => {
     if (!open || !cwd || cwd === ready?.cwd) return;
     const ac = new AbortController();
@@ -102,13 +106,15 @@ export function Panels(props: Props) {
     void fetch("/api/cwd/validate", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ cwd, fileIdentity: true }),
+      body: JSON.stringify({ cwd, fileIdentity: true, requireAccess }),
       signal: ac.signal,
     })
       .then(async (response) => {
         const data = await response.json();
         if (!response.ok || !data.success) throw Error(data.error || "无法访问项目目录");
-        if (!ac.signal.aborted) setReady({
+        if (ac.signal.aborted) return;
+        onValidated(cwd);
+        setReady({
           cwd,
           fileCwd: typeof data.fileCwd === "string" ? data.fileCwd : cwd,
           checkFileSpelling: data.checkFileSpelling === true,
@@ -119,7 +125,7 @@ export function Panels(props: Props) {
         if (!ac.signal.aborted) setError(e.message);
       });
     return () => ac.abort();
-  }, [open, cwd, ready, retry]);
+  }, [open, cwd, ready, retry, requireAccess, onValidated]);
   return (
     <>
       <div

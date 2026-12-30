@@ -3,7 +3,7 @@ import { statSync, type Stats } from "fs";
 import { isAbsolute, resolve } from "path";
 import { runtimeHome } from "@/lib/runtime-home";
 import { isHomeRelative } from "@/lib/directory-browser";
-import { allowFileRoot } from "@/lib/file-access";
+import { allowFileRoot, getAllowedFileRoots, isExistingFilePathAllowed, isFilePathAllowed } from "@/lib/file-access";
 import { errorMessage } from "@/lib/errors";
 import { cwdMissingBody } from "@/lib/missing-cwd";
 import { projectIdentityKey } from "@/lib/project-identity";
@@ -21,7 +21,7 @@ function normalizeCwd(cwd: string): string {
 // Validates a candidate workspace before the UI selects it.
 export async function POST(req: Request) {
   try {
-    const body = (await req.json()) as { cwd?: unknown; fileIdentity?: boolean };
+    const body = (await req.json()) as { cwd?: unknown; fileIdentity?: boolean; requireAccess?: boolean };
     const cwd = typeof body.cwd === "string" ? body.cwd.trim() : "";
 
     if (!cwd) {
@@ -29,6 +29,14 @@ export async function POST(req: Request) {
     }
 
     const normalizedCwd = normalizeCwd(cwd);
+    // A Markdown link can be the first action that opens the panel.
+    // Even when the desktop default cwd is home, it must not expand access.
+    if (body.requireAccess === true) {
+      const roots = await getAllowedFileRoots();
+      if (!isFilePathAllowed(normalizedCwd, roots) || !isExistingFilePathAllowed(normalizedCwd, roots)) {
+        return NextResponse.json({ error: "当前项目尚未授权，请先手动打开项目文件面板。" }, { status: 403 });
+      }
+    }
     let stat: Stats;
     try {
       stat = statSync(normalizedCwd);
@@ -45,7 +53,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: `Path is not a directory: ${cwd}` }, { status: 400 });
     }
 
-    allowFileRoot(normalizedCwd);
+    if (body.requireAccess !== true) allowFileRoot(normalizedCwd);
     const project = await resolveProject(normalizedCwd);
     return NextResponse.json({
       success: true,

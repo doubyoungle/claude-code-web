@@ -1,6 +1,6 @@
 import { MarkdownBody } from "@/components/MarkdownBody";
 import { stripAnsi } from "@/lib/ansi";
-import type { FileLinkTarget } from "@/lib/file-links";
+import type { OpenMarkdownFile } from "@/lib/file-links";
 import { commandMarkdown } from "./command-format.mjs";
 import type { Message } from "./types";
 import styles from "./CommandOutput.module.css";
@@ -20,7 +20,7 @@ export function CommandOutput({
   message: Message;
   located: boolean;
   cwd?: string;
-  onOpenFile?: (filePath: string, target?: FileLinkTarget) => void;
+  onOpenFile?: OpenMarkdownFile;
 }) {
   const text = stripAnsi(message.text);
   const name = message.commandName?.replace(/^\//, "");

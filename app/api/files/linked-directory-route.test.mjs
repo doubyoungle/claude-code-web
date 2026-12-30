@@ -21,6 +21,7 @@ const { GET, POST } = await jiti.import("./[...path]/route.ts");
 const { GET: getFileIndex } = await jiti.import("../file-index/route.ts");
 const { allowFileRoot } = await jiti.import("../../../lib/file-access.ts");
 const { encodeFilePathForApi } = await jiti.import("../../../lib/file-paths.ts");
+const { resolveLocalFileHref } = await jiti.import("../../../lib/file-links.ts");
 const { NextRequest } = await jiti.import("next/server");
 
 function request(method, filePath, type, body, contentType = "application/json") {
@@ -38,6 +39,22 @@ function request(method, filePath, type, body, contentType = "application/json")
 function allowLink(linkPath, target) {
   return request("POST", linkPath, "allow-link", { target });
 }
+
+test("Markdown home paths and a session ID never authorize the home or its other projects", async () => {
+  const home = path.join(base, "profile");
+  const project = path.join(home, "authorized");
+  fs.mkdirSync(project, { recursive: true });
+  fs.writeFileSync(path.join(project, "中文 %.md"), "authorized");
+  fs.writeFileSync(path.join(home, "private.png"), "private");
+  const read = (href) => request("GET", resolveLocalFileHref(href, project, project, home), "read&sessionId=s");
+  const allowed = "~/authorized/中文%20%25.md#L1";
+  assert.equal((await read(allowed)).status, 403);
+  allowFileRoot(project);
+  assert.equal((await (await read(allowed)).json()).content, "authorized");
+  assert.equal((await read("~/private.png")).status, 403);
+  assert.equal((await read("~/authorized/../private.png")).status, 403);
+  assert.equal((await read("~")).status, 403);
+});
 
 // A project that gathers other folders through links, as in #748:
 // hub/linked and hub/second lead outside the roots, hub/alias -> hub/inner.
@@ -89,6 +106,8 @@ test("lists a link that leaves the project with its target and refuses to open i
 
   assert.equal((await request("GET", path.join(hub, "linked"), "list")).status, 403);
   assert.equal((await request("GET", path.join(hub, "linked", "linked.txt"), "read")).status, 403);
+  const file = resolveLocalFileHref("~/linked/linked.txt", hub, hub, hub);
+  assert.equal((await request("GET", file, "read&sessionId=s")).status, 403);
 });
 
 test("browses a link that stays inside the project without approval", async (t) => {

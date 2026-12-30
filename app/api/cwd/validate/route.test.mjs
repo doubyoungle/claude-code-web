@@ -34,16 +34,27 @@ test("validated cwd responses include server-resolved project identity", async (
   });
 });
 
-async function validate(cwd) {
+async function validate(cwd, requireAccess) {
   const response = await POST(
     new Request("http://localhost/api/cwd/validate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cwd }),
+      body: JSON.stringify({ cwd, requireAccess }),
     }),
   );
   return { status: response.status, body: await response.json() };
 }
+
+test("opening a home link cannot authorize the default cwd, even with an authorized child", async (t) => {
+  const home = await mkdtemp(path.join(os.tmpdir(), "claude-web-cwd-profile-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const project = path.join(home, "project");
+  await mkdir(project);
+  assert.equal((await validate(home, true)).status, 403);
+  assert.equal((await validate(project)).status, 200);
+  assert.equal((await validate(project, true)).status, 200);
+  assert.equal((await validate(home, true)).status, 403);
+});
 
 test("only a folder that is not there gets the typed missing answer (#1879)", async (t) => {
   const base = await mkdtemp(path.join(os.tmpdir(), "claude-web-cwd-validate-"));

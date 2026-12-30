@@ -17,7 +17,7 @@ import {
   type UnifiedDiffLine,
 } from "@/lib/patch";
 import type { AgentMessage, AssistantMessage, TextContent, UserMessage } from "@/lib/types";
-import type { FileLinkTarget } from "@/lib/file-links";
+import type { OpenMarkdownFile } from "@/lib/file-links";
 
 const MAX_MARKDOWN_CHARS = 100_000;
 
@@ -74,7 +74,7 @@ function SafeMarkdown({
   isStreaming?: boolean;
   keepLineBreaks?: boolean;
   cwd?: string;
-  onOpenFile?: (filePath: string, target?: FileLinkTarget) => void;
+  onOpenFile?: OpenMarkdownFile;
 }) {
   if (text.length > MAX_MARKDOWN_CHARS) {
     return (
@@ -197,7 +197,7 @@ export const MessageView = memo(function MessageView({
   isStreaming?: boolean;
   modelNames?: Record<string, string>;
   cwd?: string;
-  onOpenFile?: (filePath: string, target?: FileLinkTarget) => void;
+  onOpenFile?: OpenMarkdownFile;
 }) {
   const [hovered, setHovered] = useState(false);
   const original = textOf(message);

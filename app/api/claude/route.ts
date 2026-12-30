@@ -8,7 +8,7 @@ import { commandHistory } from "@/lib/claude-history";
 import { ambiguousSessionMessage, resolveClaudeSession } from "@/lib/claude-session-location";
 import { sessionTitle, commandEvents } from "@/lib/claude-command.mjs";
 import { validMode, resolveTools } from "@/app/claude/permission-mode";
-import { homedir } from "node:os";
+import { runtimeHome } from "@/lib/runtime-home";
 import { approvedServers } from "@/lib/claude-resources";
 import { randomUUID } from "node:crypto";
 import { prepareSubmission, releaseSubmission, startJob, completeJob, currentJob, publish, taskList } from "./tasks/store";
@@ -95,12 +95,20 @@ export async function GET(req: Request) {
     const probe = await catalogVersion();
     if (probe.status !== "ok") return failure(probe.warning, 503);
     const version = probe.version;
+    // Home is only a location hint for Markdown. Never validate or grant it here.
+    let home: string | undefined;
+    try {
+      home = runtimeHome();
+    } catch {
+      // A missing OS profile should not prevent opening the session list.
+    }
     return json({
       sessions,
       tasks: taskList(),
       uiState: await getClaudeUiState(),
       version,
-      defaultCwd: process.env.CLAUDE_WEB_DESKTOP === "1" ? homedir() : process.cwd(),
+      home,
+      defaultCwd: process.env.CLAUDE_WEB_DESKTOP === "1" && home ? home : process.cwd(),
       ...modelSettings(),
     });
   } catch {

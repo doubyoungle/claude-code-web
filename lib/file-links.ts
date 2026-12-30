@@ -33,6 +33,23 @@ function isWindowsPath(filePath: string | undefined): boolean {
   return !!filePath && (/^[a-zA-Z]:[\\/]/.test(filePath) || filePath.startsWith("\\\\"));
 }
 
+const HOME_PATH = /^~(?:[\\/]|$)/;
+
+export function isHomeFileHref(href: string): boolean {
+  return HOME_PATH.test(safeDecode(href.split(/[?#]/, 1)[0].trim()));
+}
+
+// The workspace may belong to another user or live on a different volume.
+// Only expand the local runtime's home. This does not grant file access.
+function resolveHomePath(filePath: string, home?: string): string | null {
+  if (!home) return null;
+  const windows = isWindowsPath(home) || home.startsWith("//");
+  if (!windows && (!home.startsWith("/") || filePath.startsWith("~\\"))) return null;
+  const root = windows ? home.replace(/\\/g, "/") : home;
+  const suffix = windows ? filePath.slice(1).replace(/\\/g, "/") : filePath.slice(1);
+  return normalizeLocalPath(root.replace(/\/+$/, "") + "/" + suffix.replace(/^\/+/, ""));
+}
+
 // Git Bash, MSYS2 and Cygwin spell a Windows drive as `/<letter>/…`, and WSL as
 // `/mnt/<letter>/…`; Cygwin's own prefix is `/cygdrive/<letter>/…`. A Windows
 // session's bash tool prints those forms verbatim, so a path quoted from a tool
@@ -85,6 +102,8 @@ export interface FileLinkTarget {
   page?: number;
   lines?: FileLineRange;
 }
+
+export type OpenMarkdownFile = (path: string, target?: FileLinkTarget) => void;
 
 // `:42`, `:42:7` (line and column) or `:10-20` (a range), at the end of a path.
 const LINE_SUFFIX = /:(\d+)(?:([:-])(\d+))?$/;
@@ -180,8 +199,9 @@ export function resolveLocalFileHref(
   href: string | undefined,
   baseDir?: string,
   relativeRoot = baseDir,
+  home?: string,
 ): string | null {
-  return resolveLocalFileLink(href, baseDir, relativeRoot)?.path ?? null;
+  return resolveLocalFileLink(href, baseDir, relativeRoot, home)?.path ?? null;
 }
 
 /**
@@ -193,6 +213,7 @@ export function resolveLocalFileLink(
   href: string | undefined,
   baseDir?: string,
   relativeRoot = baseDir,
+  home?: string,
 ): { path: string; target?: FileLinkTarget } | null {
   if (!href) return null;
 
@@ -217,7 +238,10 @@ export function resolveLocalFileLink(
     return null;
   }
 
-  if (lowerHref.startsWith("file:")) {
+  if (HOME_PATH.test(decodedHref)) {
+    candidate = resolveHomePath(decodedHref, home);
+    candidateKind = "absolute";
+  } else if (lowerHref.startsWith("file:")) {
     // Decode only the parsed pathname so encoded delimiters stay in the filename.
     candidate = fileUrlToPath(cleanHref);
     candidateKind = candidate ? "absolute" : null;
@@ -255,8 +279,9 @@ export function parsePdfPageFragment(href: string | undefined): number | null {
 }
 
 /** Resolve a filesystem path without applying URL or source-location syntax. */
-export function resolveLocalFilePath(filePath: string | undefined, baseDir?: string): string | null {
+export function resolveLocalFilePath(filePath: string | undefined, baseDir?: string, home?: string): string | null {
   if (!filePath) return null;
+  if (HOME_PATH.test(filePath)) return resolveHomePath(filePath, home);
 
   const windowsStyle = isWindowsPath(filePath) || isWindowsPath(baseDir);
   const normalizeSlashes = (value: string) => (windowsStyle ? value.replace(/\\/g, "/") : value);

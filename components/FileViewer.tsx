@@ -8,7 +8,6 @@ import {
   useRef,
   useCallback,
   useMemo,
-  type MouseEvent,
 } from "react";
 import type { SyntaxHighlighterProps } from "react-syntax-highlighter";
 import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-light";
@@ -42,17 +41,10 @@ import {
 import { HIDDEN_PAGE_GRACE_MS, usePageHiddenFor } from "@/hooks/usePageHidden";
 import { trackEventSource } from "@/lib/page-debug";
 import { getFileApiUrl, useFileWatch, useWatchRecovery } from "@/hooks/useFileWatch";
-import {
-  resolveLocalFileHref,
-  resolveLocalFileLink,
-  shouldOpenLocalFileInApp,
-  type FileLineRange,
-  type FileLinkTarget,
-} from "@/lib/file-links";
+import type { FileLineRange, FileLinkTarget } from "@/lib/file-links";
+import { MarkdownFileLink, MarkdownImage } from "./MarkdownFiles";
 import { splitMarkdownMetadata } from "@/lib/frontmatter";
 import {
-  isExternalMarkdownHref,
-  jumpToMarkdownFragment,
   markdownAppUrlTransform,
   markdownPreviewRehypePlugins,
   markdownPreviewRemarkPlugins,
@@ -915,7 +907,7 @@ function ImageViewer({ filePath, cwd, sourceSessionId, watchEnabled = true }: Pr
         }}
       >
         {error ? (
-          <div style={{ color: "var(--danger)", fontSize: 13 }}>{error}</div>
+          <div style={{ color: "var(--danger)", fontSize: 13 }}>{error === "Access denied" ? t("files.accessDenied") : error}</div>
         ) : (
           // eslint-disable-next-line @next/next/no-img-element
           <img
@@ -1017,7 +1009,7 @@ function AudioViewer({ filePath, cwd, sourceSessionId, watchEnabled = true }: Pr
         <div style={{ width: "min(680px, 100%)" }}>
           {error && (
             <div style={{ color: "var(--danger)", fontSize: 13, marginBottom: 12, textAlign: "center" }}>
-              {error}
+              {error === "Access denied" ? t("files.accessDenied") : error}
             </div>
           )}
           <audio
@@ -1116,7 +1108,7 @@ function VideoViewer({ filePath, cwd, sourceSessionId, watchEnabled = true }: Pr
         >
           {error && (
             <div style={{ color: "var(--danger)", fontSize: 13, marginBottom: 12, textAlign: "center" }}>
-              {error}
+              {error === "Access denied" ? t("files.accessDenied") : error}
             </div>
           )}
           <video
@@ -1215,7 +1207,7 @@ function DocumentViewer({ filePath, cwd, sourceSessionId, initialPage, watchEnab
               textAlign: "center",
             }}
           >
-            {error}
+            {error === "Access denied" ? t("files.accessDenied") : error}
           </div>
         ) : (
           <iframe
@@ -2026,46 +2018,25 @@ function TextFileViewer({
         // For non-mermaid blocks, pass through to default pre rendering.
         return <>{children}</>;
       },
-      a({ href, children, ...props }) {
-        delete props.node;
-        const linkedFile = hasOpenFile
-          ? resolveLocalFileLink(href, markdownDirectory, cwd ?? markdownDirectory)
-          : null;
-        if (!linkedFile || !hasOpenFile) {
-          // Like chat links: a web or app link must not replace Claude Web.
-          return isExternalMarkdownHref(href) ? (
-            <a href={href} {...props} target="_blank" rel="noopener noreferrer">
-              {children}
-            </a>
-          ) : (
-            <a href={href} {...props} onClick={jumpToMarkdownFragment}>
-              {children}
-            </a>
-          );
-        }
-
-        const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
-          if (!shouldOpenLocalFileInApp(event)) return;
-          event.preventDefault();
-          onOpenFileRef.current?.(linkedFile.path, linkedFile.target);
-        };
-
+      a(props) {
         return (
-          <a href={href} {...props} onClick={handleClick}>
-            {children}
-          </a>
+          <MarkdownFileLink
+            {...props}
+            baseDir={markdownDirectory}
+            relativeRoot={cwd}
+            onOpenFile={hasOpenFile ? (path, target) => onOpenFileRef.current?.(path, target) : undefined}
+          />
         );
       },
-      img({ src, alt, ...props }) {
-        delete props.node;
-        const imagePath =
-          typeof src === "string"
-            ? resolveLocalFileHref(src, markdownDirectory, cwd ?? markdownDirectory)
-            : null;
-        const imageSrc = imagePath ? getFileApiUrl(imagePath, "read", sourceSessionId) : src;
-        // Dynamic local paths are served directly by the file API.
-        // eslint-disable-next-line @next/next/no-img-element
-        return <img src={imageSrc} alt={alt ?? ""} loading="lazy" {...props} />;
+      img(props) {
+        return (
+          <MarkdownImage
+            {...props}
+            baseDir={markdownDirectory}
+            relativeRoot={cwd}
+            sourceSessionId={sourceSessionId}
+          />
+        );
       },
     };
   }, [cwd, filePath, hasOpenFile, sourceSessionId]);
@@ -2099,7 +2070,7 @@ function TextFileViewer({
           fontSize: 13,
         }}
       >
-        {error}
+        {error === "Access denied" ? t("files.accessDenied") : error}
       </div>
     );
   }

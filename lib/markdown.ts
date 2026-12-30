@@ -699,6 +699,9 @@ export function normalizeMarkdownFileLink(url: string): string | null {
   // A hash immediately following a native separator begins a filename.
   // Leave trailing #L... and #page=... fragments available to file-links.
   const decoded = url.replace(/%5c/gi, "\\").replace(/%2f/gi, "/").replace(/\\#/g, "\\%23");
+  // A backslash does not delimit a URL scheme. Protect the colon in a
+  // home-relative line suffix until the file resolver sees the destination.
+  if (/^(?:~|%7e)\\/i.test(decoded)) return decoded.replace(/:/g, "%3A");
   const drive = /^\/?([A-Za-z]):[\\/](.*)$/.exec(decoded);
   if (drive) {
     const rest = drive[2].replace(/\\/g, "/");
@@ -722,7 +725,7 @@ const windowsDestination: Handle = function (token) {
   const node = this.stack.at(-1);
   if (node?.type !== "link" && node?.type !== "image" && node?.type !== "definition") return;
   const raw = this.sliceSerialize(token);
-  const native = /^\/?[a-z]:\\/i.test(raw) || /^\\\\[^\\]/.test(raw);
+  const native = /^(?:\/?[a-z]:|~|%7e)\\/i.test(raw) || /^\\\\[^\\]/.test(raw);
   node.url = normalizeMarkdownFileLink(native ? raw : decoded) ?? decoded;
 };
 

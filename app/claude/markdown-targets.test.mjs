@@ -10,11 +10,11 @@ const { markdownRemarkPlugins, markdownRehypePlugins, markdownUrlTransform } = a
 const { resolveLocalFileLink } = await jiti.import("../../lib/file-links.ts");
 
 // Exercise the same destination parser, sanitizer and click/media resolution as MarkdownBody.
-function targets(source, cwd = "D:/project") {
+function targets(source, cwd = "D:/project", home) {
   const links = [];
   function capture({ href, src }) {
     const url = href ?? src;
-    links.push(resolveLocalFileLink(url, cwd));
+    links.push(resolveLocalFileLink(url, cwd, cwd, home));
     return null;
   }
   renderToStaticMarkup(createElement(ReactMarkdown, {
@@ -68,5 +68,33 @@ test("an explicit UNC host survives URL parsing and leading hashes stay in Windo
     { path: "//localhost/share/#notes.md", target: undefined },
     { path: "//主机/share/图.png", target: undefined },
     { path: "C:/src/#file.ts", target: { lines: { start: 5, end: 5 }, page: undefined } },
+  ]);
+});
+
+test("home links use the runtime profile even for a project on another drive", () => {
+  assert.deepEqual(targets(String.raw`[line](~\_repo\a.ts:4-7)
+![img](<~\图片\#示例 1.png>)
+[pdf][notes]
+[encoded](%7E%5Crepo%5Creadme.md#L7)
+[forward](~/src/a.ts#L4-L6)
+
+[notes]: ~\资料\a.pdf#page=3 "title"`, "D:\\work", "C:\\Profiles\\me"), [
+    { path: "C:/Profiles/me/_repo/a.ts", target: { lines: { start: 4, end: 7 }, page: undefined } },
+    { path: "C:/Profiles/me/图片/#示例 1.png", target: undefined },
+    { path: "C:/Profiles/me/资料/a.pdf", target: { page: 3, lines: undefined } },
+    { path: "C:/Profiles/me/repo/readme.md", target: { page: undefined, lines: { start: 7, end: 7 } } },
+    { path: "C:/Profiles/me/src/a.ts", target: { page: undefined, lines: { start: 4, end: 6 } } },
+  ]);
+});
+
+test("POSIX home links decode once, regardless of the project owner's directory", () => {
+  assert.deepEqual(targets(`[file](~/repo/test.md#L12-L15)
+![img](%7E%2F图片%2F100%25%20%2523.png)
+[relative](~draft.md)
+[escape](../other.md)`, "/Users/other/repo", "/Volumes/data/me"), [
+    { path: "/Volumes/data/me/repo/test.md", target: { lines: { start: 12, end: 15 }, page: undefined } },
+    { path: "/Volumes/data/me/图片/100% %23.png", target: undefined },
+    { path: "/Users/other/repo/~draft.md", target: undefined },
+    null,
   ]);
 });

@@ -34,6 +34,7 @@ const labels = {
 import { useClaudeSync } from "./useClaudeSync";
 import { CommandOutput } from "./CommandOutput";
 import { MessageView } from "@/components/MessageView";
+import { MarkdownHomeContext, MarkdownRootContext } from "@/components/MarkdownFiles";
 import { ChatMinimap, useMessageRefs } from "@/components/ChatMinimap";
 import { MobileMinimap } from "@/components/MobileMinimap";
 import { DirectoryPicker } from "@/components/DirectoryPicker";
@@ -45,7 +46,7 @@ import { useIsMobile } from "@/hooks/useIsMobile";
 import { useResizablePanel } from "@/hooks/useResizablePanel";
 import { useScrollbarVisibility } from "@/hooks/useScrollbarVisibility";
 import { isAbsoluteProjectPath } from "@/lib/at-path";
-import type { FileLinkTarget } from "@/lib/file-links";
+import type { OpenMarkdownFile } from "@/lib/file-links";
 import { projectNameOf } from "@/lib/session-tree";
 import { formatShortRelativeTime } from "@/lib/i18n/format";
 import { revealHiddenCharacters } from "@/lib/mcp-server-display";
@@ -100,6 +101,7 @@ type Catalog = {
   tasks?: TaskInfo[];
   uiState?: ClaudeUiState;
   defaultCwd: string;
+  home?: string;
   version: string;
   models?: string[];
   defaultModel?: string;
@@ -135,7 +137,7 @@ function commandBody(
   message: Message,
   located: boolean,
   cwd?: string,
-  onOpenFile?: (filePath: string, target?: FileLinkTarget) => void,
+  onOpenFile?: OpenMarkdownFile,
 ) {
   return <CommandOutput message={message} located={located} cwd={cwd} onOpenFile={onOpenFile} />;
 }
@@ -273,12 +275,16 @@ function Workspace() {
   const [baseMessages, setMessages] = useState<Message[]>([]);
   const [activePanel, setActivePanel] = useState<PanelTab | null>(null);
   const [fileRequest, setFileRequest] = useState<FileRequest | null>(null);
+  const [validatedRoot, setValidatedRoot] = useState<string>();
   // Project validation can outlive the originating click. Discard it before
   // another project's file panel mounts, even if the user later returns.
   if (fileRequest && (fileRequest.cwd !== cwd || fileRequest.sessionId !== id || activePanel !== "files")) {
+    // Dropping a pending link must not turn its panel into a manual open
+    // that registers a new root (including a session switch in the same cwd).
+    if (activePanel === "files") setActivePanel(null);
     setFileRequest(null);
   }
-  const openChatFile = useCallback((path: string, target?: FileLinkTarget) => {
+  const openChatFile = useCallback<OpenMarkdownFile>((path, target) => {
     if (readOnlyReason) return;
     setActivePanel("files");
     setFileRequest({ cwd, sessionId: id, path, target });
@@ -1238,7 +1244,7 @@ function Workspace() {
       .catch(() => setError("复制失败，请检查剪贴板权限。"));
   }
 
-  return (
+  const workspace = (
     <div
       ref={panel.panelRef}
       className={styles.shell}
@@ -2043,6 +2049,7 @@ function Workspace() {
         onChange={setActivePanel}
         refreshKey={refreshKey}
         fileRequest={fileRequest}
+        onValidated={setValidatedRoot}
         onFileHandled={onFileHandled}
         onMention={(path) => {
           if (mobile) setActivePanel(null);
@@ -2050,5 +2057,10 @@ function Workspace() {
         }}
       />}
     </div>
+  );
+  return (
+    <MarkdownHomeContext value={catalog?.home}>
+      <MarkdownRootContext value={validatedRoot}>{workspace}</MarkdownRootContext>
+    </MarkdownHomeContext>
   );
 }

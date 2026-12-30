@@ -44,7 +44,7 @@ try {
     exited.then(() => reject(new Error("Next exited during startup")), reject);
   });
   clearTimeout(startup);
-  for (const name of ["ui", "message-actions", "search-settings", "workspace", "directory", "permission-ui", "batch2", "navigation", "long", "send-recovery", "p1", "stop"]) {
+  for (const name of ["ui", "message-actions", "search-settings", "workspace", "directory", "permission-ui", "batch2", "home-links", "navigation", "long", "send-recovery", "p1", "stop"]) {
     console.log("Browser check", name);
     const check = spawn(process.execPath, [`scripts/claude-${name}-check.mjs`], {
       env: { ...process.env, CLAUDE_TEST_CHROMIUM: "1" }, stdio: "inherit", timeout: 180000,
