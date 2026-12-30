@@ -5,6 +5,7 @@ import { makeFilter, mayMatch, searchIndex } from "./claude-index";
 import { sanitizeAssistantText } from "./model-output.mjs";
 import { listSessions } from "@anthropic-ai/claude-agent-sdk";
 import { getClaudeUiState } from "./claude-ui-state";
+import { sliceUtf16 } from "./utf16.mjs";
 
 export const claudeSearchKinds = ["user", "assistant", "tool", "project", "title"] as const;
 export type ClaudeSearchKind = (typeof claudeSearchKinds)[number];
@@ -28,8 +29,15 @@ export type ClaudeSearchResponse = {
   truncated: boolean;
 };
 
-type SearchUnit = { kind: "user" | "assistant" | "tool"; text: string; uuid?: string; toolUseId?: string };
-type CacheEntry = { chars: number; expiresAt: number; units: SearchUnit[] };
+type SearchUnit = {
+  kind: "user" | "assistant" | "tool";
+  text: string;
+  uuid?: string;
+  toolUseId?: string;
+  clipped?: true;
+};
+type SearchBatch = { units: SearchUnit[]; truncated: boolean };
+type CacheEntry = SearchBatch & { chars: number; expiresAt: number };
 
 const MAX_QUERY_CHARS = 200;
 const MAX_QUERY_TERMS = 8;
@@ -84,21 +92,30 @@ function inputText(value: unknown): string {
 
 /** Convert native transcript messages into bounded, searchable text units. */
 export function extractClaudeSearchUnits(messages: readonly unknown[]): SearchUnit[] {
+  return searchBatch(messages).units;
+}
+
+function searchBatch(messages: readonly unknown[]): SearchBatch {
   const units: SearchUnit[] = [];
   let totalChars = 0;
+  let truncated = false;
   const add = (kind: SearchUnit["kind"], raw: string, uuid?: string, toolUseId?: string, literal = false) => {
     if (units.length >= MAX_UNITS_PER_SESSION || totalChars >= MAX_TOTAL_CHARS_PER_SESSION) return;
     if (kind === "assistant" && !literal) raw = sanitizeAssistantText(raw);
     if (kind !== "user" && raw.includes("<system-reminder>"))
       raw = stripTaskNotifications(raw, undefined, false, true);
-    let text = cleanText(raw).slice(0, MAX_CHARS_PER_UNIT);
-    const remaining = MAX_TOTAL_CHARS_PER_SESSION - totalChars;
-    if (text.length > remaining) text = text.slice(0, remaining);
+    const clean = cleanText(raw);
+    const limit = Math.min(MAX_CHARS_PER_UNIT, MAX_TOTAL_CHARS_PER_SESSION - totalChars);
+    // A split surrogate reduces the visible length by one. Charge the original
+    // window and retain the limit signal even when the last pair does not fit.
+    if (clean.length >= limit) truncated = true;
+    totalChars += Math.min(clean.length, limit);
+    const text = sliceUtf16(clean, 0, limit);
     if (!text) return;
-    totalChars += text.length;
     units.push({
       kind,
       text,
+      ...(text.length < clean.length && { clipped: true }),
       ...(typeof uuid === "string" && { uuid }),
       ...(typeof toolUseId === "string" && { toolUseId }),
     });
@@ -151,10 +168,20 @@ export function extractClaudeSearchUnits(messages: readonly unknown[]): SearchUn
       }
     }
   }
-  return units;
+  return { units, truncated: truncated || units.length >= MAX_UNITS_PER_SESSION };
 }
 
-function redactSecrets(text: string): string {
+function redactSecrets(text: string, clipped = false): string {
+  // Clipping can leave a credential shorter than the normal detection threshold.
+  if (clipped) {
+    text = text
+      .replace(/\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA)[A-Za-z0-9_-]{1,15}$/, "[密钥已隐藏]")
+      .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{1,7}$/i, "$1[密钥已隐藏]")
+      .replace(
+        /((?:token|secret|password|passwd|api[_-]?key|credential|authorization)["']?\s*[:=]\s*["']?)[^\s"',;}]{1,3}$/i,
+        "$1[密钥已隐藏]",
+      );
+  }
   return text
     .replace(/\bsk-(?:ant-)?[A-Za-z0-9_-]{10,}\b/g, "[密钥已隐藏]")
     .replace(
@@ -164,7 +191,7 @@ function redactSecrets(text: string): string {
     .replace(/\bAKIA[A-Z0-9]{16}\b/g, "[密钥已隐藏]")
     .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, "$1[密钥已隐藏]")
     .replace(
-      /((?:[A-Za-z0-9_-]*)(?:token|secret|password|passwd|api[_-]?key|credential|authorization)["']?\s*[:=]\s*["']?)[^\s"',;}]{4,}/gi,
+      /((?:token|secret|password|passwd|api[_-]?key|credential|authorization)["']?\s*[:=]\s*["']?)[^\s"',;}]{4,}/gi,
       "$1[密钥已隐藏]",
     );
 }
@@ -201,8 +228,12 @@ function score(text: string, terms: string[], rawQuery: string, weight: number):
   return weight + Math.min(total, 20) * 0.35 + starts;
 }
 
-function snippet(text: string, terms: string[]): string {
-  const clean = redactSecrets(text.replace(/\s+/g, " ").trim());
+function summary(title: string, cwd: string): string {
+  return sliceUtf16(redactSecrets(cleanText(title) || cleanText(cwd)), 0, 200);
+}
+
+function snippet(text: string, terms: string[], clipped = false): string {
+  const clean = redactSecrets(text.replace(/\s+/g, " ").trim(), clipped);
   if (clean.length <= SNIPPET_CORE_CHARS) return clean;
   const lower = foldSearchText(clean);
   const first = terms
@@ -212,10 +243,10 @@ function snippet(text: string, terms: string[]): string {
   const anchor = first === undefined ? 0 : first;
   const start = Math.max(0, Math.min(anchor - 42, clean.length - SNIPPET_CORE_CHARS));
   const end = start + SNIPPET_CORE_CHARS;
-  return (start > 0 ? "…" : "") + clean.slice(start, end) + (end < clean.length ? "…" : "");
+  return (start > 0 ? "…" : "") + sliceUtf16(clean, start, end) + (end < clean.length ? "…" : "");
 }
 
-const indexing = new Map<string, Promise<SearchUnit[]>>();
+const indexing = new Map<string, Promise<SearchBatch>>();
 async function sessionUnits(
   sessionId: string,
   cwd: string,
@@ -224,7 +255,7 @@ async function sessionUnits(
   terms: string[],
 ) {
   const key = JSON.stringify([
-    "local-command-v7-search-fold",
+    "local-command-v8-search-utf16",
     sessionId,
     cwd,
     lastModified,
@@ -234,16 +265,16 @@ async function sessionUnits(
   const entries = cache(),
     now = Date.now();
   const hit = entries.get(key);
-  if (hit && hit.expiresAt > now) return hit.units;
+  if (hit && hit.expiresAt > now) return hit;
   const index = searchIndex();
   const bits = await index.read(sessionId, key);
-  if (bits && !mayMatch(bits, terms)) return [];
+  if (bits && !mayMatch(bits, terms)) return { units: [], truncated: false };
   const pending = indexing.get(key);
   if (pending) return pending;
   const work = (async () => {
-    const units = extractClaudeSearchUnits(await commandHistory(sessionId, cwd));
-    if (!bits) await index.put(sessionId, key, makeFilter(units));
-    const chars = units.reduce((n, u) => n + u.text.length, 0);
+    const batch = searchBatch(await commandHistory(sessionId, cwd));
+    if (!bits) await index.put(sessionId, key, makeFilter(batch.units));
+    const chars = batch.units.reduce((n, u) => n + u.text.length, 0);
     let used = chars;
     for (const [k, v] of entries)
       if (v.expiresAt <= now || k === key) entries.delete(k);
@@ -253,8 +284,8 @@ async function sessionUnits(
       entries.delete(k);
       used -= v.chars;
     }
-    entries.set(key, { chars, units, expiresAt: now + CACHE_TTL_MS });
-    return units;
+    entries.set(key, { chars, ...batch, expiresAt: now + CACHE_TTL_MS });
+    return batch;
   })();
   indexing.set(key, work);
   try {
@@ -311,10 +342,9 @@ export async function searchClaudeSessions(
       ),
     ];
     const titleText = titles.join(" ");
-    const displaySummary =
-      redactSecrets(
-        cleanText(sessionTitle(session.summary || session.firstPrompt || cwd, session.customTitle)),
-      ).slice(0, 200) || cleanText(cwd).slice(0, 200);
+    const displaySummary = summary(
+      sessionTitle(session.summary || session.firstPrompt || cwd, session.customTitle), cwd,
+    );
     const titleScore = titleText ? score(titleText, terms, raw, 4.2) : null;
     if (titleScore !== null) {
       results.push({
@@ -343,9 +373,9 @@ export async function searchClaudeSessions(
 
   await mapLimited(sessions, SCAN_CONCURRENCY, async (session) => {
     signal?.throwIfAborted();
-    let units: SearchUnit[];
+    let batch: SearchBatch;
     try {
-      units = await sessionUnits(
+      batch = await sessionUnits(
         session.sessionId,
         session.cwd!,
         session.lastModified,
@@ -356,20 +386,14 @@ export async function searchClaudeSessions(
       truncatedMatches = true;
       return;
     }
-    if (
-      units.length >= MAX_UNITS_PER_SESSION ||
-      units.some((u) => u.text.length === MAX_CHARS_PER_UNIT) ||
-      units.reduce((a, b) => a + b.text.length, 0) >= MAX_TOTAL_CHARS_PER_SESSION
-    )
-      truncatedMatches = true;
+    if (batch.truncated) truncatedMatches = true;
     const cwd = session.cwd!;
-    const displaySummary =
-      redactSecrets(
-        cleanText(sessionTitle(session.summary || session.firstPrompt || cwd, session.customTitle)),
-      ).slice(0, 200) || cleanText(cwd).slice(0, 200);
+    const displaySummary = summary(
+      sessionTitle(session.summary || session.firstPrompt || cwd, session.customTitle), cwd,
+    );
     const weights: Record<SearchUnit["kind"], number> = { user: 3.2, assistant: 2.8, tool: 2.2 };
     let perSession = 0;
-    for (const unit of units) {
+    for (const unit of batch.units) {
       const value = score(unit.text, terms, raw, weights[unit.kind]);
       if (value === null) continue;
       if (perSession >= MAX_MATCHES_PER_SESSION) {
@@ -384,7 +408,7 @@ export async function searchClaudeSessions(
         kind: unit.kind,
         ...(unit.uuid && { uuid: unit.uuid }),
         ...(unit.toolUseId && { toolUseId: unit.toolUseId }),
-        snippet: snippet(unit.text, terms),
+        snippet: snippet(unit.text, terms, unit.clipped),
         score: value,
         lastModified: session.lastModified,
       });

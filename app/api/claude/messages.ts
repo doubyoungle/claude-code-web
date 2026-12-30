@@ -1,3 +1,4 @@
+import { sliceUtf16 } from "../../../lib/utf16.mjs";
 import { userContent } from "../../../lib/claude-command.mjs";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { ClaudeAttachment, ClaudeTool, Message } from "@/app/claude/types";
@@ -23,6 +24,8 @@ type TaskEvent = {
 };
 type Notification = { status?: TaskStatus; progress?: string; error?: string };
 type StoredNotification = Notification & { toolId?: string };
+
+const MAX_TOOL_OUTPUT_CHARS = 120_000;
 
 // Only inline sources are safe to preview. Never fetch URLs from CLI transcripts.
 function userFiles(content: unknown[]): ClaudeAttachment[] {
@@ -425,7 +428,7 @@ export class Transcript {
     let error = previous.error;
     if (isError) {
       status = "failed";
-      error = output.trim().slice(0, 500) || "子代理调用失败";
+      error = sliceUtf16(output.trim(), 0, 500) || "子代理调用失败";
     } else if (!terminal(previous.status)) {
       status = asyncLaunch ? "running" : "completed";
     }
@@ -542,7 +545,9 @@ export class Transcript {
         const tool = this.tools.get(id)?.tool;
         if (!tool || (parent ?? undefined) !== this.parents.get(id)) continue;
         const rawOutput = outputText(block.content);
-        const output = rawOutput.length > 120000 ? rawOutput.slice(0, 120000) + "\n… 输出已截断" : rawOutput;
+        const output = rawOutput.length > MAX_TOOL_OUTPUT_CHARS
+          ? sliceUtf16(rawOutput, 0, MAX_TOOL_OUTPUT_CHARS) + "\n… 输出已截断"
+          : rawOutput;
         this.update(this.toolResult(tool, output, block.is_error === true, structuredResult));
       }
     }
