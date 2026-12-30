@@ -1,4 +1,4 @@
-import type { ClaudeApproval, ClaudeTool, Message } from "./types";
+import type { ClaudeApproval, ClaudeTool, Message, TurnEnd } from "./types";
 export type Usage = { used: number; total?: number; model?: string };
 export type TaskStatus = "running" | "approval" | "stopping" | "completed" | "failed" | "stopped";
 export type TaskInfo = {
@@ -8,6 +8,7 @@ export type TaskInfo = {
   summary: string;
   actual?: { model?: string; mode?: string; tools?: string[]; mcp?: string[] };
   status: TaskStatus;
+  turnEnd?: TurnEnd;
   started: number;
   ended?: number;
   error?: string;
@@ -16,6 +17,7 @@ export type TaskSnapshot = {
   runId: string;
   id: string;
   turn: Message[];
+  turnEnd?: TurnEnd;
   approval?: ClaudeApproval | null;
   usage?: Usage;
 };
@@ -35,6 +37,7 @@ export type TaskEvent = {
   approval?: ClaudeApproval | null;
   usage?: Usage;
   done?: boolean;
+  turnEnd?: TurnEnd;
   error?: string;
 };
 export function pendingTask(t?: TaskInfo) {

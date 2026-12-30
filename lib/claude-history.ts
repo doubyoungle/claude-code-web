@@ -5,6 +5,7 @@ import { createInterface } from "node:readline";
 import { getSessionInfo, getSessionMessages, type SessionMessage } from "@anthropic-ai/claude-agent-sdk";
 import { claudeDir } from "./claude-env.mjs";
 import { commandText, commandParts } from "./claude-command.mjs";
+import { assistantFailure } from "../app/claude/turn-end.mjs";
 import { claudeProjectDirName, canonicalClaudeDir } from "./claude-transcript.mjs";
 import { samePath } from "./paths";
 import { sameCwd } from "./cwd-match";
@@ -15,6 +16,7 @@ type NativeRows = {
   protocol: Set<string>;
   local: Set<string>;
   caveats: Set<string>;
+  assistants: Map<string, string | null>;
   outputs: Map<string, { row: SessionMessage; commandName: string }>;
 };
 
@@ -36,7 +38,7 @@ function userText(row: SessionMessage) {
 async function nativeRows(
   id: string,
   cwd: string,
-  selected: Set<string>,
+  selected: Map<string, SessionMessage["type"]>,
   commands: Map<string, Command>,
 ): Promise<NativeRows | undefined> {
   if (!isAbsolute(cwd) || !/^[0-9a-f-]{36}$/i.test(id)) return;
@@ -45,6 +47,7 @@ async function nativeRows(
     local = new Set<string>(),
     caveats = new Set<string>();
   const outputs: NativeRows["outputs"] = new Map();
+  const assistants: NativeRows["assistants"] = new Map();
   const roots = new Map([...commands].map(([uuid, command]) => [uuid, { uuid, name: command.name }]));
   try {
     const path = join(await canonicalClaudeDir(claudeDir()), "projects", claudeProjectDirName(cwd), id + ".jsonl");
@@ -62,6 +65,7 @@ async function nativeRows(
         if (/"type"\s*:\s*"api-request-(?:blob|shape)"/.test(line.slice(0, 512))) continue;
         if (
           !line.includes('"local_command"') &&
+          !line.includes('"assistant"') &&
           !line.includes("<task-notification>") &&
           !line.includes("<system-reminder>") &&
           !line.includes("<command-") &&
@@ -77,12 +81,26 @@ async function nativeRows(
         if (
           record?.isSidechain ||
           record?.sessionId !== id ||
-          !(await sameCwd(record.cwd, cwd)) ||
-          typeof record.uuid !== "string"
+          typeof record.uuid !== "string" ||
+          selected.get(record.uuid) !== record.type
         )
           continue;
         const { uuid, parentUuid } = record;
-        if (record.type === "user" && selected.has(uuid)) {
+        if (record.type === "assistant") {
+          // The SDK strips error flags even on regular models returning
+          // end_turn. Index only the selected UUIDs, never raw diagnostics.
+          const failure = assistantFailure(record);
+          if (failure === "output_limit") assistants.set(uuid, "max_output_tokens");
+          else if (failure === "context_limit") assistants.set(uuid, "model_context_window_exceeded");
+          else if (failure) assistants.set(uuid, "api_error");
+          else if (!assistants.has(uuid)) assistants.set(uuid, null);
+          continue;
+        }
+        // Assistant cwd may be absent or track a mid-turn directory change.
+        // Its envelope only restricts SDK output. Restoring native command
+        // content still requires matching project metadata.
+        if (!(await sameCwd(record.cwd, cwd))) continue;
+        if (record.type === "user") {
           if (record.isMeta || record.rowSource === "harness" || record.origin?.kind === "task-notification")
             protocol.add(uuid);
           else if (
@@ -100,7 +118,6 @@ async function nativeRows(
           record.type !== "system" ||
           record.subtype !== "local_command" ||
           typeof record.content !== "string" ||
-          !selected.has(uuid) ||
           roots.has(uuid)
         )
           continue;
@@ -123,7 +140,7 @@ async function nativeRows(
     } finally {
       await file.close();
     }
-    return { typed, protocol, local, caveats, outputs };
+    return { typed, protocol, local, caveats, outputs, assistants };
   } catch {
     return;
   }
@@ -153,8 +170,12 @@ export async function commandHistory(id: string, cwd: string, json = false) {
   const commands = new Map<string, Command>();
   const candidates = new Map<string, string>();
   const marked = (s: unknown) => typeof s === "string" && /<(?:task-notification|system-reminder)>/.test(s);
-  let hasProtocol = false;
+  let hasProtocol = false, hasAssistant = false;
   for (const row of rows) {
+    if (!json && row.type === "assistant") {
+      hasAssistant = true;
+      continue;
+    }
     if (row.type !== "user") continue;
     const content = (row.message as { content?: unknown })?.content;
     if (marked(content) || (Array.isArray(content) && content.some((b) => marked(b?.text))))
@@ -165,14 +186,28 @@ export async function commandHistory(id: string, cwd: string, json = false) {
     const text = commandText(raw);
     if (text !== raw) commands.set(row.uuid, { text, name: text.slice(1).split(/\s/, 1)[0] });
   }
-  if (!candidates.size && !hasProtocol) return json ? rows : rows.filter((row) => row.type !== "system");
+  if (!candidates.size && !hasProtocol && !hasAssistant) return json ? rows : rows.filter((row) => row.type !== "system");
   const info = await getSessionInfo(id, { dir: cwd });
   const transcriptCwd = info?.cwd && info.sessionId === id && (await sameCwd(info.cwd, cwd)) ? info.cwd : cwd;
-  const native = await nativeRows(id, transcriptCwd, new Set(rows.map((row) => row.uuid)), commands);
+  const native = await nativeRows(id, transcriptCwd, new Map(rows.map((row) => [row.uuid, row.type])), commands);
   if (json) return rows.map((row) => native?.outputs.get(row.uuid)?.row ?? row);
   const result: SessionMessage[] = [];
   let previous: Command | undefined;
   for (const row of rows) {
+    if (row.type === "assistant") {
+      const message = row.message as { model?: string };
+      const error = native?.assistants.get(row.uuid);
+      // A missing or unsafe file, or a concurrent branch replacement,
+      // leaves the envelope unverified. Do not expose the untrusted body.
+      if (error === undefined) {
+        result.push({ ...row, message: { role: "assistant", content: [] } });
+        continue;
+      }
+      if (error || (message && assistantFailure(message))) {
+        result.push({ ...row, message: { ...message, content: [], ...(error && { error }) } });
+        continue;
+      }
+    }
     if (row.type === "system") {
       const output = native?.outputs.get(row.uuid);
       if (output) {

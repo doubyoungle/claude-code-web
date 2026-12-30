@@ -1,3 +1,5 @@
+import { appendTurnEnd } from "./turn-end.mjs";
+
 /** @param {string | undefined} name @param {boolean | undefined} error */
 export function commandMarkdown(name, error) {
   return name === "context" && !error;
@@ -9,7 +11,10 @@ export function commandMarkdown(name, error) {
  */
 export function appendDelta(turn, event) {
   const { delta, commandOutput, commandName, commandError } = event;
-  if (!delta) return;
+  if (!delta) {
+    if (event.turnEnd) appendTurnEnd(turn, event.turnEnd);
+    return;
+  }
   const last = turn.at(-1);
   if (commandOutput) {
     turn.push({
@@ -22,4 +27,5 @@ export function appendDelta(turn, event) {
   } else if (last && !last.tool && !last.commandOutput && last.role === "assistant") {
     turn[turn.length - 1] = { ...last, text: last.text + delta };
   } else turn.push({ role: "assistant", text: delta });
+  if (event.turnEnd) appendTurnEnd(turn, event.turnEnd);
 }

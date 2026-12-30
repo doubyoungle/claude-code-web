@@ -1,7 +1,8 @@
 import { sliceUtf16 } from "../../../lib/utf16.mjs";
 import { userContent } from "../../../lib/claude-command.mjs";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { ClaudeAttachment, ClaudeTool, Message } from "@/app/claude/types";
+import type { ClaudeAttachment, ClaudeTool, Message, TurnEnd } from "@/app/claude/types";
+import { appendTurnEnd, assistantFailure, turnEndReason } from "../../claude/turn-end.mjs";
 import { images, maxFiles, maxTotal, maxText } from "../../claude/attachment-content.mjs";
 
 type AgentState = NonNullable<ClaudeTool["agent"]>;
@@ -81,6 +82,14 @@ function record(value: unknown): Record<string, unknown> | undefined {
 
 function text(value: unknown) {
   return typeof value === "string" ? value.trim() : "";
+}
+
+function hasPrompt(content: unknown) {
+  if (typeof content === "string") return !!content.trim();
+  return Array.isArray(content) && content.some((block) =>
+    block?.type === "image" || block?.type === "document" ||
+    (block?.type === "text" && text(block.text)),
+  );
 }
 
 function parseAgentId(output?: string) {
@@ -170,8 +179,22 @@ export class Transcript {
   private readonly pendingNotifications = new Map<string, StoredNotification>();
   private pendingTaskEvents: TaskEvent[] = [];
   private flushing = false;
-  constructor(emit?: (tool: ClaudeTool) => void) {
+  private readonly lookup?: (uuid: string, reply?: string) => TurnEnd | undefined;
+  private turn?: { from: number; end: TurnEnd; id?: string; prompt?: string };
+  constructor(emit?: (tool: ClaudeTool) => void, lookup?: (uuid: string, reply?: string) => TurnEnd | undefined) {
     this.emit = emit;
+    this.lookup = lookup;
+  }
+
+  get lastEnd() {
+    return this.turn?.end;
+  }
+
+  private finishTurn() {
+    if (!this.turn) return;
+    const { from, end } = this.turn;
+    appendTurnEnd(this.messages, end, from);
+    this.turn = undefined;
   }
 
   private findAgent(taskId: string, toolId?: string) {
@@ -467,6 +490,31 @@ export class Transcript {
             if (item.id) this.notifyAgent(item, item.id);
           })
         : original;
+    if (!parent) {
+      const fields = record(message) ?? {};
+      const confirmed = uuid && this.lookup ? this.lookup(uuid) : undefined;
+      // A tool_result, subagent or hidden task update is not a new prompt.
+      if (role === "user" && !fields.taskProtocol && hasPrompt(raw)) {
+        this.finishTurn();
+        if (confirmed) this.turn = { from: this.messages.length, end: confirmed, prompt: uuid };
+      } else if (role === "assistant" && fields.commandOutput) {
+        this.finishTurn();
+      } else if (role === "assistant") {
+        // Several blocks can share the same message.id. Only the last model
+        // call in the turn decides the outcome, even after a failed attempt.
+        const id = text(fields.id);
+        const previous = this.turn;
+        const fallback = previous?.prompt && uuid
+          ? this.lookup?.(previous.prompt, uuid)
+          : id && previous?.id === id ? previous.end : undefined;
+        this.turn = {
+          from: previous?.from ?? this.messages.length,
+          id,
+          end: confirmed ?? turnEndReason(fields, fallback),
+        };
+        if (assistantFailure(fields)) return;
+      }
+    }
     const pushText = (value: string) => {
       const meta = message as Message;
       if (value)
@@ -553,13 +601,17 @@ export class Transcript {
     }
   }
 
-  finish() {
+  finish({ awaitNotifications = false } = {}) {
+    this.finishTurn();
     for (const { tool } of this.tools.values()) {
+      // The SDK can report a completed background agent after the main
+      // result. Its launch output already arrived, so wait for that notice.
+      if (awaitNotifications && tool?.agent?.status === "running" && tool.output !== undefined) continue;
       if (tool && (tool.status === "running" || tool.status === "pending"))
         this.update({
           ...tool,
           status: "error",
-          output: "未收到工具结果，任务可能已中断。",
+          output: tool.output ?? "未收到工具结果，任务可能已中断。",
           ...(tool.agent &&
             !terminal(tool.agent.status) && { agent: { ...tool.agent, status: "stopped" as const } }),
         });

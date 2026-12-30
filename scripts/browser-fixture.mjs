@@ -21,8 +21,11 @@ export function installTaskWatch(page) {
       return new Response(new ReadableStream({
         start(controller) {
           window.sendTaskEvent = (event) => controller.enqueue(new TextEncoder().encode(JSON.stringify(event) + "\n"));
+          window.disconnectTaskWatch = () => controller.error(new Error("fixture connection closed"));
           window.sendTaskEvent({ ready: true, tasks: [] });
-          options.signal?.addEventListener("abort", () => controller.close());
+          options.signal?.addEventListener("abort", () => {
+            if (controller.desiredSize !== null) controller.close();
+          });
         },
       }));
     };

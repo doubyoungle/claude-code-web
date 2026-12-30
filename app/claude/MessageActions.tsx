@@ -45,7 +45,7 @@ export function MessageActions(props: Props) {
   const message = messages[index];
   if (!id || !message?.uuid || messages[index + 1]?.uuid === message.uuid) return null;
   const next = messages[index + 1];
-  if (message.role !== "user" && next && next.role !== "user") return null;
+  if (message.role !== "user" && next && next.role !== "user" && !next.turnEnd) return null;
   return <Actions key={id + message.uuid} {...props} />;
 }
 

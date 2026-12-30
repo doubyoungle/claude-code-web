@@ -2,6 +2,8 @@
 
 import { foldSearchText, searchHighlightRanges } from "@/lib/search-text";
 import { appendDelta } from "./command-format.mjs";
+import { receiveTaskEvents } from "./task-wire";
+import { turnNotice } from "./turn-end.mjs";
 import { permissionModes, turnFields, type Tools, validMode, type Mode } from "./permission-mode";
 
 import {
@@ -95,7 +97,6 @@ type SearchResult = {
 };
 type Usage = { used: number; total?: number; model?: string };
 type PanelTab = "files" | "git" | "terminal";
-type StreamEvent = import("./task-types").TaskEvent;
 type Catalog = {
   sessions: Session[];
   tasks?: TaskInfo[];
@@ -118,6 +119,7 @@ const cachedRows = new WeakMap<Message, AgentMessage>();
 function asPiMessage(message: Message): AgentMessage {
   const cached = cachedRows.get(message);
   if (cached) return cached;
+  if (message.turnEnd) return { role: "custom", customType: "turn-end", display: false, content: "" };
   const { tool, text } = message;
   const row: AgentMessage =
     message.role === "user" && !tool
@@ -218,25 +220,6 @@ async function request(path = "", options?: RequestInit) {
     );
   }
   return res;
-}
-
-async function receive(res: Response, onEvent: (event: StreamEvent) => void) {
-  if (!res.body) throw Error("未收到回复");
-  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-  let buffer = "";
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) throw Error("连接中断，请刷新会话查看已保存的消息");
-    const lines = (buffer + value).split("\n");
-    buffer = lines.pop() ?? "";
-    for (const line of lines) {
-      if (!line.trim()) continue;
-      const event = JSON.parse(line);
-      if (event.error) throw Error(event.error);
-      onEvent(event);
-      if (event.done) return;
-    }
-  }
 }
 
 export default function ClaudePage() {
@@ -811,6 +794,7 @@ function Workspace() {
           (t, i) =>
             t.runId === update.tasks[i].runId &&
             t.status === update.tasks[i].status &&
+            t.turnEnd === update.tasks[i].turnEnd &&
             JSON.stringify(t.actual) === JSON.stringify(update.tasks[i].actual) &&
             t.error === update.tasks[i].error,
         )
@@ -859,6 +843,14 @@ function Workspace() {
     return () => window.removeEventListener("online", reconcile);
   }, [connected]);
   const current = catalog?.sessions.find((session) => session.sessionId === id);
+  // A cancelled run can finish before the CLI writes any assistant row.
+  const last = messages.at(-1);
+  const priorTurn = selected && current && current.lastModified < selected.started &&
+    selected.turnEnd !== last?.turnEnd;
+  const taskNotice = selected?.ended && !running && (!last?.turnEnd || priorTurn) &&
+    (!current || current.lastModified <= selected.ended)
+    ? selected.turnEnd ? turnNotice(selected.turnEnd, last?.role === "assistant") : selected.error
+    : undefined;
   const archivedCount = useMemo(
     () => (catalog?.sessions ?? []).filter((session) => archived.has(session.sessionId)).length,
     [archived, catalog],
@@ -1024,7 +1016,7 @@ function Workspace() {
       }
       submission.current = null;
       if (pending.cancel || unconfirmed.current.has(pending.key)) ctrl.abort();
-      await receive(res, (event) => {
+      await receiveTaskEvents(res, (event) => {
         if (event.usage) setUsage(event.usage);
         if (event.cwd) {
           setCwd(event.cwd);
@@ -1043,7 +1035,7 @@ function Workspace() {
           turn[index === -1 ? turn.length : index] = { role: "assistant", text: "", tool };
         }
         appendDelta(turn, event);
-        if (event.tool || event.delta) setMessages([...history, ...turn]);
+        if (event.tool || event.delta || event.turnEnd) setMessages([...history, ...turn]);
       });
       accepted = true;
       attachments.clear();
@@ -1153,7 +1145,11 @@ function Workspace() {
         }}
       >
         <MessageAttachments files={message.attachments} />
-        {message.tool ? (
+        {message.turnEnd ? (
+          <div role={message.turnEnd === "error" ? "alert" : "status"} className={styles.status} data-turn-end={message.turnEnd}>
+            {message.text}
+          </div>
+        ) : message.tool ? (
           <ToolCard tool={message.tool} session={id} cwd={cwd} runId={runId} />
         ) : (
           <MessageView
@@ -1416,7 +1412,9 @@ function Workspace() {
                     title={t.error || t.summary}
                     onClick={() => void open(t.id, t.cwd)}
                   >
-                    {labels[t.status]} · {t.summary}
+                    {t.turnEnd === "permission_denied" ? "工具未获授权" :
+                      t.turnEnd === "output_limit" ? "输出已达上限" :
+                      t.turnEnd === "context_limit" ? "上下文已满" : labels[t.status]} · {t.summary}
                   </button>
                   <button disabled={t.status === "stopping" || stoppingRuns.has(t.runId)} onClick={() => void taskAction(t)}>
                     {t.ended ? "移除" : "停止"}
@@ -1741,7 +1739,11 @@ function Workspace() {
               {historyElements}
               {snapshot &&
                 renderToolGroups(snapshot.turn, renderRow, located, id, baseMessages.length, prefs)}
-              {selected?.error && <div role="alert">{selected.error}</div>}
+              {taskNotice && (
+                <div role={selected?.error ? "alert" : "status"} className={styles.status} data-turn-end={selected?.turnEnd}>
+                  {taskNotice}
+                </div>
+              )}
               {busy && (
                 <div className={styles.status}>
                   <SpinnerIcon />

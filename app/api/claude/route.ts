@@ -1,5 +1,6 @@
 import { cliBusy } from "./cli-busy";
 import { turnOutput } from "./commands/output";
+import { replyText } from "./reply-text";
 import { cwdAccessRefusal } from "@/lib/file-access";
 import { commandCatalog } from "./commands/catalog";
 import { canSendDirectCliCommand } from "@/lib/composer-slash-commands";
@@ -14,6 +15,8 @@ import { randomUUID } from "node:crypto";
 import { prepareSubmission, releaseSubmission, startJob, completeJob, currentJob, publish, taskList } from "./tasks/store";
 import { attachmentPrompt, validateAttachments } from "./attachments";
 import type { TaskEvent } from "@/app/claude/task-types";
+import type { TurnEnd } from "@/app/claude/types";
+import { assistantFailure, turnEndReason, turnNotice } from "@/app/claude/turn-end.mjs";
 import { isEffort, isModel, messageUsage, modelSettings } from "./options";
 import { allowed } from "./access";
 import { registry, createPermissions } from "./permissions";
@@ -37,6 +40,28 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 const { active } = registry;
 const windows = new Map<string, number>();
+// Result frames are not written to CLI history. Preserve only bounded,
+// exact row matches across refreshes. Never attach a previous run's outcome
+// to the latest message by position, summary or session ID alone.
+const endings = new Map<string, { end: TurnEnd; reply?: string }>();
+function historyTranscript(id: string, cwd: string) {
+  return new Transcript(undefined, (uuid, reply) => {
+    const saved = endings.get(JSON.stringify([id, cwd, uuid]));
+    if (!saved) return;
+    // A result-only SDK turn may echo just user_message_uuid. Permit
+    // fallback only for the first matching reply, never a sibling branch.
+    if (reply) {
+      saved.reply ??= reply;
+      if (saved.reply !== reply) return;
+    }
+    return saved.end;
+  });
+}
+function rememberEnding(id: string, cwd: string, uuid: string | undefined, end: TurnEnd | undefined) {
+  if (!uuid || !end || end === "unknown") return;
+  endings.set(JSON.stringify([id, cwd, uuid]), { end });
+  if (endings.size > 256) endings.delete(endings.keys().next().value!);
+}
 const rememberWindow = (id: string, model: string | undefined, total: number | undefined) => {
   if (!model || !total) return;
   if (windows.size >= 256) windows.delete(windows.keys().next().value!);
@@ -74,7 +99,7 @@ export async function GET(req: Request) {
         if (denied) return denied;
       }
       const history = await commandHistory(id, session.cwd);
-      const transcript = new Transcript();
+      const transcript = historyTranscript(id, session.cwd);
       let usage;
       for (const m of history) {
         transcript.accept(m.type, m.message, m.uuid, m.parent_tool_use_id);
@@ -238,9 +263,15 @@ export async function POST(req: Request) {
       const transcript = new Transcript((tool) => send({ tool }));
       const permissions = createPermissions(cwd, abortController.signal, send, transcript.update, approvalMode);
       let usage: ReturnType<typeof messageUsage>;
+      let replyUuid: string | undefined, promptUuid: string | undefined, streamedEnd: TurnEnd | undefined;
+      let synthetic = false, commandOutput = false;
       let current = sessionId,
         partial = false,
         finished = false;
+      const reply = replyText(commandPrompt, (delta) => {
+        partial = true;
+        send({ delta });
+      });
       try {
         const servers =
           trusted === true && !plan && toolPreset !== "readonly" && !Array.isArray(toolPreset)
@@ -295,7 +326,19 @@ export async function POST(req: Request) {
           };
         }
         for await (const m of run) {
+          // SDK task notifications and system notices may follow a result.
+          if (finished && m.type !== "system") continue;
           if (transcript.handleSubagent(m)) continue;
+          if (m.type === "stream_event") {
+            if (m.event.type === "message_start") {
+              streamedEnd = undefined;
+              synthetic = false;
+            }
+            if (m.event.type === "message_delta") streamedEnd = turnEndReason(m.event.delta);
+            promptUuid = m.user_message_uuid ?? promptUuid;
+            reply.stream(m);
+            synthetic ||= reply.blocked;
+          }
           if (m.type === "system" && m.subtype === "init") {
             current = m.session_id;
             active.add(current);
@@ -308,62 +351,74 @@ export async function POST(req: Request) {
               mcp: m.mcp_servers?.map((s) => s.name),
             });
           }
-          if (
-            m.type === "stream_event" &&
-            m.event.type === "content_block_delta" &&
-            m.event.delta.type === "text_delta"
-          ) {
-            partial = true;
-            send({ delta: m.event.delta.text });
-          }
           if (m.type === "system" && (m.subtype === "informational" || m.subtype === "local_command_output")) {
             for (const event of output.banner(m)) {
-              if (m.subtype === "local_command_output") partial = true;
+              if (m.subtype === "local_command_output") {
+                reply.flush(true);
+                partial = commandOutput = true;
+              }
               send(event);
             }
           }
-          if (m.type === "assistant" || m.type === "user") {
+          if (m.type === "user") {
             const content = m.message.content;
-            const singleResult =
-              m.type === "user" &&
-              Array.isArray(content) &&
+            const singleResult = Array.isArray(content) &&
               content.filter((block) => block?.type === "tool_result").length === 1;
             transcript.accept(
               m.type,
-              m.type === "user"
-                ? {
-                    ...m.message,
-                    literalInput: m.origin?.kind === "human",
-                    taskProtocol: m.origin?.kind === "task-notification" || m.isSynthetic,
-                  }
-                : m.message,
+              {
+                ...m.message,
+                literalInput: m.origin?.kind === "human",
+                taskProtocol: m.origin?.kind === "task-notification" || m.isSynthetic,
+              },
               m.uuid,
               m.parent_tool_use_id,
-              singleResult && m.type === "user" ? m.tool_use_result : undefined,
+              singleResult ? m.tool_use_result : undefined,
             );
           }
           if (m.type === "assistant") {
+            replyUuid = m.uuid;
+            promptUuid = m.user_message_uuid ?? promptUuid;
+            const message = reply.assistant(m, commandOutput);
+            synthetic = !!assistantFailure(message);
+            transcript.accept(m.type, message, m.uuid, m.parent_tool_use_id);
             usage = messageUsage(m.message) ?? usage;
             if (usage) send({ usage });
           }
           if (m.type === "result") {
-            transcript.finish();
-            if (m.subtype !== "success") throw Error();
+            reply.flush(commandOutput || (m.subtype === "success" && !!m.local_command));
+            promptUuid = m.user_message_uuid ?? promptUuid;
+            const prior = transcript.lastEnd && transcript.lastEnd !== "unknown" ? transcript.lastEnd : streamedEnd;
+            // SDK success + is_error normally carries a diagnostic. Only
+            // completed, explicitly unchecked denials can carry final text.
+            const denied = m.subtype === "success" && m.is_error && !m.local_command &&
+              !synthetic && m.api_error_status == null && m.terminal_reason === "completed" &&
+              m.stop_reason === "end_turn" && m.permission_denials?.some((d) =>
+                d.auto_mode_unchecked === "no_check_in_session" || d.auto_mode_unchecked === "no_verdict" ||
+                d.auto_mode_unchecked === "nobody_to_ask");
+            const turnEnd = denied ? "permission_denied" : turnEndReason(m, prior);
+            transcript.finish({ awaitNotifications: true });
+            if (m.subtype !== "success" || (m.is_error && !m.local_command && !denied)) {
+              rememberEnding(m.session_id, cwd, replyUuid ?? promptUuid, turnEnd);
+              send({ turnEnd, error: turnNotice(turnEnd, true) });
+              finished = true;
+              break;
+            }
             const display = !partial && output.firstResult(m);
             if (display && m.local_command) {
               for (const event of commandEvents(m.result, m.local_command, m.is_error)) send(event);
-            } else if (display && !m.is_error) {
+            } else if (display && (!m.is_error || denied) && !synthetic && turnEnd !== "error") {
               const unavailable = /^\/([^\s]+) isn't available in this environment/.exec(m.result);
-              if (unavailable)
+              if (unavailable) {
+                commandOutput = true;
                 send({
                   delta: m.result,
                   commandOutput: true,
                   commandName: unavailable[1],
                   commandError: true,
                 });
-              else send({ delta: m.result });
+              } else send({ delta: m.result });
             }
-            if (m.is_error && !m.local_command) throw Error();
             // Some CLI builds fill in usage only as the turn is persisted.
             // SDK limit counts from the start, not the tail of the transcript.
             if (!usage) {
@@ -387,22 +442,31 @@ export async function POST(req: Request) {
             if (snapshot?.totalTokens && snapshot.rawMaxTokens)
               usage = { used: snapshot.totalTokens, total: snapshot.rawMaxTokens, model: snapshot.model };
             rememberWindow(m.session_id, model, usage?.total);
-            send({ id: m.session_id, usage, done: true });
+            const end = m.local_command || commandOutput ? undefined : turnEnd;
+            rememberEnding(m.session_id, cwd, replyUuid ?? promptUuid, end);
+            send({ id: m.session_id, usage, done: true, turnEnd: end });
             finished = true;
           }
         }
         if (!finished) throw Error();
+        transcript.finish();
       } catch {
-        if (!abortController.signal.aborted)
-          send({ error: "Claude Code 请求失败，请检查认证、模型和网络。" });
+        if (!finished && !abortController.signal.aborted) {
+          reply.flush();
+          const turnEnd = turnEndReason({ is_error: true }, transcript.lastEnd);
+          rememberEnding(current, cwd, replyUuid ?? promptUuid, turnEnd);
+          send({ turnEnd, error: turnNotice(turnEnd, true) });
+        }
       } finally {
+        if (abortController.signal.aborted)
+          rememberEnding(current, cwd, replyUuid ?? promptUuid, "stopped");
         permissions.close();
         active.delete(current);
         active.delete(sessionId);
       }
     };
     if (managed) {
-      const base = new Transcript();
+      const base = historyTranscript(sessionId, cwd);
       try {
         if (id) {
           const history = await commandHistory(id, cwd);

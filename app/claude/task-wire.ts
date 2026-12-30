@@ -1,15 +1,23 @@
-import type { TaskSnapshot, TaskUpdate } from "./task-types";
+import type { TaskEvent, TaskSnapshot, TaskUpdate } from "./task-types";
 import type { Message } from "./types";
 
 type Patch = { runId: string; changes: [number, Message][]; append?: [number, string] };
 type Wire = TaskUpdate & { patch?: Patch };
+
+function onlyTextGrew(old: Message, next: Message) {
+  if (old.tool || next.tool || next.text.length <= old.text.length || !next.text.startsWith(old.text)) return false;
+  const fields = Object.keys(old) as (keyof Message)[];
+  return fields.length === Object.keys(next).length &&
+    fields.every((key) => key === "text" || (Object.hasOwn(next, key) && next[key] === old[key]));
+}
+
 // Per connection. A reconnect always starts with a complete snapshot.
 export function taskEncoder() {
   let run: string | undefined,
     previous: Message[] = [];
   return (update: TaskUpdate): Wire => {
     const live = update.live;
-    if (!live || run !== live.runId) {
+    if (!live || run !== live.runId || live.turn.length < previous.length) {
       run = live?.runId;
       previous = live?.turn.slice() ?? [];
       return update;
@@ -18,7 +26,7 @@ export function taskEncoder() {
     live.turn.forEach((message, index) => {
       const old = previous[index];
       if (old === message) return;
-      if (old && !old.tool && !message.tool && message.text.startsWith(old.text))
+      if (old && !patch.append && onlyTextGrew(old, message))
         patch.append = [index, message.text.slice(old.text.length)];
       else patch.changes.push([index, message]);
     });
@@ -43,4 +51,23 @@ export function taskDecoder() {
     last = live;
     return { tasks, live };
   };
+}
+
+export async function receiveTaskEvents(res: Response, onEvent: (event: TaskEvent) => void) {
+  if (!res.body) throw Error("未收到回复");
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) throw Error("连接中断，请刷新会话查看已保存的消息");
+    const lines = (buffer + value).split("\n");
+    buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      const event = JSON.parse(line);
+      if (event.error && !event.turnEnd) throw Error(event.error);
+      onEvent(event);
+      if (event.done || event.error) return;
+    }
+  }
 }

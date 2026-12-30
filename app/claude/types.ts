@@ -33,10 +33,13 @@ export type ClaudeAttachment = {
   data: string;
 };
 
+export type TurnEnd = "completed" | "output_limit" | "context_limit" | "stopped" | "permission_denied" | "error" | "unknown";
+
 export type Message = {
   uuid?: string;
   role: string;
   text: string;
+  turnEnd?: TurnEnd;
   commandOutput?: true;
   commandName?: string;
   commandError?: true;

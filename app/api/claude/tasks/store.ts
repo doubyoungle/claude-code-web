@@ -115,6 +115,7 @@ export function publish(job: Job, event: TaskEvent) {
   if (event.mode || event.model)
     info.actual = { model: event.model, mode: event.mode, tools: event.tools, mcp: event.mcp };
   if (event.error) info.error = event.error;
+  if (event.turnEnd) live.turnEnd = info.turnEnd = event.turnEnd;
   if (event.approval !== undefined) {
     live.approval = event.approval;
     info.status = event.approval ? "approval" : "running";
@@ -126,7 +127,7 @@ export function publish(job: Job, event: TaskEvent) {
     live.turn[i < 0 ? live.turn.length : i] = { role: "assistant", text: "", tool };
   }
   appendDelta(live.turn, event);
-  notify(info.id, !!event.mode || old !== info.status);
+  notify(info.id, !!event.mode || !!event.turnEnd || old !== info.status);
 }
 export function stopJob(id: string, runId: string) {
   const job = currentJob(id);
@@ -142,7 +143,11 @@ export function stopJob(id: string, runId: string) {
 export function completeJob(job: Job) {
   const { info, controller } = job;
   if (currentJob(info.id) !== job) return;
-  info.status = controller.signal.aborted ? "stopped" : info.error ? "failed" : "completed";
+  if (controller.signal.aborted) {
+    info.turnEnd = "stopped";
+    delete info.error;
+  }
+  info.status = info.turnEnd === "stopped" ? "stopped" : info.error || info.turnEnd === "error" ? "failed" : "completed";
   info.ended = Date.now();
   store.jobs.delete(info.id);
   // Drop transcript, credentials, attachments and permission state at completion.
