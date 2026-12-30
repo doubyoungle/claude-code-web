@@ -5,13 +5,19 @@ import { renderToStaticMarkup } from "react-dom/server";
 import ReactMarkdown from "react-markdown";
 import { createJiti } from "jiti";
 
-const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() }, fsCache: false, jsx: { runtime: "automatic" } });
-const { resolveLocalFileHref, resolveLocalFilePath } = await jiti.import("../../lib/file-links.ts");
+// Resolve the provider exactly as its consumers do. A manual alias mixed
+// with relative imports can create two React contexts on Windows.
+const jiti = createJiti(import.meta.url, {
+  tsconfigPaths: true,
+  fsCache: false,
+  jsx: { runtime: "automatic" },
+});
+const { resolveLocalFileHref, resolveLocalFilePath } = await jiti.import("@/lib/file-links");
 const { markdownPreviewRemarkPlugins, markdownPreviewRehypePlugins, markdownUrlTransform } =
-  await jiti.import("../../lib/markdown.ts");
+  await jiti.import("@/lib/markdown");
 const { MarkdownHomeContext, MarkdownFileLink, MarkdownImage } = await jiti.import("../../components/MarkdownFiles.tsx");
 const { MarkdownBody } = await jiti.import("../../components/MarkdownBody.tsx");
-const { I18nProvider } = await jiti.import("../../hooks/useI18n.tsx");
+const { I18nProvider } = await jiti.import("@/hooks/useI18n");
 
 test("home expansion needs an explicit absolute home, never a match inside the cwd", () => {
   for (const cwd of ["/Users/other/repo", "/home/me/repo", "/srv/app", "C:\\Users\\other", undefined]) {
