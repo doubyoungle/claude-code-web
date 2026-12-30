@@ -177,7 +177,7 @@ export function DirectoryPicker({ onCancel, onSelect, initialPath, busy = false,
       setDrives(data.drives ?? null);
       return nextPath;
     } catch (cause) {
-      if (browse === browseRef.current) setLoadError(errorMessage(cause));
+      if (browse === browseRef.current && edit === editRef.current) setLoadError(errorMessage(cause));
       return null;
     } finally {
       if (browse === browseRef.current) setLoading(false);
@@ -248,9 +248,10 @@ export function DirectoryPicker({ onCancel, onSelect, initialPath, busy = false,
   const canNavigateUp = Boolean(parentDirectory) || isWindowsDriveRoot(currentPath);
 
   const handleSelect = async () => {
+    const edit = editRef.current;
     const path = hasUncommittedPath ? await navigateTo(typedPath) : currentPath;
-    // Cancelled while it browsed: nothing is selected.
-    if (path && mountedRef.current) onSelect(path);
+    // Editing back to the same text still cancels the earlier selection.
+    if (path && mountedRef.current && edit === editRef.current) onSelect(path);
   };
 
   // Android's Back closes what is on top, before the drawer under it.
@@ -445,6 +446,14 @@ export function DirectoryPicker({ onCancel, onSelect, initialPath, busy = false,
           </button>
         </form>
 
+        {(loadError || error) && (
+          <div role="alert" style={{
+            flexShrink: 0, padding: "10px 18px 0", color: "var(--danger)", fontSize: 11,
+            overflowWrap: "anywhere", maxHeight: "20vh", overflowY: "auto",
+          }}>
+            {loadError ?? error}
+          </div>
+        )}
         <div
           className="directory-picker-list"
           style={{ flex: 1, minHeight: 0, overflow: "auto", padding: "8px 10px" }}
@@ -525,9 +534,6 @@ export function DirectoryPicker({ onCancel, onSelect, initialPath, busy = false,
             <div style={{ padding: 8, color: "var(--text-dim)", fontSize: 11 }}>
               {t("directoryPicker.noSubdirectories")}
             </div>
-          )}
-          {(loadError || error) && (
-            <div style={{ padding: "8px", color: "var(--danger)", fontSize: 11 }}>{loadError ?? error}</div>
           )}
         </div>
 

@@ -9,3 +9,22 @@ export function launchBrowser() {
 export function fixturePath(...parts) {
   return join(tmpdir(), ...parts);
 }
+
+// A closed response makes the client re-sync its history on a timer. Keep the
+// stream open until the page unsubscribes, just like a quiet local Claude CLI.
+export function installTaskWatch(page) {
+  return page.addInitScript(() => {
+    const original = window.fetch;
+    window.fetch = async (input, options = {}) => {
+      const url = new URL(input instanceof Request ? input.url : input, location.href);
+      if (url.pathname !== "/api/claude/watch") return original(input, options);
+      return new Response(new ReadableStream({
+        start(controller) {
+          window.sendTaskEvent = (event) => controller.enqueue(new TextEncoder().encode(JSON.stringify(event) + "\n"));
+          window.sendTaskEvent({ ready: true, tasks: [] });
+          options.signal?.addEventListener("abort", () => controller.close());
+        },
+      }));
+    };
+  });
+}
