@@ -1,5 +1,6 @@
 import { validMode } from "@/app/claude/permission-mode";
 import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
+import { redactClaudeSettings, SECRET_MASK } from "@/lib/claude-settings";
 import { readSettingsJson, authStrategy } from "../../../lib/claude-env.mjs";
 import { effortLevels } from "../../../app/claude/permission-mode";
 
@@ -11,6 +12,10 @@ export function isModel(value: unknown): value is string {
   return (
     typeof value === "string" && value.length <= 200 && /^[a-zA-Z0-9][a-zA-Z0-9._:/@+[\]-]*$/.test(value)
   );
+}
+// Match the runtime catalog's redaction without changing CLI model validation.
+function visibleModel(value: unknown): value is string {
+  return isModel(value) && redactClaudeSettings({ model: value }).settings.model !== SECRET_MASK;
 }
 export function modelSettings() {
   // Only return whitelisted model fields, never serialize settings.env.
@@ -36,12 +41,12 @@ export function modelSettings() {
   ];
   return {
     auth: authStrategy(),
-    models: [...new Set(models.filter(isModel))],
+    models: [...new Set(models.filter(visibleModel))],
     defaultPermission:
       validMode(settings.permissions?.defaultMode) && settings.permissions.defaultMode !== "bypassPermissions"
         ? "inherit"
         : "strict",
-    defaultModel: isModel(model) ? model : "",
+    defaultModel: visibleModel(model) ? model : "",
     defaultEffort: isEffort(effort) ? effort : "",
   };
 }

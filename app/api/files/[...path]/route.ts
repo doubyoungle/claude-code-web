@@ -23,6 +23,7 @@ import { getFileTreeHiddenReasons } from "@/lib/file-tree-visibility";
 import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
 import {
   inspectUploadTargets,
+  ReadOnlyFileError,
   parseUploadConflictStrategy,
   prepareUploadDestination,
   writeUpload,
@@ -176,7 +177,7 @@ async function writeTextFile(request: NextRequest, segments: string[]): Promise<
     );
     return NextResponse.json(result);
   } catch (error) {
-    if (error instanceof FileManageError || error instanceof TextEditError) {
+    if (error instanceof FileManageError || error instanceof TextEditError || error instanceof ReadOnlyFileError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }
     return NextResponse.json(
@@ -221,7 +222,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         return NextResponse.json({ error: validationError }, { status: 400 });
       }
       checkDirectory();
-      return NextResponse.json(inspectUploadTargets(directory, uploadPaths));
+      const { conflicts, nonReplaceable } = inspectUploadTargets(directory, uploadPaths);
+      return NextResponse.json({ conflicts, nonReplaceable });
     }
 
     if (type !== "upload") {
@@ -323,7 +325,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
             throw Object.assign(new Error("Already exists"), { code: "EEXIST" });
           }
         }
-        await writeUpload(destination, bytes, conflictSet.has(uploadPath), () => {
+        await writeUpload(destination, bytes, inspection.versions.get(uploadPath), () => {
           warnings.push(uploadPath);
         });
         const key = fileKey(destination);

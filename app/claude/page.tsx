@@ -1137,7 +1137,7 @@ function Workspace() {
             key={message.uuid}
             id={id}
             cwd={cwd}
-            busy={busy}
+            busy={busy || cliBusy}
             messages={messages}
             index={index}
             trusted={trusted}
@@ -1174,6 +1174,7 @@ function Workspace() {
     id,
     cwd,
     busy,
+    cliBusy,
     trusted,
     model,
     effort,
@@ -1498,7 +1499,7 @@ function Workspace() {
                       pinned={pinned.has(item.sessionId)}
                       archived={archived.has(item.sessionId)}
                       onState={changeUiState}
-                      busy={navigating || (item.sessionId === id && !!readOnlyReason) || tasks.some((t) => t.id === item.sessionId && !t.ended)}
+                      busy={navigating || (item.sessionId === id && (!!readOnlyReason || cliBusy)) || tasks.some((t) => t.id === item.sessionId && !t.ended)}
                       onChange={async (action, key) => {
                         if (action === "delete") {
                           drafts.current.delete(key);

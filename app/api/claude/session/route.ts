@@ -12,6 +12,7 @@ import {
   type SessionMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { allowed } from "../access";
+import { cliBusy } from "../cli-busy";
 import { registry } from "../permissions";
 import { currentJob, dismiss } from "../tasks/store";
 import { sessionIdPattern } from "../watch/observer";
@@ -138,6 +139,8 @@ export async function POST(request: Request) {
     }
     const options = { dir: location.cwd };
     if (action === "export") return await exportSession(info, format);
+    // The Web reservation does not cover a separate CLI writing the same transcript.
+    if (await cliBusy(id)) return failure("CLI 正在处理此会话，请稍后重试", 409);
     if (action === "fork") {
       let upToMessageId: string | undefined;
       if (messageId) {
@@ -148,6 +151,7 @@ export async function POST(request: Request) {
         // No earlier context exists for a replacement of the very first turn.
         if (before && index === 0) return Response.json({ id: null });
         upToMessageId = history[before ? index - 1 : index].uuid;
+        if (await cliBusy(id)) return failure("CLI 正在处理此会话，请稍后重试", 409);
       }
       const result = await forkSession(id, { ...options, title: title?.trim(), upToMessageId });
       return Response.json({ id: result.sessionId });
@@ -157,7 +161,10 @@ export async function POST(request: Request) {
       await deleteSession(id, options);
       await searchIndex().remove(id);
       dismiss(id);
-      await removeClaudeUiState(id);
+      // Deletion has already succeeded. A stale pin must not invite a retry.
+      await removeClaudeUiState(id).catch(() => {
+        console.warn("会话已删除，但未能清理本机侧栏状态");
+      });
     }
     return Response.json({ id });
   } catch {

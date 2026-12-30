@@ -122,6 +122,19 @@ test("isolated native checkpoint rewind", async (t) => {
   assert.deepEqual(listing.timeline, [{ uuid: user.uuid, title: "Hello", tracked: 1, timestamp: time }]);
   const file = join(cwd, "demo.txt");
   assert.equal(await readFile(file, "utf8"), "new");
+  const sessions = join(vars.CLAUDE_CONFIG_DIR, "sessions");
+  await mkdir(sessions, { recursive: true });
+  const marker = join(sessions, process.pid + ".json");
+  await writeFile(marker, JSON.stringify({ sessionId: id, pid: process.pid, status: "busy" }));
+  assert.equal((await request("timeline")).status, 200);
+  for (const action of ["preview", "restore"]) {
+    const response = await request(action, preview.fingerprint);
+    assert.equal(response.status, 409, action);
+    assert.match((await response.json()).error, /CLI/);
+    assert.equal(globalThis.claudeWebRegistry.active.has(id), false);
+    assert.equal(await readFile(file, "utf8"), "new");
+  }
+  await rm(marker);
   await writeFile(file, "changed");
   assert.equal((await request("restore", preview.fingerprint)).status, 409);
   assert.equal(await readFile(file, "utf8"), "changed");

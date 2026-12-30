@@ -61,7 +61,7 @@ try {
             fixture.release = () => resolve(Response.json({ messages: [{ role: "user", text: "STALE_HISTORY" }] }));
           });
         }
-        return Response.json({ messages: [{ role: "user", text: "history-" + fixture.reads }] });
+        return Response.json({ messages: [{ role: "user", uuid: "33333333-3333-4333-8333-333333333333", text: "history-" + fixture.reads }] });
       }
       return Response.json({
         version: "fixture", defaultCwd: cwd, sessions, models: ["sonnet"], defaultModel: "sonnet", tasks: [],
@@ -80,12 +80,21 @@ try {
   await input.fill("CLI draft");
   await page.evaluate(() => window.fixture.send({ cliBusy: true }));
   await page.locator('button[aria-label="发送"]:disabled').waitFor();
+  const fork = page.locator('button[data-action="fork"]').first();
+  assert(await fork.isDisabled());
+  await page.locator('button[title="Beta"]').click({ button: "right" });
+  for (const name of ["重命名", "删除会话", "创建分支"]) {
+    assert(await page.getByRole("menuitem", { name: new RegExp(name) }).isDisabled(), name);
+  }
+  assert(await page.getByRole("menuitem", { name: "导出 JSON" }).isEnabled());
+  await page.keyboard.press("Escape");
   await input.press("Enter");
   assert.equal(await input.inputValue(), "CLI draft");
   assert.equal(await page.evaluate(() => window.fixture.key), undefined);
   await page.evaluate(() => window.fixture.send({ cliBusy: false }));
   await page.locator('button[aria-label="发送"]:enabled').waitFor();
-  console.log("External CLI blocks submission, preserves drafts and restores Send after exit");
+  assert(await fork.isEnabled());
+  console.log("External CLI blocks changes, permits export, preserves drafts and restores controls after exit");
   await page.evaluate(() => {
     window.fixture.delayRead = true;
     window.fixture.send({ list: true, history: true });

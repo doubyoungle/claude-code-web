@@ -10,6 +10,7 @@ const UPLOAD_CONFLICT_STRATEGY_SET = new Set<string>(UPLOAD_CONFLICT_STRATEGIES)
 export interface UploadTargetInspection {
   conflicts: string[];
   nonReplaceable: string[];
+  versions: Map<string, string>;
 }
 
 export function parseUploadConflictStrategy(value: string | null): UploadConflictStrategy | null {
@@ -124,10 +125,15 @@ export function existingEntryPath(directory: string, name: string): string {
   }
 }
 
-function assertWritableOnWindows(stat: fs.Stats | fs.BigIntStats): void {
-  if (process.platform === "win32" && stat.isFile() && (Number(stat.mode) & 0o222) === 0) {
-    throw new Error("File is read-only");
-  }
+export class ReadOnlyFileError extends Error {
+  readonly status = 403;
+}
+
+// Renaming a staged file can replace a read-only file in a writable directory.
+// Check both an explicit read-only mode and the current user's POSIX access.
+export function assertWritableFile(destination: string, stat: fs.Stats | fs.BigIntStats): void {
+  if ((Number(stat.mode) & 0o222) === 0) throw new ReadOnlyFileError("File is read-only");
+  if (process.platform !== "win32") fs.accessSync(destination, fs.constants.W_OK);
 }
 
 /**
@@ -147,20 +153,26 @@ function existingDestination(directory: string, uploadPath: string): string | nu
   return path.join(current, segments[segments.length - 1]);
 }
 
+function uploadVersion(stat: fs.BigIntStats): string {
+  return [stat.dev, stat.ino, stat.ctimeNs, stat.mtimeNs, stat.size].join(":");
+}
+
 export function inspectUploadTargets(directory: string, uploadPaths: string[]): UploadTargetInspection {
   const conflicts: string[] = [];
   const nonReplaceable: string[] = [];
+  const versions = new Map<string, string>();
 
   for (const uploadPath of uploadPaths) {
     const destination = existingDestination(directory, uploadPath);
-    const stat = destination ? lstatOrNull(destination) : null;
+    const stat = destination && fs.lstatSync(destination, { bigint: true, throwIfNoEntry: false });
     if (!stat) continue;
 
     conflicts.push(uploadPath);
     if (!stat.isFile() || stat.isSymbolicLink()) nonReplaceable.push(uploadPath);
+    else versions.set(uploadPath, uploadVersion(stat));
   }
 
-  return { conflicts, nonReplaceable };
+  return { conflicts, nonReplaceable, versions };
 }
 
 /**
@@ -193,10 +205,11 @@ export function prepareUploadDestination(directory: string, uploadPath: string):
   return existingEntryPath(current, segments[segments.length - 1]);
 }
 
-function replaceableMode(stat: fs.Stats | fs.BigIntStats): number {
+function replaceableMode(destination: string, stat: fs.Stats | fs.BigIntStats): number {
   if (!stat.isFile() || stat.isSymbolicLink()) {
     throw new Error("Cannot replace a directory or symbolic link");
   }
+  assertWritableFile(destination, stat);
   return Number(stat.mode) & 0o777;
 }
 
@@ -227,15 +240,22 @@ export function pinDirectory(directory: string) {
 export async function writeUpload(
   destination: string,
   bytes: Buffer,
-  overwrite: boolean,
+  expectedVersion: string | undefined,
   onCleanupWarning?: () => void,
 ) {
+  const overwrite = expectedVersion !== undefined;
   if (overwrite) destination = existingEntryPath(path.dirname(destination), path.basename(destination));
   const parent = pinDirectory(path.dirname(destination));
   parent();
-  const initial = overwrite ? fs.lstatSync(destination, { bigint: true }) : null;
-  const mode = initial ? replaceableMode(initial) : undefined;
-  if (initial) assertWritableOnWindows(initial);
+  // The batch may have yielded while reading bytes or uploading earlier files.
+  // Compare to the batch inspection both before staging and before replacement.
+  const checkedMode = () => {
+    const current = fs.lstatSync(destination, { bigint: true });
+    const mode = replaceableMode(destination, current);
+    if (uploadVersion(current) !== expectedVersion) throw Error("Upload destination changed");
+    return mode;
+  };
+  const mode = overwrite ? checkedMode() : undefined;
   const stage = overwrite ? fs.mkdtempSync(stagingDirectoryPrefix(destination)) : null;
   let checkStage: (() => void) | undefined;
   const target = stage ? path.join(stage, "upload") : destination;
@@ -264,16 +284,8 @@ export async function writeUpload(
       fs.closeSync(fd);
     }
     verify();
-    if (stage && initial) {
-      const current = fs.lstatSync(destination, { bigint: true });
-      replaceableMode(current);
-      if (
-        current.dev !== initial.dev ||
-        current.ino !== initial.ino ||
-        current.ctimeNs !== initial.ctimeNs ||
-        current.size !== initial.size
-      )
-        throw Error("Upload destination changed");
+    if (stage) {
+      checkedMode();
       fs.renameSync(target, destination);
     }
     committed = true;
@@ -307,15 +319,13 @@ export async function writeUpload(
  */
 export function replaceFileContentsSync(destination: string, bytes: Buffer, beforeRename?: () => void): void {
   destination = existingEntryPath(path.dirname(destination), path.basename(destination));
-  const initial = fs.lstatSync(destination);
-  const mode = replaceableMode(initial);
-  assertWritableOnWindows(initial);
+  const mode = replaceableMode(destination, fs.lstatSync(destination));
   const stagingDirectory = fs.mkdtempSync(stagingDirectoryPrefix(destination));
   const stagingFile = path.join(stagingDirectory, "upload");
   try {
     fs.writeFileSync(stagingFile, bytes, { flag: "wx", mode });
     fs.chmodSync(stagingFile, mode);
-    replaceableMode(fs.lstatSync(destination));
+    replaceableMode(destination, fs.lstatSync(destination));
     beforeRename?.();
     fs.renameSync(stagingFile, destination);
   } finally {

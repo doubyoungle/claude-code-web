@@ -25,6 +25,8 @@ export function createPermissions(
   const grants = new Map<string, ClaudeTool>();
   const queue = new Map<string, () => void>();
   const lifetime = new AbortController();
+  // A stop may arrive after the user responds but before the SDK receives the grant.
+  const stopped = (sdkSignal: AbortSignal) => signal.aborted || sdkSignal.aborted || lifetime.signal.aborted;
   function ask(tool: ClaudeTool, sdkSignal: AbortSignal): Promise<Decision> {
     const stop = AbortSignal.any([signal, sdkSignal, lifetime.signal]);
     if (stop.aborted) return Promise.resolve({ allow: false });
@@ -91,7 +93,7 @@ export function createPermissions(
       status: "running",
     };
     const decision = await ask(tool, options.signal);
-    if (!decision.allow)
+    if (!decision.allow || stopped(options.signal))
       return {
         hookSpecificOutput: {
           hookEventName: "PreToolUse",
@@ -107,11 +109,13 @@ export function createPermissions(
     const id = options.toolUseID;
     const prior = grants.get(id);
     grants.delete(id);
-    if (prior?.name === name && isDeepStrictEqual(prior.input, input)) return { behavior: "allow" };
+    if (prior?.name === name && !stopped(options.signal) && isDeepStrictEqual(prior.input, input))
+      return { behavior: "allow" };
     if (mode === "dontAsk" && name !== "AskUserQuestion")
       return { behavior: "deny", message: "Permission not pre-approved" };
     const decision = await ask({ id, name, input, status: "running" }, options.signal);
-    if (!decision.allow) return { behavior: "deny", message: "Web approval denied or expired" };
+    if (!decision.allow || stopped(options.signal))
+      return { behavior: "deny", message: "Web approval denied or expired" };
     if (name === "AskUserQuestion")
       return {
         behavior: "allow",

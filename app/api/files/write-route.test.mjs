@@ -167,7 +167,6 @@ test(
 
 test(
   "saving a read-only file reports a clean refusal without the server path",
-  { skip: process.platform !== "win32" },
   async () => {
     const root = fixture();
     const file = path.join(root, "config.yaml");
@@ -175,7 +174,7 @@ test(
     try {
       const data = await read(file);
       assert.equal(data.edit.editable, false);
-      const saved = await write(path.join(root, "CONFIG.YAML"), {
+      const saved = await write(process.platform === "win32" ? path.join(root, "CONFIG.YAML") : file, {
         text: "a: 1\n",
         base: sha256("a: 1\r\nb: 2\r\n"),
       });
@@ -188,6 +187,45 @@ test(
     }
   },
 );
+
+test("a denied write check blocks editing even with write mode bits", {
+  skip: process.platform === "win32",
+}, async (t) => {
+  const root = fixture();
+  const file = path.join(root, "config.yaml");
+  const { edit } = await read(file);
+  const access = fs.accessSync;
+  t.mock.method(fs, "accessSync", (target, mode) => {
+    if (target === file && mode === fs.constants.W_OK) {
+      throw Object.assign(new Error("denied " + file), { code: "EACCES", path: file });
+    }
+    return access(target, mode);
+  });
+  assert.deepEqual((await read(file)).edit, { editable: false, reason: "access" });
+  const saved = await write(file, { text: "changed", base: edit.sha256 });
+  assert.equal(saved.status, 403);
+  assert.equal(JSON.stringify(saved.data).includes(root), false);
+  assert.equal(fs.readFileSync(file, "utf8"), "a: 1\r\nb: 2\r\n");
+});
+
+test("a file made read-only during save keeps its contents", async (t) => {
+  const root = fixture();
+  const file = path.join(root, "config.yaml");
+  const { edit } = await read(file);
+  const stage = fs.writeFileSync;
+  t.mock.method(fs, "writeFileSync", (target, ...args) => {
+    stage(target, ...args);
+    if (path.basename(target) === "upload") fs.chmodSync(file, 0o444);
+  });
+  try {
+    const saved = await write(file, { text: "changed", base: edit.sha256 });
+    assert.equal(saved.status, 403);
+    assert.equal(fs.readFileSync(file, "utf8"), "a: 1\r\nb: 2\r\n");
+    assert.deepEqual(fs.readdirSync(root), ["config.yaml"]);
+  } finally {
+    fs.chmodSync(file, 0o666);
+  }
+});
 
 test("a save rename permission error hides the server path", async (t) => {
   const root = fixture();

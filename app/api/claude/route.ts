@@ -184,6 +184,7 @@ export async function POST(req: Request) {
       cwd = session.cwd;
     }
     if (cancelled()) return cancellation();
+    let approvalMode = mode;
     if (mode === "inherit" && !plan) {
       const resolved = await resolveSettings({ cwd, settingSources: ["user", "project", "local"] });
       if (cancelled()) return cancellation();
@@ -194,6 +195,9 @@ export async function POST(req: Request) {
       )
         mode = "default";
       if (filtered === "plan") plan = true;
+      // The Web hook runs before the CLI's checks. Honor dontAsk there while
+      // letting the CLI continue to resolve the inherited mode on its own.
+      approvalMode = mode === "inherit" && filtered === "dontAsk" ? "dontAsk" : mode;
     }
     const toolSet = resolveTools(toolPreset, trusted === true, plan);
     if (!toolSet) return failure("无效工具预设");
@@ -224,7 +228,7 @@ export async function POST(req: Request) {
     const execute = async (send: (event: TaskEvent) => void) => {
       const output = turnOutput(commandPrompt);
       const transcript = new Transcript((tool) => send({ tool }));
-      const permissions = createPermissions(cwd, abortController.signal, send, transcript.update, mode);
+      const permissions = createPermissions(cwd, abortController.signal, send, transcript.update, approvalMode);
       let usage: ReturnType<typeof messageUsage>;
       let current = sessionId,
         partial = false,

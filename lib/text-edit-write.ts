@@ -20,7 +20,7 @@ export function withFileMutationQueue<T>(filePath: string, operation: () => T | 
 
 import fs from "fs";
 import { FileManageError, resolveManagedEntry } from "./file-manage";
-import { replaceFileContentsSync } from "./file-upload";
+import { assertWritableFile, replaceFileContentsSync } from "./file-upload";
 import { encodeEditedText, MAX_TEXT_EDIT_REQUEST_BYTES, sha256Hex, TextEditError } from "./text-edit";
 
 const SHA256_HEX = /^[0-9a-f]{64}$/;
@@ -38,9 +38,7 @@ export class TextEditConflictError extends TextEditError {
 function editableEntry(target: string, allowedRoots: Set<string>): { path: string; size: number } {
   const entry = resolveManagedEntry(target, allowedRoots);
   if (!entry.stat.isFile()) throw new FileManageError(400, "Not a file");
-  if (process.platform === "win32" && (Number(entry.stat.mode) & 0o222) === 0) {
-    throw new FileManageError(403, "File is read-only");
-  }
+  assertWritableFile(entry.path, entry.stat);
   return { path: entry.path, size: entry.stat.size };
 }
 

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, realpath, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, realpath, writeFile, readFile, chmod, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
@@ -8,7 +8,7 @@ import { createJiti } from "jiti";
 
 test("isolated Claude session lifecycle", async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "claude-session-actions-")));
-  const vars = { HOME: root, CLAUDE_CONFIG_DIR: join(root, ".claude") };
+  const vars = { HOME: root, USERPROFILE: root, CLAUDE_CONFIG_DIR: join(root, ".claude") };
   const old = { ...process.env };
   Object.assign(process.env, vars);
   t.after(async () => {
@@ -71,6 +71,22 @@ test("isolated Claude session lifecycle", async (t) => {
   const md = await request("export", { format: "markdown" });
   assert.match(await md.text(), /hello world/);
   globalThis.claudeWebRegistry.active.delete(id);
+  const sessions = join(vars.CLAUDE_CONFIG_DIR, "sessions");
+  await mkdir(sessions, { recursive: true });
+  const marker = join(sessions, process.pid + ".json");
+  const record = { sessionId: id, pid: process.pid, status: "busy" };
+  await writeFile(marker, JSON.stringify(record));
+  const file = join(dir, id + ".jsonl");
+  const original = await readFile(file);
+  for (const action of ["rename", "fork", "delete"]) {
+    const response = await request(action, { title: "busy", confirmId: id });
+    assert.equal(response.status, 409, action);
+    assert.match((await response.json()).error, /CLI/);
+    assert.equal(globalThis.claudeWebRegistry.active.has(id), false);
+    assert.deepEqual(await readFile(file), original);
+  }
+  assert.equal((await request("export", { format: "json" })).status, 200);
+  await writeFile(marker, JSON.stringify({ ...record, status: "idle" }));
   assert.deepEqual(await (await request("rename", { title: "新标题" })).json(), { id });
   const json = async (sessionId) => (await request("export", { id: sessionId, format: "json" })).json();
   const parent = await json(id);
@@ -91,7 +107,20 @@ test("isolated Claude session lifecycle", async (t) => {
   assert.equal((await request("delete", { id: fork.id, confirmId: fork.id })).status, 409);
   completeJob(job);
   assert.ok(taskList().some((task) => task.id === fork.id));
-  assert.equal((await request("delete", { id: fork.id, confirmId: fork.id })).status, 200);
+  await writeFile(marker, JSON.stringify(record)); // A busy parent must not block its idle fork.
+  // Even if the sidebar metadata cannot be written, a completed deletion must report success.
+  const meta = join(root, ".claude-web");
+  const readOnly = process.platform !== "win32" && process.getuid() !== 0;
+  if (readOnly) {
+    await mkdir(meta, { recursive: true });
+    await writeFile(join(meta, "ui-state.json"), JSON.stringify({ pinned: [fork.id] }));
+    await chmod(meta, 0o500);
+  }
+  try {
+    assert.equal((await request("delete", { id: fork.id, confirmId: fork.id })).status, 200);
+  } finally {
+    if (readOnly) await chmod(meta, 0o700);
+  }
   assert.ok(!taskList().some((task) => task.id === fork.id));
   assert.equal((await request("export", { id: fork.id, format: "json" })).status, 404);
   assert.deepEqual(await json(id), parent);

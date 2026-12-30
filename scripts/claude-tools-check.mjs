@@ -8,7 +8,7 @@ const headers = { "x-claude-web": "1", "content-type": "application/json" };
 const decide = (requestId, allow) =>
   fetch(url + "/approval", { method: "POST", headers, body: JSON.stringify({ requestId, allow }) });
 const cwd = realpathSync(mkdtempSync(join(tmpdir(), "claude-tools-")));
-console.log("Temporary project", cwd);
+console.log("Isolated tool approval project ready");
 for (const mode of process.argv.slice(2)) {
   const controller = new AbortController();
   const file = join(cwd, mode + ".txt");
@@ -24,7 +24,7 @@ for (const mode of process.argv.slice(2)) {
   const response = await fetch(url, {
     method: "POST",
     headers,
-    body: JSON.stringify({ cwd, trusted: true, prompt }),
+    body: JSON.stringify({ cwd, trusted: true, toolPreset: edit ? ["Read", "Edit"] : ["Write"], prompt }),
     signal: AbortSignal.any([controller.signal, AbortSignal.timeout(120000)]),
   });
   assert.equal(response.status, 200);

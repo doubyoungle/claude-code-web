@@ -61,6 +61,32 @@ test("disconnect cancels all outstanding approvals", async () => {
     assert.equal(item.hookSpecificOutput.permissionDecision, "deny");
   assert.equal(registry.pending.size, 0);
 });
+test("stopping a turn invalidates approved preflight grants before the SDK reuses them", async () => {
+  for (const stop of ["turn", "sdk", "close"]) {
+    const { gate, ctrl, preflight, decide, command } = setup();
+    const sdk = new AbortController();
+    const pending = preflight("old");
+    decide(true);
+    assert.deepEqual(await pending, {});
+    if (stop === "turn") ctrl.abort();
+    if (stop === "sdk") sdk.abort();
+    if (stop === "close") gate.close();
+    const result = await gate.canUseTool("Bash", command, { toolUseID: "old", signal: sdk.signal });
+    assert.equal(result.behavior, "deny", stop);
+    gate.close();
+  }
+});
+test("stopping immediately after approval also cancels the queued async continuation", async () => {
+  const { gate, preflight, decide, opts, command } = setup();
+  const hook = preflight("hook");
+  decide(true);
+  const request = gate.canUseTool("Bash", command, opts("request"));
+  decide(true);
+  gate.close();
+  assert.equal((await hook).hookSpecificOutput?.permissionDecision, "deny");
+  assert.equal((await request).behavior, "deny");
+  assert.equal(registry.pending.size, 0);
+});
 test("timeout rejects instead of authorizing", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { preflight } = setup();

@@ -81,6 +81,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
   Object.assign(process.env, profile, { CLAUDE_WEB_AUTH: "native", CLAUDE_WEB_CLI: cli });
   const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() } });
   const { POST } = await jiti.import("../app/api/claude/route.ts");
+  const { POST: sessionAction } = await jiti.import("../app/api/claude/session/route.ts");
   const { GET } = await jiti.import("../app/api/claude/watch/route.ts");
   const headers = { host: "127.0.0.1:30142", "x-claude-web": "1" };
   const url = "http://127.0.0.1:30142/api/claude";
@@ -119,6 +120,14 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
   console.log(JSON.stringify({ stage: "startup", status: "busy", elapsedMs: Math.round(performance.now() - started) }));
   await writeFile(file(other), (await readFile(file(id), "utf8")).replaceAll(id, other));
   await submit(id, 409);
+  for (const action of ["rename", "fork", "delete"]) {
+    const response = await sessionAction(new Request(url + "/session", {
+      method: "POST", headers, body: JSON.stringify({ id, cwd, action, title: "blocked", confirmId: id }),
+    }));
+    assert.equal(response.status, 409, action);
+    assert.match((await response.json()).error, /CLI/);
+  }
+  console.log("Active CLI blocked concurrent rename, fork and deletion");
   await submit(other, 200);
   const response = GET(new Request(url + "/watch?id=" + id, { headers, signal: AbortSignal.timeout(8000) }));
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();

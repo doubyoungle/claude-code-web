@@ -96,6 +96,7 @@ export function query({ options }) {
   return {
     async rewindFiles(_uuid, phase) {
       if (phase?.dryRun) {
+        await state.onPreview?.();
         if (state.slowDryRunMs) {
           await new Promise((resolve, reject) => {
             const abort = () => reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
@@ -146,6 +147,19 @@ export function query({ options }) {
     );
   const preview = await (await request("preview")).json();
   assert.equal(typeof preview.fingerprint, "string");
+
+  // A CLI turn can start after the initial busy check, while the SDK prepares the preview.
+  const markers = join(vars.CLAUDE_CONFIG_DIR, "sessions");
+  await fs.mkdir(markers, { recursive: true });
+  const marker = join(markers, process.pid + ".json");
+  state.onPreview = () => fs.writeFile(marker, JSON.stringify({ pid: process.pid, sessionId: id, status: "busy" }));
+  const busy = await request("restore", preview.fingerprint);
+  assert.equal(busy.status, 409);
+  assert.match((await busy.json()).error, /CLI/);
+  assert.equal(state.restoreSignal, null);
+  assert.equal(registry.active.has(id), false);
+  state.onPreview = null;
+  await fs.rm(marker);
 
   // Keep real filesystem work out of the timeout budget. Only advance the
   // clock once the mock SDK has entered the confirmed restore phase.

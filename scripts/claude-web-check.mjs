@@ -40,7 +40,7 @@ assert(
       .join("")
       .includes(a),
 );
-console.log("Web created session", id, cwd);
+console.log("Web created isolated session and replied with the requested marker");
 const result = await run([
   "-p",
   "--output-format",
@@ -56,3 +56,14 @@ assert(result.session_id === id && result.result.includes(a));
 const history = await (await fetch(endpoint + "?" + new URLSearchParams({ cwd, id }), { headers, signal: AbortSignal.timeout(30000) })).json();
 assert(history.messages.some((m) => m.role === "user" && m.text.includes(b)));
 console.log("CLI recalled web marker and web read CLI message");
+const resumed = await fetch(endpoint, {
+  method: "POST",
+  signal: AbortSignal.timeout(90000),
+  headers,
+  body: JSON.stringify({ cwd, id, prompt: "Reply with only the remembered value of B. Do not use tools." }),
+});
+assert.equal(resumed.status, 200);
+const replies = (await resumed.text()).trim().split("\n").map((line) => JSON.parse(line));
+assert(replies.at(-1).done && replies.at(-1).id === id, "Web did not finish on the same session");
+assert(replies.map((event) => event.delta).join("").includes(b), "Web failed to recall CLI marker");
+console.log("Web resumed the same CLI session and recalled its marker");

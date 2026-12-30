@@ -8,6 +8,7 @@ import { isAbsolute, resolve } from "node:path";
 import { lstat } from "node:fs/promises";
 import { claudeEnvironment } from "@/lib/claude-env.mjs";
 import { allowed } from "../access";
+import { cliBusy } from "../cli-busy";
 import { registry } from "../permissions";
 import { sessionIdPattern } from "../watch/observer";
 import { snapshots, previewFiles } from "./history";
@@ -129,6 +130,8 @@ export async function POST(request: Request) {
         });
       return Response.json({ timeline }, { headers: { "Cache-Control": "no-store" } });
     }
+    if (await cliBusy(id)) return fail("CLI 正在处理此会话，请稍后重试", 409);
+    if (action !== "restore") request.signal.throwIfAborted();
     abortController = new AbortController();
     const closed = new Promise<void>((resolve) => {
       finish = resolve;
@@ -162,6 +165,8 @@ export async function POST(request: Request) {
     // Recheck after preview confirmation so files, links and backup state must
     // still match the exact snapshot the user reviewed.
     if (snapshot.fingerprint !== String(confirm)) return fail("文件或检查点已改变，请重新预览", 409);
+    // Another CLI may have started while the dry run was reading the backups.
+    if (await cliBusy(id)) return fail("CLI 正在处理此会话，请稍后重试", 409);
     armTimeout(checkpointTimeouts.restore);
     const result = await run.rewindFiles(uuid);
     if (!result.canRewind) return fail(result.error || "无法恢复，请检查文件状态", 409);

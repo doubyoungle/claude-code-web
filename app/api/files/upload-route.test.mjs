@@ -372,9 +372,34 @@ test("concurrent edits during an overwrite survive the upload", async (t) => {
   assert.deepEqual(fs.readdirSync(directory), ["important.txt"]);
 });
 
+test("an external edit to a later batch destination survives earlier uploads", async (t) => {
+  const { directory, destination } = fixture();
+  const later = path.join(directory, "later.txt");
+  fs.writeFileSync(later, "old");
+  const write = fs.writeFile;
+  let updated = false;
+  t.mock.method(fs, "writeFile", (fd, bytes, done) => write(fd, bytes, (error) => {
+    if (!updated) {
+      fs.writeFileSync(later, "new local version");
+      updated = true;
+    }
+    done(error);
+  }));
+  const response = await upload(directory, "overwrite", ["important.txt", "later.txt", "fresh.txt"]);
+  assert.equal(response.status, 207);
+  assert.deepEqual(await response.json(), {
+    uploaded: ["important.txt", "fresh.txt"],
+    skipped: [],
+    errors: [{ name: "later.txt", error: "Upload destination changed" }],
+  });
+  assert.equal(fs.readFileSync(destination, "utf8"), "replacement");
+  assert.equal(fs.readFileSync(later, "utf8"), "new local version");
+  assert.equal(fs.readFileSync(path.join(directory, "fresh.txt"), "utf8"), "replacement");
+  assert.deepEqual(fs.readdirSync(directory).sort(), ["fresh.txt", "important.txt", "later.txt"]);
+});
+
 test(
   "overwriting a read-only file keeps it and hides the server path",
-  { skip: process.platform !== "win32" },
   async () => {
     const { directory, destination } = fixture();
     fs.chmodSync(destination, 0o444);
