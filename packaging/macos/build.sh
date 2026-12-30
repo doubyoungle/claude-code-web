@@ -95,6 +95,10 @@ rsync -a --safe-links node_modules/@anthropic-ai/claude-agent-sdk/ "$runtime/nod
 mkdir -p "$runtime/node_modules/node-pty/prebuilds"
 rsync -a --safe-links node_modules/node-pty/prebuilds/darwin-"$arch"/ "$runtime/node_modules/node-pty/prebuilds/darwin-$arch/"
 chmod +x "$runtime/node_modules/node-pty/prebuilds/darwin-$arch/spawn-helper"
+node packaging/macos/copy-notices.mjs "$resources"
+for notice in next/license.md node-pty/LICENSE react/LICENSE @anthropic-ai/claude-agent-sdk/LICENSE.md; do
+  cmp "node_modules/$notice" "$resources/ThirdPartyNotices/$notice"
+done
 (
   cd "$runtime"
   "$resources/bin/node" --input-type=module -e '
@@ -115,7 +119,7 @@ if [[ "$verify_stage" == 1 ]]; then
 fi
 codesign --force --sign - "$app"
 node packaging/macos/smoke.mjs "$app"
-codesign --verify --strict "$app"
+codesign --verify --deep --strict "$app"
 pkg="$out/Claude-Code-Web-$version$candidate-$arch.pkg"
 pkgbuild --analyze --root "$stage" "$out/components.plist"
 plutil -replace 0.BundleIsRelocatable -bool false "$out/components.plist"

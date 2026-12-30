@@ -19,6 +19,38 @@ bash packaging/macos/build.sh --verify-stage
 
 此模式在临时目录编译菜单栏程序并装配实际应用载荷，校验随附 Node.js，在临时回环端口检查网页资源、API 边界和打包后的本机终端，结束后删除临时应用。正式签名与安装包生成在发布流程中执行。
 
+### 本地候选包复验
+
+从已经验收的提交导出到非个人目录，避免 Next.js 在服务端文件中写入构建者的主目录。以下命令从仓库根目录执行，适用于本机可信源码和本机生成的包。保留命令输出的目录以便核对结果。RC 编号和 SHA-256 共同区分同为 0.1.5 的安装包。
+
+```sh
+set -e
+work=$(mktemp -d /private/tmp/ccw-candidate.XXXXXXXX)
+printf '%s\n' "$work"
+git archive HEAD | tar -xf - -C "$work"
+cd "$work"
+npm ci --ignore-scripts
+CLAUDE_DESKTOP_BUILD=1 npm run build
+bash packaging/macos/build.sh --verify-stage
+CLAUDE_WEB_CANDIDATE=RC5 bash packaging/macos/build.sh
+pkg="$work/build/macos/Claude-Code-Web-$(node -p 'require("./package.json").version')-RC5-$(node -p process.arch).pkg"
+node packaging/macos/verify-package.mjs "$pkg" RC5
+```
+
+验证器会解开 PKG，检查目标目录、版本、原生架构、签名完整性、跟踪文件与静态资源，并在临时端口执行包内服务。不会写入 /Applications。项目与 Node 许可放在 Contents/Resources 下，直接依赖及运行时模块提供的许可和声明另放在 ThirdPartyNotices。打包脚本不判断再分发条款是否完备。
+
+需要复验实际 PKG 时，在同一目录继续。先确保 30142 空闲，准备好 Playwright 的 Chromium。两个检查各自启动独立服务，按顺序执行。只对本地可信的应用运行，不要用这套脚本执行外部来源的包。
+
+```sh
+pkgutil --expand-full "$pkg" "$work/expanded"
+app="$work/expanded/Payload/Claude Code Web.app"
+npm run test:browser:ci -- --app "$app"
+caffeinate -i node scripts/macos-terminal-detach-check.mjs --app "$app"
+codesign --verify --deep --strict "$app"
+```
+
+本地验收不替代正式分发检查。发布前需另行核对再分发条件、Developer ID Application 与 Installer 签名、公证与票据，在启用 Gatekeeper 的独立环境中从下载开始验证首次安装、升级和回退。保留旧版本及其校验值，避免直接覆盖正在运行的应用。参见[本轮验收矩阵](../../docs/0.1.5-macos-release-acceptance.md)。
+
 ### 终端断流回归
 
 在 macOS 上执行普通生产构建后，确保 30142 空闲，运行下面的实验。脚本创建临时 HOME 和项目，启动生产服务。运行期间请保持机器唤醒。

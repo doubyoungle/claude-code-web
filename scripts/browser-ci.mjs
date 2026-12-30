@@ -3,11 +3,18 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { createRequire } from "node:module";
 
-const next = createRequire(import.meta.url).resolve("next/dist/bin/next");
+const args = process.argv.slice(2);
+if (args.length && (process.platform !== "darwin" || args.length !== 2 || args[0] !== "--app" || !args[1])) {
+  throw Error("Expected no arguments or --app <macOS app path>");
+}
+const resources = args.length ? resolve(args[1], "Contents/Resources") : null;
+const command = resources ? join(resources, "bin/node") : process.execPath;
+const entry = resources ? ["desktop-lifetime.mjs"]
+  : [createRequire(import.meta.url).resolve("next/dist/bin/next"), "start", "-H", "127.0.0.1", "-p", "30142"];
 const home = await mkdtemp(join(tmpdir(), "claude-browser-"));
 const env = {
   ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(ANTHROPIC_|CLAUDE)/i.test(key))),
@@ -17,8 +24,12 @@ const env = {
   LOCALAPPDATA: join(home, "local"),
   CLAUDE_CONFIG_DIR: join(home, ".claude"),
   ANTHROPIC_BASE_URL: "http://127.0.0.1:1",
+  ...(resources && {
+    HOSTNAME: "127.0.0.1", PORT: "30142", CLAUDE_WEB_DESKTOP: "1", CLAUDE_WEB_APP_PID: String(process.pid),
+  }),
 };
-const server = spawn(process.execPath, [next, "start", "-H", "127.0.0.1", "-p", "30142"], {
+const server = spawn(command, entry, {
+  cwd: resources ? join(resources, "runtime") : process.cwd(),
   env, stdio: ["ignore", "pipe", "inherit"],
 });
 const exited = once(server, "exit");

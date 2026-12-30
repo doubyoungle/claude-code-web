@@ -1,4 +1,4 @@
-// After npm run build, run from the project root with port 30142 free.
+// After npm run build, or with --app <path to staged macOS app>, with 30142 free.
 // Real macOS zsh, a dedicated socket per subscription and two 120-second leases.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
@@ -6,10 +6,13 @@ import { once } from "node:events";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { get } from "node:http";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 assert.equal(process.platform, "darwin", "Requires macOS");
+const args = process.argv.slice(2);
+assert.ok(!args.length || (args.length === 2 && args[0] === "--app" && args[1]), "Expected [--app <path>]");
+const resources = args.length ? resolve(args[1], "Contents/Resources") : null;
 const base = "http://127.0.0.1:30142";
 const home = realpathSync.native(mkdtempSync(join(tmpdir(), "ccw-detach-")));
 const cwd = join(home, "终端 验收");
@@ -27,10 +30,16 @@ appendFileSync(join(home, ".zshrc"), [
   "bindkey '^X^G' long_widget",
   "",
 ].join("\n"));
-const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", "30142"], {
+const node = resources ? join(resources, "bin/node") : process.execPath;
+const entry = resources ? ["desktop-lifetime.mjs"] : ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", "30142"];
+const server = spawn(node, entry, {
+  cwd: resources ? join(resources, "runtime") : process.cwd(),
   env: {
     HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: join(home, ".claude"), NEXT_TELEMETRY_DISABLED: "1",
     PATH: "/usr/bin:/bin:/usr/sbin:/sbin", SHELL: "/bin/zsh", LANG: "en_US.UTF-8",
+    ...(resources && {
+      HOSTNAME: "127.0.0.1", PORT: "30142", CLAUDE_WEB_DESKTOP: "1", CLAUDE_WEB_APP_PID: String(process.pid),
+    }),
   },
   stdio: "ignore",
 });
