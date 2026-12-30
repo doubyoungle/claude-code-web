@@ -121,13 +121,9 @@ export function publish(job: Job, event: TaskEvent) {
     info.status = event.approval ? "approval" : "running";
   }
   if (event.usage) live.usage = event.usage;
-  if (event.tool) {
-    const tool = event.tool;
-    const i = live.turn.findIndex((m) => m.tool?.id === tool.id);
-    live.turn[i < 0 ? live.turn.length : i] = { role: "assistant", text: "", tool };
-  }
   appendDelta(live.turn, event);
-  notify(info.id, !!event.mode || !!event.turnEnd || old !== info.status);
+  // Flush before completeJob drops the live turn, including local commands.
+  notify(info.id, !!event.mode || !!event.done || !!event.turnEnd || !!event.replaceTurn || old !== info.status);
 }
 export function stopJob(id: string, runId: string) {
   const job = currentJob(id);

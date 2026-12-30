@@ -9,6 +9,7 @@ export type ClaudeTool = {
     id: string;
     progress?: string;
     status: "running" | "completed" | "failed" | "stopped" | "paused";
+    inferred?: true;
     calls?: number;
     tokens?: number;
     duration?: number;

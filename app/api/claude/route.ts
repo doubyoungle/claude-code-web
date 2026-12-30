@@ -15,6 +15,7 @@ import { randomUUID } from "node:crypto";
 import { prepareSubmission, releaseSubmission, startJob, completeJob, currentJob, publish, taskList } from "./tasks/store";
 import { attachmentPrompt, validateAttachments } from "./attachments";
 import type { TaskEvent } from "@/app/claude/task-types";
+import { appendDelta } from "@/app/claude/command-format.mjs";
 import type { TurnEnd } from "@/app/claude/types";
 import { assistantFailure, turnEndReason, turnNotice } from "@/app/claude/turn-end.mjs";
 import { isEffort, isModel, messageUsage, modelSettings } from "./options";
@@ -265,9 +266,8 @@ export async function POST(req: Request) {
       let usage: ReturnType<typeof messageUsage>;
       let replyUuid: string | undefined, promptUuid: string | undefined, streamedEnd: TurnEnd | undefined;
       let synthetic = false, commandOutput = false;
-      let current = sessionId,
-        partial = false,
-        finished = false;
+      let current = sessionId, partial = false;
+      let completion: TaskEvent | undefined;
       const reply = replyText(commandPrompt, (delta) => {
         partial = true;
         send({ delta });
@@ -327,8 +327,24 @@ export async function POST(req: Request) {
         }
         for await (const m of run) {
           // SDK task notifications and system notices may follow a result.
-          if (finished && m.type !== "system") continue;
+          if (completion && m.type !== "system") continue;
           if (transcript.handleSubagent(m)) continue;
+          const replaced = m.type === "assistant" ? m.supersedes
+            : m.type === "system" && m.subtype === "model_refusal_fallback" && m.scope !== "local"
+              ? m.retracted_message_uuids : undefined;
+          if (replaced?.length && transcript.retract(replaced)) {
+            reply.retract(replaced);
+            streamedEnd = undefined;
+            // Only rebuild this turn's visible assistant rows. Do not forward
+            // raw SDK frames, the prompt, pending slash text or attachments.
+            const replaceTurn = transcript.messages
+              .filter((row) => row.role === "assistant" && (!row.uuid || !reply.pending(row.uuid)))
+              .map(({ text, tool, commandOutput, commandName, commandError }) => ({
+                role: "assistant", text, tool, commandOutput, commandName, commandError,
+              }));
+            partial = replaceTurn.some((row) => !!row.text && !row.commandOutput);
+            send({ replaceTurn });
+          }
           if (m.type === "stream_event") {
             if (m.event.type === "message_start") {
               streamedEnd = undefined;
@@ -357,6 +373,7 @@ export async function POST(req: Request) {
                 reply.flush(true);
                 partial = commandOutput = true;
               }
+              appendDelta(transcript.messages, event);
               send(event);
             }
           }
@@ -400,11 +417,11 @@ export async function POST(req: Request) {
             transcript.finish({ awaitNotifications: true });
             if (m.subtype !== "success" || (m.is_error && !m.local_command && !denied)) {
               rememberEnding(m.session_id, cwd, replyUuid ?? promptUuid, turnEnd);
-              send({ turnEnd, error: turnNotice(turnEnd, true) });
-              finished = true;
+              completion = { turnEnd, error: turnNotice(turnEnd, true) };
               break;
             }
-            const display = !partial && output.firstResult(m);
+            const display = (!partial || (!commandOutput && !m.local_command && reply.needsResult(m.result))) &&
+              output.firstResult(m);
             if (display && m.local_command) {
               for (const event of commandEvents(m.result, m.local_command, m.is_error)) send(event);
             } else if (display && (!m.is_error || denied) && !synthetic && turnEnd !== "error") {
@@ -444,18 +461,17 @@ export async function POST(req: Request) {
             rememberWindow(m.session_id, model, usage?.total);
             const end = m.local_command || commandOutput ? undefined : turnEnd;
             rememberEnding(m.session_id, cwd, replyUuid ?? promptUuid, end);
-            send({ id: m.session_id, usage, done: true, turnEnd: end });
-            finished = true;
+            completion = { id: m.session_id, usage, done: true, turnEnd: end };
           }
         }
-        if (!finished) throw Error();
+        if (!completion) throw Error();
         transcript.finish();
       } catch {
-        if (!finished && !abortController.signal.aborted) {
+        if (!completion && !abortController.signal.aborted) {
           reply.flush();
           const turnEnd = turnEndReason({ is_error: true }, transcript.lastEnd);
           rememberEnding(current, cwd, replyUuid ?? promptUuid, turnEnd);
-          send({ turnEnd, error: turnNotice(turnEnd, true) });
+          completion = { turnEnd, error: turnNotice(turnEnd, true) };
         }
       } finally {
         if (abortController.signal.aborted)
@@ -464,6 +480,9 @@ export async function POST(req: Request) {
         active.delete(current);
         active.delete(sessionId);
       }
+      // Both the direct reader and the background subscriber treat this as
+      // final. Drain system notifications and tool updates before sending it.
+      if (completion && !abortController.signal.aborted) send(completion);
     };
     if (managed) {
       const base = historyTranscript(sessionId, cwd);

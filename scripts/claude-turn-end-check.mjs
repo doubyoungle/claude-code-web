@@ -83,6 +83,28 @@ try {
   await transcript.locator('[data-turn-end="output_limit"]').nth(1).waitFor();
   assert.doesNotMatch(await page.locator("body").innerText(), /fixture-private-error/);
   assert.deepEqual(posts, ["测试直接响应"]);
+  // The final live snapshot and "ended" can be batched into one render.
+  // The history read can reconstruct the launch without its completion.
+  const next = { ...task, runId: "late-agent", started: 3 };
+  const agent = { id: "child", status: "completed" };
+  const tool = { id: "call", name: "Agent", input: {}, output: "Async agent launched", status: "done", agent };
+  const row = { role: "assistant", text: "", tool };
+  const warning = { role: "assistant", text: "末帧警告 **原文**", commandOutput: true, commandError: true };
+  messages = [question, { ...row, tool: {
+    ...tool, agent: { ...agent, status: "stopped", inferred: true }, status: "error",
+  } }, { ...answer, text: "已重读历史" }];
+  await page.evaluate(({ task, row, warning }) => {
+    window.sendTaskEvent({ tasks: [task], live: {
+      id: task.id, runId: task.runId, turnEnd: "completed", turn: [row, warning],
+    } });
+    window.sendTaskEvent({ tasks: [{ ...task, ended: 4, status: "completed", turnEnd: "completed" }] });
+  }, { task: next, row, warning });
+  await transcript.getByText("已重读历史", { exact: true }).waitFor();
+  await transcript.locator('[data-claude-status="done"]').waitFor();
+  await transcript.getByText(warning.text, { exact: true }).waitFor();
+  await send({ tasks: [{ ...next, runId: "another-run", started: 5 }] });
+  await transcript.getByText(warning.text, { exact: true }).waitFor({ state: "hidden" });
+  assert.deepEqual(posts, ["测试直接响应"]);
   assert.deepEqual(errors, []);
   console.log("Turn status in deltas, reconnect, completed task and refreshed history passed without a follow-up request");
 } finally {

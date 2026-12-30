@@ -1,5 +1,30 @@
 import type { TaskEvent, TaskSnapshot, TaskUpdate } from "./task-types";
-import type { Message } from "./types";
+import type { ClaudeTool, Message } from "./types";
+
+// A result and the disappearance of its live task may share a render. Keep
+// just the transient warnings and final agent states for this selected run.
+export function finalDetails(live: TaskSnapshot) {
+  const agents = new Map<string, NonNullable<ClaudeTool["agent"]>>();
+  const warnings: Message[] = [];
+  for (const row of live.turn) {
+    if (row.commandOutput && row.commandError && !row.commandName) warnings.push(row);
+    const agent = row.tool?.agent;
+    if (row.tool && agent && !agent.inferred && agent.status !== "running" && agent.status !== "paused")
+      agents.set(row.tool.id, agent);
+  }
+  return { id: live.id, runId: live.runId, agents, warnings };
+}
+
+export function reconcileAgents(rows: Message[], details?: ReturnType<typeof finalDetails>) {
+  if (!details?.agents.size) return rows;
+  return rows.map((row): Message => {
+    const tool = row.tool;
+    if (!tool?.agent?.inferred) return row;
+    const agent = details.agents.get(tool.id);
+    if (!agent || agent.id !== tool.agent.id) return row;
+    return { ...row, tool: { ...tool, agent, status: agent.status === "completed" ? "done" : "error" } };
+  });
+}
 
 type Patch = { runId: string; changes: [number, Message][]; append?: [number, string] };
 type Wire = TaskUpdate & { patch?: Patch };

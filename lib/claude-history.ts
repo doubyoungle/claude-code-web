@@ -17,6 +17,7 @@ type NativeRows = {
   local: Set<string>;
   caveats: Set<string>;
   assistants: Map<string, string | null>;
+  supersedes: Map<string, string[]>;
   outputs: Map<string, { row: SessionMessage; commandName: string }>;
 };
 
@@ -48,6 +49,7 @@ async function nativeRows(
     caveats = new Set<string>();
   const outputs: NativeRows["outputs"] = new Map();
   const assistants: NativeRows["assistants"] = new Map();
+  const supersedes: NativeRows["supersedes"] = new Map();
   const roots = new Map([...commands].map(([uuid, command]) => [uuid, { uuid, name: command.name }]));
   try {
     const path = join(await canonicalClaudeDir(claudeDir()), "projects", claudeProjectDirName(cwd), id + ".jsonl");
@@ -87,6 +89,9 @@ async function nativeRows(
           continue;
         const { uuid, parentUuid } = record;
         if (record.type === "assistant") {
+          if (Array.isArray(record.supersedes)) {
+            supersedes.set(uuid, record.supersedes.filter((id: unknown) => typeof id === "string"));
+          }
           // The SDK strips error flags even on regular models returning
           // end_turn. Index only the selected UUIDs, never raw diagnostics.
           const failure = assistantFailure(record);
@@ -140,7 +145,7 @@ async function nativeRows(
     } finally {
       await file.close();
     }
-    return { typed, protocol, local, caveats, outputs, assistants };
+    return { typed, protocol, local, caveats, outputs, assistants, supersedes };
   } catch {
     return;
   }
@@ -159,6 +164,29 @@ function outputRows(row: SessionMessage, text: string, commandName?: string) {
       ...(error && { commandError: true }),
     },
   }));
+}
+
+// Scope replacements to earlier SDK-selected rows of the same turn. A
+// transcript can name a tool result, but cannot retract a human prompt.
+function retractedRows(rows: SessionMessage[], native: NativeRows | undefined) {
+  const removed = new Set<string>();
+  if (!native?.supersedes.size) return removed;
+  const current = new Set<string>();
+  for (const row of rows) {
+    if (row.parent_tool_use_id || row.parent_agent_id) continue;
+    if (row.type === "user") {
+      const content = (row.message as { content?: unknown })?.content;
+      if (Array.isArray(content) && content.length && content.every((b) => b?.type === "tool_result"))
+        current.add(row.uuid);
+      else if (!native.protocol.has(row.uuid)) current.clear();
+    } else if (row.type === "assistant") {
+      for (const id of native.supersedes.get(row.uuid) ?? []) {
+        if (current.has(id)) removed.add(id);
+      }
+      current.add(row.uuid);
+    }
+  }
+  return removed;
 }
 
 export async function commandHistory(id: string, cwd: string, json = false) {
@@ -191,16 +219,37 @@ export async function commandHistory(id: string, cwd: string, json = false) {
   const transcriptCwd = info?.cwd && info.sessionId === id && (await sameCwd(info.cwd, cwd)) ? info.cwd : cwd;
   const native = await nativeRows(id, transcriptCwd, new Map(rows.map((row) => [row.uuid, row.type])), commands);
   if (json) return rows.map((row) => native?.outputs.get(row.uuid)?.row ?? row);
+  const removed = retractedRows(rows, native);
+  const removedTools = new Set<string>();
   const result: SessionMessage[] = [];
   let previous: Command | undefined;
-  for (const row of rows) {
+  for (let row of rows) {
+    if (removed.size) {
+      // A provider may retract the call without listing its result. Remove
+      // only that block from a batched result, including in the search input.
+      const message = row.message as { content?: unknown };
+      if (row.type === "assistant" && Array.isArray(message?.content)) {
+        for (const block of message.content) {
+          if (block?.type !== "tool_use" || typeof block.id !== "string") continue;
+          if (removed.has(row.uuid)) removedTools.add(block.id);
+          else removedTools.delete(block.id);
+        }
+      } else if (row.type === "user" && removedTools.size && Array.isArray(message?.content)) {
+        const content = message.content.filter((b) => b?.type !== "tool_result" || !removedTools.has(b.tool_use_id));
+        if (content.length !== message.content.length) {
+          if (!content.length) continue;
+          row = { ...row, message: { ...message, content } };
+        }
+      }
+    }
+    if (removed.has(row.uuid)) continue;
     if (row.type === "assistant") {
       const message = row.message as { model?: string };
       const error = native?.assistants.get(row.uuid);
       // A missing or unsafe file, or a concurrent branch replacement,
       // leaves the envelope unverified. Do not expose the untrusted body.
       if (error === undefined) {
-        result.push({ ...row, message: { role: "assistant", content: [] } });
+        result.push({ ...row, message: { role: "assistant", content: [], historyUnverified: true } });
         continue;
       }
       if (error || (message && assistantFailure(message))) {

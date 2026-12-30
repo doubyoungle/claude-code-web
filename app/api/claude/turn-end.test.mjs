@@ -8,7 +8,7 @@ import { createJiti } from "jiti";
 import { writeCliFixture } from "../../../scripts/claude-cli-fixture.mjs";
 import { claudeProjectDirName } from "../../../lib/claude-transcript.mjs";
 import { appendDelta } from "../../claude/command-format.mjs";
-import { taskEncoder, taskDecoder } from "../../claude/task-wire.ts";
+import { receiveTaskEvents, taskEncoder, taskDecoder } from "../../claude/task-wire.ts";
 import { turnEndReason } from "../../claude/turn-end.mjs";
 import { Transcript } from "./messages.ts";
 import { completeJob, currentJob, dismiss, publish, startJob, stopJob, subscribeTasks } from "./tasks/store.ts";
@@ -356,11 +356,147 @@ test("result-only prompt receipts bind a single reply and never cross a sibling 
   assert.deepEqual(reasons(sibling.messages), []);
 });
 
-test("post-result task notifications and notices still reach their subscribers", async (t) => {
-  const { run } = await fixture(t);
+// A raw response.text() includes records the UI never sees after done. Drive
+// the direct reader and the actual task subscriber, with a wire round trip.
+async function consumeTurn({ prepare, history, POST, cwd }, frames, managed) {
+  const id = "40000000-0000-4000-8000-000000000000";
+  await history(id, [{ message: { role: "user", content: "question" } }]);
+  await prepare(frames);
+  const res = await POST(new Request(url, {
+    method: "POST", headers: { ...headers, ...(managed && { "x-claude-background": "1" }) },
+    signal: AbortSignal.timeout(15000), body: JSON.stringify({ id, cwd, prompt: "question" }),
+  }));
+  assert.equal(res.status, managed ? 202 : 200);
+  if (!managed) {
+    const rows = [];
+    let done = false;
+    await receiveTaskEvents(res, (event) => {
+      appendDelta(rows, event);
+      if (event.done) done = true;
+    });
+    assert.ok(done);
+    return rows;
+  }
+  const { task } = await res.json();
+  const encode = taskEncoder(), decode = taskDecoder();
+  const { promise, resolve, reject } = Promise.withResolvers();
+  let lastTurn = [];
+  const detach = subscribeTasks(id, (update) => {
+    try {
+      const { tasks, live } = decode(JSON.parse(JSON.stringify(encode(update))));
+      if (live?.runId === task.runId) lastTurn = live.turn;
+      const item = tasks.find((job) => job.runId === task.runId);
+      if (item?.ended) resolve(item);
+    } catch (error) { reject(error); }
+  });
+  try {
+    assert.equal((await promise).status, "completed");
+    return lastTurn;
+  } finally {
+    detach();
+    if (currentJob(id)) stopJob(id, task.runId);
+    dismiss(id);
+  }
+}
+
+function replacementTurn() {
+  const reply = (id, content) => ({ type: "assistant", uuid: randomUUID(), message: { ...message, id, content } });
+  const tool = (id) => reply(id, [{ type: "tool_use", id, name: "Read", input: { file_path: id } }]);
+  const result = (id) => ({
+    type: "user", uuid: randomUUID(),
+    message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: id + "-result" }] },
+  });
+  const kept = [reply("intro", text("kept text")), tool("kept-tool"), result("kept-tool")];
+  const obsolete = [reply("old", text("removed text")), tool("removed-tool"), result("removed-tool")];
+  // SDKAssistantMessage.supersedes is a list of wrapper UUIDs. It may
+  // name a user tool result too. Stream events have no such field.
+  const replacement = { ...reply("new", text("final text")), supersedes: obsolete.map((row) => row.uuid) };
+  return { kept, obsolete, replacement };
+}
+
+function assertReplacement(rows) {
+  assert.doesNotMatch(JSON.stringify(rows), /removed/);
+  assert.deepEqual(rows.filter((row) => !row.tool).map((row) => row.text), ["kept text", "final text"]);
+  assert.deepEqual(rows.filter((row) => row.tool).map(({ tool }) => [tool.id, tool.status, tool.output]),
+    [["kept-tool", "done", "kept-tool-result"]]);
+}
+
+for (const managed of [false, true]) {
+  test("superseded text and tool results are retracted, managed=" + managed, { timeout: 30000 }, async (t) => {
+    const f = await fixture(t);
+    for (const streamed of [false, true]) {
+      const { kept, obsolete, replacement } = replacementTurn();
+      const frames = [...kept];
+      for (const row of [...obsolete, replacement]) {
+        if (streamed && row.message.content[0].type === "text") {
+          frames.push(
+            stream({ type: "message_start", message: { ...row.message, content: [] } }),
+            stream({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }),
+            delta(row.message.content[0].text),
+            stream({ type: "content_block_stop", index: 0 }),
+          );
+        }
+        frames.push(row);
+      }
+      frames.push({ ...success, stop_reason: "end_turn", result: "final text" });
+      assertReplacement(await consumeTurn(f, frames, managed));
+    }
+  });
+
+  test("result-only text survives a pre-tool reply without echoing it, managed=" + managed, { timeout: 30000 }, async (t) => {
+    const f = await fixture(t);
+    for (const result of ["final text", "kept text"]) {
+      const { kept } = replacementTurn();
+      const rows = await consumeTurn(f, [...kept, { ...success, stop_reason: "end_turn", result }], managed);
+      const expected = result === "kept text" ? ["kept text"] : ["kept text", "final text"];
+      assert.deepEqual(rows.filter((row) => !row.tool).map((row) => row.text), expected);
+      assert.equal(rows.find((row) => row.tool)?.tool.output, "kept-tool-result");
+    }
+  });
+}
+
+test("history removes superseded UUIDs on the selected branch only", async (t) => {
+  const { history } = await fixture(t);
+  const { kept, obsolete, replacement } = replacementTurn();
+  const prompt = { message: { role: "user", content: "question" } };
+  const saved = await history(randomUUID(), [prompt, ...kept, ...obsolete, replacement]);
+  assertReplacement(saved.messages.slice(1));
+  const sibling = {
+    ...replacement, uuid: randomUUID(), parentUuid: kept.at(-1).uuid, supersedes: [kept[0].uuid],
+    message: { ...message, id: "sibling", content: text("sibling branch") },
+  };
+  obsolete[0].parentUuid = kept.at(-1).uuid;
+  const selected = await history(randomUUID(), [prompt, ...kept, sibling, ...obsolete, replacement]);
+  assertReplacement(selected.messages.slice(1));
+  const next = { ...prompt, uuid: randomUUID() };
+  const foreign = { ...replacement, supersedes: [kept[0].uuid, next.uuid] };
+  const scoped = await history(randomUUID(), [prompt, kept[0], next, foreign]);
+  assert.deepEqual(scoped.messages.map((row) => row.text), ["question", "kept text", "question", "final text"]);
+});
+
+test("a fallback notice and a superseding assistant can retract the same IDs twice", async (t) => {
+  const { kept, obsolete, replacement } = replacementTurn();
+  const notice = { type: "system", subtype: "model_refusal_fallback", direction: "retry",
+    trigger: "refusal", scope: "session", retracted_message_uuids: replacement.supersedes };
+  const frames = [...kept, ...obsolete, notice, replacement, { ...success, result: "final text", stop_reason: "end_turn" }];
+  assertReplacement(await consumeTurn(await fixture(t), frames, true));
+});
+
+test("retracting just a tool result cannot leave its old output in the card", async (t) => {
+  const { kept, replacement } = replacementTurn();
+  replacement.supersedes = [kept[2].uuid];
+  const rows = await consumeTurn(await fixture(t),
+    [...kept, replacement, { ...success, stop_reason: "end_turn", result: "final text" }], false);
+  const tool = rows.find((row) => row.tool)?.tool;
+  assert.equal(tool.id, "kept-tool");
+  assert.equal(tool.status, "error");
+  assert.doesNotMatch(tool.output, /kept-tool-result/);
+});
+
+function lateEvents() {
   const call = { type: "tool_use", id: "tool", name: "Agent", input: {} };
   const task = { type: "system", task_id: "agent", tool_use_id: "tool" };
-  const events = await run("agent", [
+  return [
     { ...assistant, message: { ...message, content: [call], stop_reason: "tool_use" } },
     { ...task, subtype: "task_started", task_type: "subagent", description: "test" },
     { type: "user", message: { role: "user", content: [
@@ -369,7 +505,12 @@ test("post-result task notifications and notices still reach their subscribers",
     { ...success, stop_reason: "end_turn", result: "" },
     { ...task, subtype: "task_notification", status: "completed", summary: "finished" },
     { type: "system", subtype: "informational", level: "warning", content: "notice" },
-  ]);
+  ];
+}
+
+test("post-result task notifications and notices still reach their subscribers", async (t) => {
+  const { run } = await fixture(t);
+  const events = await run("agent", lateEvents());
   const final = events.filter((e) => e.tool).at(-1).tool;
   assert.equal(final.agent.status, "completed");
   assert.equal(final.status, "done");
@@ -378,3 +519,14 @@ test("post-result task notifications and notices still reach their subscribers",
   assert.ok(events.some((e) => e.commandOutput && e.delta === "notice"));
   assert.equal(events.filter((e) => e.done).length, 1);
 });
+
+for (const managed of [false, true]) {
+  test("final task notification and warning reach the consumer, managed=" + managed, { timeout: 20000 }, async (t) => {
+    const rows = await consumeTurn(await fixture(t), lateEvents(), managed);
+    const tool = rows.find((row) => row.tool?.id === "tool")?.tool;
+    assert.equal(tool?.agent?.status, "completed");
+    assert.equal(tool.status, "done");
+    assert.equal(tool.output, "agentId: agent Async agent launched");
+    assert.deepEqual(rows.filter((r) => r.commandOutput).map((r) => r.text), ["notice"]);
+  });
+}

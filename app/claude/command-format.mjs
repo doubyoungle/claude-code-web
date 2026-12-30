@@ -10,6 +10,15 @@ export function commandMarkdown(name, error) {
  * @param {import("./task-types").TaskEvent} event
  */
 export function appendDelta(turn, event) {
+  if (event.replaceTurn) {
+    turn.length = 0;
+    for (const row of event.replaceTurn) turn.push(row);
+  }
+  if (event.tool) {
+    const tool = event.tool;
+    const index = turn.findIndex((row) => row.tool?.id === tool.id);
+    turn[index < 0 ? turn.length : index] = { role: "assistant", text: "", tool };
+  }
   const { delta, commandOutput, commandName, commandError } = event;
   if (!delta) {
     if (event.turnEnd) appendTurnEnd(turn, event.turnEnd);

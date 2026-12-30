@@ -30,6 +30,7 @@ export type TaskEvent = {
   mode?: string;
   model?: string;
   tool?: ClaudeTool;
+  replaceTurn?: Message[];
   delta?: string;
   commandOutput?: true;
   commandName?: string;

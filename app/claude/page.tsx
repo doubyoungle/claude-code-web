@@ -2,7 +2,7 @@
 
 import { foldSearchText, searchHighlightRanges } from "@/lib/search-text";
 import { appendDelta } from "./command-format.mjs";
-import { receiveTaskEvents } from "./task-wire";
+import { finalDetails, receiveTaskEvents, reconcileAgents } from "./task-wire";
 import { turnNotice } from "./turn-end.mjs";
 import { permissionModes, turnFields, type Tools, validMode, type Mode } from "./permission-mode";
 
@@ -255,7 +255,7 @@ function Workspace() {
   const [cwd, setCwd] = useState("");
   const [id, setId] = useState("");
   const [readOnlyReason, setReadOnlyReason] = useState("");
-  const [baseMessages, setMessages] = useState<Message[]>([]);
+  const [savedMessages, setMessages] = useState<Message[]>([]);
   const [activePanel, setActivePanel] = useState<PanelTab | null>(null);
   const [fileRequest, setFileRequest] = useState<FileRequest | null>(null);
   const [validatedRoot, setValidatedRoot] = useState<readonly string[]>();
@@ -431,6 +431,7 @@ function Workspace() {
   const searchField = useRef<HTMLInputElement>(null);
   const [tasks, setTasks] = useState<TaskInfo[]>([]);
   const [live, setLive] = useState<TaskSnapshot>();
+  const [finishedDetails, setFinishedDetails] = useState<ReturnType<typeof finalDetails>>();
   const visibleTasks = tasks
     .filter((t) => !t.ended)
     .concat(tasks.filter((t) => t.ended).slice(0, prefs.recentTasks));
@@ -439,6 +440,9 @@ function Workspace() {
   const [planRequested, setPlanRequested] = useState(false);
   const selected = tasks.find((t) => t.id === id);
   const activeTask = selected && !selected.ended ? selected : undefined;
+  const details = selected?.ended && selected.cwd === cwd && finishedDetails?.id === id &&
+    finishedDetails.runId === selected.runId ? finishedDetails : undefined;
+  const baseMessages = useMemo(() => reconcileAgents(savedMessages, details), [savedMessages, details]);
   const snapshot = live && live.id === id && live.runId === activeTask?.runId ? live : undefined;
   const running = submitting || !!activeTask;
   const stopping = cancelPending || activeTask?.status === "stopping" ||
@@ -802,6 +806,8 @@ function Workspace() {
           : update.tasks,
       );
       setLive(update.live);
+      if (update.live?.turnEnd && update.live.id === id) setFinishedDetails(finalDetails(update.live));
+      else if (update.live) setFinishedDetails(undefined);
     },
     onList(signal) {
       return refresh(signal)
@@ -1029,13 +1035,8 @@ function Workspace() {
           rememberSession(event.id);
         }
         if (event.approval !== undefined) setApproval(event.approval);
-        if (event.tool) {
-          const tool = event.tool;
-          const index = turn.findIndex((row) => row.tool?.id === tool.id);
-          turn[index === -1 ? turn.length : index] = { role: "assistant", text: "", tool };
-        }
         appendDelta(turn, event);
-        if (event.tool || event.delta || event.turnEnd) setMessages([...history, ...turn]);
+        if (event.tool || event.delta || event.turnEnd || event.replaceTurn) setMessages([...history, ...turn]);
       });
       accepted = true;
       attachments.clear();
@@ -1739,6 +1740,9 @@ function Workspace() {
               {historyElements}
               {snapshot &&
                 renderToolGroups(snapshot.turn, renderRow, located, id, baseMessages.length, prefs)}
+              {!busy && details?.warnings.map((warning, i) => (
+                <CommandOutput key={i} message={warning} located={false} />
+              ))}
               {taskNotice && (
                 <div role={selected?.error ? "alert" : "status"} className={styles.status} data-turn-end={selected?.turnEnd}>
                   {taskNotice}

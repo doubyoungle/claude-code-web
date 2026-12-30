@@ -12,12 +12,15 @@ function apiError(frame: SDKAssistantMessage | SDKPartialAssistantMessage) {
 export function replyText(prompt: string, emit: (delta: string) => void) {
   const sent = new Map<number, string>();
   let id: string | undefined, index = 0, blocked = false;
+  let afterTool = false;
+  let lastText = "";
   // A slash prefix can also be a file path or a model-backed skill.
   // Hold only non-streamed text until the CLI identifies a local command.
-  let pending = "", mayBeCommand = /^\s*\//.test(prompt);
+  const pending = new Map<string, string>();
+  let mayBeCommand = /^\s*\//.test(prompt);
   function flush(local = false) {
-    if (!local && pending) emit(pending);
-    pending = "";
+    if (!local) for (const value of pending.values()) emit(value);
+    pending.clear();
     mayBeCommand = false;
   }
 
@@ -30,6 +33,18 @@ export function replyText(prompt: string, emit: (delta: string) => void) {
 
   return {
     flush,
+    // The replacement snapshot contains completed blocks, not speculative
+    // stream prefixes. Replay the replacing block in full when it arrives.
+    retract(ids: readonly string[]) {
+      for (const uuid of ids) pending.delete(uuid);
+      sent.clear();
+      afterTool = false;
+      lastText = "";
+    },
+    pending(uuid: string) { return pending.has(uuid); },
+    needsResult(result: string) {
+      return afterTool && !!result && result !== lastText;
+    },
     stream(frame: SDKPartialAssistantMessage) {
       const event = frame.event;
       if (event.type === "message_start") {
@@ -43,6 +58,7 @@ export function replyText(prompt: string, emit: (delta: string) => void) {
       const value = event.delta.text;
       sent.set(index, (sent.get(index) ?? "") + value);
       if (value) {
+        afterTool = false;
         flush();
         emit(value);
       }
@@ -57,17 +73,21 @@ export function replyText(prompt: string, emit: (delta: string) => void) {
         ...((blocked || apiError(frame)) && { isApiErrorMessage: true }),
       };
       if (commandOutput || assistantFailure(message) || !Array.isArray(message.content)) return message;
-      if (message.content.some((block) => block.type === "tool_use")) flush();
+      const hasTool = message.content.some((block) => block.type === "tool_use");
+      if (hasTool) flush();
       message.content.forEach((block, i) => {
         if (block.type !== "text" || !block.text) return;
+        lastText = block.text;
+        afterTool = false;
         const slot = message.content.length === 1 ? index : i;
         const prefix = sent.get(slot) ?? "";
         sent.delete(slot);
         const suffix = block.text.startsWith(prefix) ? block.text.slice(prefix.length) : block.text;
         if (!suffix || prefix.startsWith(block.text)) return;
-        if (mayBeCommand) pending += suffix;
+        if (mayBeCommand) pending.set(frame.uuid, (pending.get(frame.uuid) ?? "") + suffix);
         else emit(suffix);
       });
+      if (hasTool || message.stop_reason === "tool_use") afterTool = true;
       return message;
     },
     get blocked() { return blocked; },

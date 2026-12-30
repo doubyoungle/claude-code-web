@@ -175,6 +175,7 @@ export class Transcript {
   private readonly tools = new Map<string, Message>();
   private readonly emit?: (tool: ClaudeTool) => void;
   private readonly parents = new Map<string, string>();
+  private readonly resultIds = new Map<string, string>();
   private readonly tasks = new Map<string, string>();
   private readonly pendingNotifications = new Map<string, StoredNotification>();
   private pendingTaskEvents: TaskEvent[] = [];
@@ -188,6 +189,38 @@ export class Transcript {
 
   get lastEnd() {
     return this.turn?.end;
+  }
+
+  // Only the active SDK turn is mutable. An assistant can replace its tool
+  // calls and user-side results, never a human prompt or a different turn.
+  retract(ids: readonly string[]) {
+    const removed = new Set(ids);
+    const dropped = new Set<string>();
+    let changed = false;
+    for (const [id, row] of this.tools) {
+      const parent = this.parents.get(id);
+      if ((row.uuid && removed.has(row.uuid)) || (parent && dropped.has(parent))) {
+        dropped.add(id);
+        this.tools.delete(id);
+        this.parents.delete(id);
+        this.resultIds.delete(id);
+        changed = true;
+      } else if (row.tool && removed.has(this.resultIds.get(id) ?? "")) {
+        this.resultIds.delete(id);
+        row.tool = { id, name: row.tool.name, input: row.tool.input, status: "running" };
+        changed = true;
+      }
+    }
+    for (const [task, id] of this.tasks) if (dropped.has(id)) this.tasks.delete(task);
+    for (let i = this.messages.length - 1; i >= 0; i--) {
+      const row = this.messages[i];
+      if (row.role === "assistant" && row.uuid && removed.has(row.uuid)) {
+        this.messages.splice(i, 1);
+        changed = true;
+      }
+    }
+    if (changed) this.turn = undefined;
+    return changed;
   }
 
   private finishTurn() {
@@ -592,6 +625,7 @@ export class Transcript {
         const id = block.tool_use_id;
         const tool = this.tools.get(id)?.tool;
         if (!tool || (parent ?? undefined) !== this.parents.get(id)) continue;
+        if (this.emit && uuid) this.resultIds.set(id, uuid);
         const rawOutput = outputText(block.content);
         const output = rawOutput.length > MAX_TOOL_OUTPUT_CHARS
           ? sliceUtf16(rawOutput, 0, MAX_TOOL_OUTPUT_CHARS) + "\n… 输出已截断"
@@ -613,7 +647,7 @@ export class Transcript {
           status: "error",
           output: tool.output ?? "未收到工具结果，任务可能已中断。",
           ...(tool.agent &&
-            !terminal(tool.agent.status) && { agent: { ...tool.agent, status: "stopped" as const } }),
+            !terminal(tool.agent.status) && { agent: { ...tool.agent, status: "stopped" as const, inferred: true } }),
         });
     }
     return this.messages;
