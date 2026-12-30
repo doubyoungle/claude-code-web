@@ -23,8 +23,8 @@
     "start": "next start -H 127.0.0.1 -p 30142",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test \"app/**/*.test.mjs\" \"scripts/**/*.test.mjs\"",
-    "test:browser": "node scripts/claude-ui-check.mjs && node scripts/claude-message-actions-check.mjs && node scripts/claude-search-settings-check.mjs && node scripts/claude-workspace-check.mjs && node scripts/claude-batch2-check.mjs && node scripts/claude-navigation-check.mjs && node scripts/claude-long-check.mjs",
+    "test": "node --experimental-strip-types --test --test-concurrency=3 \"app/**/*.test.mjs\" \"scripts/**/*.test.mjs\"",
+    "test:browser": "node scripts/claude-ui-check.mjs && node scripts/claude-message-actions-check.mjs && node scripts/claude-search-settings-check.mjs && node scripts/claude-workspace-check.mjs && node scripts/claude-directory-check.mjs && node scripts/claude-batch2-check.mjs && node scripts/claude-home-links-check.mjs && node scripts/claude-navigation-check.mjs && node scripts/claude-turn-end-check.mjs && node scripts/claude-long-check.mjs",
     "test:browser:ci": "node scripts/browser-ci.mjs"
   },
   "dependencies": {

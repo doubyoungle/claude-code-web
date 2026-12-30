@@ -24,7 +24,7 @@ appendFileSync(join(home, ".zshrc"), [
   "  print -r -- $$ >| widget.start",
   "  zselect -t 15000",
   "  print -r -- $$ >| widget.done",
-  "  zle -M 完成-$$",
+  "  zle -M 完成-$$-𠮷🚀",
   "}",
   "zle -N long_widget",
   "bindkey '^X^G' long_widget",
@@ -177,7 +177,7 @@ async function check() {
     catch { return false; }
   }, "ZLE key binding");
   for (const t of terms.filter((t) => t.command)) {
-    await send(t, `print -r -- START-$$; ${t.command}; print -r -- $$ > ${t.name}.done; print -r -- 完成-$$\r`);
+    await send(t, `print -r -- START-$$; ${t.command}; print -r -- $$ > ${t.name}.done; print -r -- 完成-$$-𠮷🚀\r`);
   }
   await until(() => terms.every((t) => !t.command || t.output.includes("START-" + t.pid)), "all commands");
   await until(() => inspect(external.pid).foreground !== external.pid, "sleep foreground group");
@@ -232,8 +232,10 @@ async function check() {
   for (const t of [read, select, external, loop, widget, control]) {
     const after = t.offset;
     if (t !== control) await listen(t, true);
-    await until(() => t.output.includes("完成-" + t.pid), t.name + " completion");
+    await until(() => t.output.includes(`完成-${t.pid}-𠮷🚀`), t.name + " Unicode completion");
     assert.ok(!t.error && (t === control || t.offset > after));
+    assert.ok(t.output.isWellFormed(), t.name + " replay split a Unicode character");
+    if (t !== control) assert.equal(after + t.output.length, t.offset, t.name + " cumulative UTF-16 offset");
     log(t === control ? "live" : "replay", { name: t.name, pid: t.pid, after, offset: t.offset });
     await send(t, "print -r -- 继续-$$\r");
     await until(() => t.output.includes("继续-" + t.pid), t.name + " original shell");

@@ -12,8 +12,8 @@ export function fixturePath(...parts) {
 
 // A closed response makes the client re-sync its history on a timer. Keep the
 // stream open until the page unsubscribes, just like a quiet local Claude CLI.
-export function installTaskWatch(page) {
-  return page.addInitScript(() => {
+export function installTaskWatch(page, { manualReady = false } = {}) {
+  return page.addInitScript((manualReady) => {
     const original = window.fetch;
     window.fetch = async (input, options = {}) => {
       const url = new URL(input instanceof Request ? input.url : input, location.href);
@@ -22,12 +22,12 @@ export function installTaskWatch(page) {
         start(controller) {
           window.sendTaskEvent = (event) => controller.enqueue(new TextEncoder().encode(JSON.stringify(event) + "\n"));
           window.disconnectTaskWatch = () => controller.error(new Error("fixture connection closed"));
-          window.sendTaskEvent({ ready: true, tasks: [] });
+          if (!manualReady) window.sendTaskEvent({ ready: true, tasks: [] });
           options.signal?.addEventListener("abort", () => {
             if (controller.desiredSize !== null) controller.close();
           });
         },
       }));
     };
-  });
+  }, manualReady);
 }

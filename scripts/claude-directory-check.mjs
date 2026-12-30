@@ -12,7 +12,9 @@ try {
     const errors = [], reads = [];
     page.on("pageerror", (e) => errors.push(e.message));
     let held;
-    await installTaskWatch(page);
+    // A watch handshake independently reconciles history when cwd changes.
+    // Hold it so that we can count the explicit Select and sync separately.
+    await installTaskWatch(page, { manualReady: true });
     await page.route("**/api/**", async (route) => {
       const url = new URL(route.request().url());
       if (url.pathname === "/api/cwd/browse") {
@@ -85,11 +87,20 @@ try {
       const list = document.querySelector(".directory-picker-list");
       return !list.contains(el) && el.getBoundingClientRect().bottom <= list.getBoundingClientRect().top + 1;
     }), "error must stay visible above a long folder list");
+    await page.evaluate(() => { window.oldWatch = window.sendTaskEvent; });
     await path.fill(c);
     await select.click();
     await path.waitFor({ state: "detached" });
     await page.waitForFunction((cwd) => document.querySelector('[aria-label="项目绝对路径"]').value === cwd, realC);
+    await page.waitForFunction(() => window.sendTaskEvent !== window.oldWatch);
     assert.deepEqual(reads.slice(oldReads), relocate ? [realC] : []);
+    const sync = relocate && page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === "/api/claude" && url.searchParams.get("cwd") === realC && url.searchParams.get("id") === id;
+    });
+    await page.evaluate(() => window.sendTaskEvent({ ready: true, tasks: [] }));
+    if (sync) await sync;
+    assert.deepEqual(reads.slice(oldReads), relocate ? [realC, realC] : []);
     assert.deepEqual(errors, []);
     await page.close();
     console.log("Directory picker passed", relocate ? "relocate session" : "new project");
