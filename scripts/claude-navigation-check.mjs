@@ -169,20 +169,40 @@ try {
       await page.mouse.click(...(await point(18)));
       await page.mouse.move(0, 0);
       await bottom.waitFor({ state: "hidden" });
+      // Some Windows hosts finish smooth scrolling in a single frame. For
+      // this jump only, hold the animation 160px from the tail until the
+      // real wheel arrives. A new scrollTo must cancel the pending frame.
+      await page.locator(".chat-transcript").evaluate((list) => {
+        const el = list.parentElement;
+        const scrollTo = el.scrollTo.bind(el);
+        const holdEnd = (event) => event.stopImmediatePropagation();
+        el.addEventListener("scrollend", holdEnd, true);
+        el.scrollTo = (options) => {
+          if (options.behavior !== "smooth") return scrollTo(options);
+          scrollTo({ top: el.scrollTop - 160, behavior: "instant" });
+          let pending = true;
+          el.scrollTo = (...args) => {
+            pending = false;
+            scrollTo(...args);
+          };
+          el.addEventListener("wheel", () => requestAnimationFrame(() => {
+            delete el.scrollTo;
+            el.removeEventListener("scrollend", holdEnd, true);
+            if (pending) scrollTo({ top: options.top, behavior: "instant" });
+            window.jumpResumed = true;
+          }), { once: true });
+        };
+      });
       await page.mouse.click(...(await point(3)));
       await page.mouse.move(0, 0);
       await bottom.waitFor();
-      await page.waitForFunction(() => {
-        const el = document.querySelector(".chat-transcript").parentElement;
-        return el.scrollHeight - el.clientHeight - el.scrollTop > 2;
-      });
       await page.mouse.move(900, 420);
-      // The first wheel event can be consumed by stopping the smooth scroll.
       await page.mouse.wheel(0, 50);
-      await page.locator(".chat-transcript").evaluate(async (el) => {
-        for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
-        const scroller = el.parentElement;
-        if (scroller.scrollTop < scroller.scrollHeight / 2) throw Error("wheel did not interrupt jump");
+      await page.waitForFunction(() => window.jumpResumed);
+      await page.locator(".chat-transcript").evaluate((el) => {
+        const { scrollHeight, scrollTop, clientHeight } = el.parentElement;
+        const distance = scrollHeight - clientHeight - scrollTop;
+        if (distance < 80 || distance > 162) throw Error("wheel did not interrupt jump: " + distance);
       });
       await page.mouse.wheel(0, 20000);
       await atEnd();
