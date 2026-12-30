@@ -1,4 +1,5 @@
 import { unsafeWindowsName } from "./path-security";
+import { readOnlyFileError } from "./errors";
 import fs from "fs";
 import path from "path";
 
@@ -125,14 +126,10 @@ export function existingEntryPath(directory: string, name: string): string {
   }
 }
 
-export class ReadOnlyFileError extends Error {
-  readonly status = 403;
-}
-
 // Renaming a staged file can replace a read-only file in a writable directory.
 // Check both an explicit read-only mode and the current user's POSIX access.
 export function assertWritableFile(destination: string, stat: fs.Stats | fs.BigIntStats): void {
-  if ((Number(stat.mode) & 0o222) === 0) throw new ReadOnlyFileError("File is read-only");
+  if ((Number(stat.mode) & 0o222) === 0) throw readOnlyFileError();
   if (process.platform !== "win32") fs.accessSync(destination, fs.constants.W_OK);
 }
 

@@ -23,7 +23,6 @@ import { getFileTreeHiddenReasons } from "@/lib/file-tree-visibility";
 import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
 import {
   inspectUploadTargets,
-  ReadOnlyFileError,
   parseUploadConflictStrategy,
   prepareUploadDestination,
   writeUpload,
@@ -178,7 +177,7 @@ async function writeTextFile(request: NextRequest, segments: string[]): Promise<
     );
     return NextResponse.json(result);
   } catch (error) {
-    if (error instanceof FileManageError || error instanceof TextEditError || error instanceof ReadOnlyFileError) {
+    if (error instanceof FileManageError || error instanceof TextEditError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }
     return NextResponse.json(

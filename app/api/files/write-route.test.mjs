@@ -227,6 +227,26 @@ test("a file made read-only during save keeps its contents", async (t) => {
   }
 });
 
+test("a read-only refusal survives a different module instance at the route boundary", async (t) => {
+  const root = fixture();
+  const file = path.join(root, "config.yaml");
+  const { edit } = await read(file);
+  const { assertWritableFile } = await jiti.import("../../../lib/file-upload.ts");
+  t.mock.method(fs, "renameSync", () => {
+    // Preserve the actual refusal's fields, without sharing its constructor.
+    try {
+      assertWritableFile(file, { mode: 0o444 });
+    } catch (error) {
+      throw Object.assign(new Error(error.message), error);
+    }
+    throw Error("Expected read-only refusal");
+  });
+  const saved = await write(file, { text: "changed", base: edit.sha256 });
+  assert.equal(fs.readFileSync(file, "utf8"), "a: 1\r\nb: 2\r\n");
+  assert.deepEqual(fs.readdirSync(root), ["config.yaml"]);
+  assert.deepEqual(saved, { status: 403, data: { error: "File is read-only" } });
+});
+
 test("a save rename permission error hides the server path", async (t) => {
   const root = fixture();
   const file = path.join(root, "config.yaml");

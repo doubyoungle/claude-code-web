@@ -7,6 +7,15 @@ export function errorCode(error: unknown): string | undefined {
   return (error as NodeJS.ErrnoException | undefined)?.code;
 }
 
+// A route and the editor can load separate copies of the upload helper.
+// Recognize this specific refusal by code, never by constructor or arbitrary status.
+const READ_ONLY_FILE = "ERR_FILE_READ_ONLY";
+const READ_ONLY_MESSAGE = "File is read-only";
+
+export function readOnlyFileError() {
+  return Object.assign(new Error(READ_ONLY_MESSAGE), { code: READ_ONLY_FILE });
+}
+
 /**
  * The HTTP statuses a refusal answers with: 400 for a request that cannot be carried out as
  * asked (a bad argument, an unknown command), 404 for a session that does not exist, and 409
@@ -49,6 +58,7 @@ function isSystemFileError(error: unknown): error is NodeJS.ErrnoException {
  * failure instead of echoing the path. Application errors keep their message.
  */
 export function fileOperationMessage(error: unknown): string {
+  if (errorCode(error) === READ_ONLY_FILE) return READ_ONLY_MESSAGE;
   if (!isSystemFileError(error)) return errorMessage(error);
   switch (error.code) {
     case "EPERM":
@@ -75,6 +85,7 @@ export function fileOperationMessage(error: unknown): string {
 
 /** HTTP status for a filesystem error surfaced by a files route. */
 export function fileOperationStatus(error: unknown): number {
+  if (errorCode(error) === READ_ONLY_FILE) return 403;
   if (!isSystemFileError(error)) return 500;
   switch (error.code) {
     case "EPERM":
