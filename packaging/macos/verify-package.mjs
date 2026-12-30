@@ -8,10 +8,13 @@ import { join, relative, resolve } from "node:path";
 
 const [, , input, candidate] = process.argv;
 assert.equal(process.platform, "darwin");
-assert(input && /^RC[1-9]\d*$/.test(candidate), "Usage: node packaging/macos/verify-package.mjs <local.pkg> RC<number>");
+const zip = input?.endsWith(".zip");
+assert(input && (zip || input.endsWith(".pkg")) &&
+  (!candidate || (!zip && /^RC[1-9]\d*$/.test(candidate))),
+  "Expected <public.zip> or <local.pkg> [RC<number>]");
 const pkg = resolve(input);
 const { version } = JSON.parse(readFileSync("package.json", "utf8"));
-const id = "local.claudecodeweb.menubar";
+const id = "io.github.doubyoungle.doubydesk";
 const target = process.arch === "x64" ? "x86_64" : process.arch;
 const temp = mkdtempSync(join(tmpdir(), "ccw-pkg-"));
 const run = (tool, ...args) => execFileSync(tool, args, { encoding: "utf8" }).trim();
@@ -19,34 +22,46 @@ const entries = dir => readdirSync(dir, { recursive: true, withFileTypes: true }
 const pathOf = file => join(file.parentPath, file.name);
 try {
   const expanded = join(temp, "expanded");
-  run("pkgutil", "--expand-full", pkg, expanded);
-  const info = attr => run("xmllint", "--nonet", "--xpath", "string(/pkg-info/@" + attr + ")", join(expanded, "PackageInfo"));
-  assert.equal(info("install-location"), "/Applications");
-  assert.equal(info("identifier"), id + ".pkg");
-  assert.equal(info("version"), version);
-  assert.equal(info("relocatable"), "false");
-  assert(!existsSync(join(expanded, "Scripts")));
-  const payload = join(expanded, "Payload");
-  assert.deepEqual(readdirSync(payload), ["Claude Code Web.app"]);
-  const app = join(payload, "Claude Code Web.app");
+  if (zip) {
+    run("ditto", "-x", "-k", pkg, expanded);
+  } else {
+    run("pkgutil", "--expand-full", pkg, expanded);
+    const info = attr => run("xmllint", "--nonet", "--xpath", "string(/pkg-info/@" + attr + ")", join(expanded, "PackageInfo"));
+    assert.equal(info("install-location"), "/Applications");
+    assert.equal(info("identifier"), id + ".pkg");
+    assert.equal(info("version"), version);
+    assert.equal(info("relocatable"), "false");
+    assert(!existsSync(join(expanded, "Scripts")));
+  }
+  const payload = zip ? expanded : join(expanded, "Payload");
+  assert.deepEqual(readdirSync(payload), ["Douby Desk.app"]);
+  const app = join(payload, "Douby Desk.app");
   const contents = join(app, "Contents");
   const resources = join(contents, "Resources");
   const runtime = join(resources, "runtime");
   const plist = key => run("plutil", "-extract", key, "raw", join(contents, "Info.plist"));
   assert.equal(plist("CFBundleIdentifier"), id);
+  assert.equal(plist("CFBundleName"), "Douby Desk");
+  assert.equal(plist("CFBundleExecutable"), "DoubyDesk");
   assert.equal(plist("CFBundleShortVersionString"), version);
   assert.equal(plist("CFBundleVersion"), version);
-  assert.equal(plist("ClaudeWebCandidate"), candidate);
+  const metadata = JSON.parse(run("plutil", "-convert", "json", "-o", "-", join(contents, "Info.plist")));
+  assert.equal(metadata.ClaudeWebCandidate, candidate);
   assert.equal(plist("LSMinimumSystemVersion"), "14.0");
   run("codesign", "--verify", "--deep", "--strict", app);
 
   const required = JSON.parse(readFileSync(join(runtime, ".next/required-server-files.json"), "utf8"));
   assert.equal(required.config.experimental.isrFlushToDisk, false);
+  assert.equal(required.config.images.unoptimized, true);
+  assert(!existsSync(join(runtime, "node_modules/sharp")));
+  assert(!existsSync(join(runtime, "node_modules/@img/sharp-libvips-darwin-" + process.arch)));
   for (const file of required.files) assert(existsSync(join(runtime, file)), file);
   const assets = entries("public").filter(f => f.isFile()).map(pathOf);
   for (const asset of assets) assert(readFileSync(join(runtime, asset)).equals(readFileSync(asset)), asset);
   for (const file of ["LICENSE", "NOTICE.md", "NODE-LICENSE", "ThirdPartyNotices/next/license.md",
-    "ThirdPartyNotices/node-pty/LICENSE", "ThirdPartyNotices/@anthropic-ai/claude-agent-sdk/README.md"]) {
+    "ThirdPartyNotices/node-pty/LICENSE", "ThirdPartyNotices/@anthropic-ai/claude-agent-sdk/README.md",
+    "ThirdPartyNotices/@anthropic-ai/claude-agent-sdk/LICENSE.md", "ThirdPartyNotices/d3-path/LICENSE",
+    "ThirdPartyNotices/dompurify/LICENSE", "ThirdPartyNotices/next/dist/compiled/NOTICE.txt"]) {
     assert(statSync(join(resources, file)).size > 0, file);
   }
 
@@ -67,9 +82,10 @@ try {
     run("codesign", "--verify", "--strict", file);
     native.push(name);
   }
-  for (const binary of ["MacOS/ClaudeCodeWeb", "Resources/bin/node", "/pty.node", "/spawn-helper"]) {
-    assert(native.some(name => name.endsWith(binary)), binary);
-  }
+  const pty = "Resources/runtime/node_modules/node-pty/prebuilds/darwin-" + process.arch;
+  assert.deepEqual(native.slice().sort(), [
+    "MacOS/DoubyDesk", "Resources/bin/node", pty + "/pty.node", pty + "/spawn-helper",
+  ].sort());
   console.log({ version, candidate, target, native, assets: assets.length, required: required.files.length });
   execFileSync(process.execPath, ["packaging/macos/smoke.mjs", app], { stdio: "inherit" });
   run("codesign", "--verify", "--deep", "--strict", app);

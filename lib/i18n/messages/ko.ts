@@ -1,6 +1,6 @@
 import type { LocalePlugin } from "../types";
 
-/** 한국어 messages used by the standalone Claude Web interface. */
+/** 한국어 messages used by the standalone Douby Desk interface. */
 export const koLocale: LocalePlugin = {
   id: "ko",
   label: "한국어",
@@ -51,10 +51,10 @@ export const koLocale: LocalePlugin = {
     "directoryPicker.selectTypedPath": "{path} 선택",
     "files.added": "추가됨",
     "files.allowEnclosingLinkConfirm":
-      "{target} 경로는 현재 프로젝트나 홈 폴더의 상위 폴더입니다. 허용하면 Claude Web이 재시작될 때까지 그 아래의 모든 파일을 열람할 수 있게 됩니다. 계속하시겠습니까?",
+      "{target} 경로는 현재 프로젝트나 홈 폴더의 상위 폴더입니다. 허용하면 Douby Desk이 재시작될 때까지 그 아래의 모든 파일을 열람할 수 있게 됩니다. 계속하시겠습니까?",
     "files.allowOutsideLink": "열람 허용",
     "files.allowOutsideLinkTitle":
-      "프로젝트 폴더로 열었을 때와 동일하게 Claude Web 재시작 전까지 {target} 열람을 허용합니다",
+      "프로젝트 폴더로 열었을 때와 동일하게 Douby Desk 재시작 전까지 {target} 열람을 허용합니다",
     "files.audioLoadFailed": "오디오를 불러오지 못했습니다",
     "files.binary": "바이너리",
     "files.binaryNoPreview": "바이너리 파일은 미리보기를 지원하지 않습니다. 다운로드해서 여세요.",

@@ -1,6 +1,6 @@
 import type { LocalePlugin } from "../types";
 
-/** 繁體中文 messages used by the standalone Claude Web interface. */
+/** 繁體中文 messages used by the standalone Douby Desk interface. */
 export const zhTWLocale: LocalePlugin = {
   id: "zh-TW",
   label: "繁體中文",
@@ -51,9 +51,9 @@ export const zhTWLocale: LocalePlugin = {
     "directoryPicker.selectTypedPath": "選擇 {path}",
     "files.added": "已新增",
     "files.allowEnclosingLinkConfirm":
-      "{target} 包含目前的專案或你的主目錄。允許後，在 Claude Web 重新啟動前可瀏覽其下的所有內容。是否繼續？",
+      "{target} 包含目前的專案或你的主目錄。允許後，在 Douby Desk 重新啟動前可瀏覽其下的所有內容。是否繼續？",
     "files.allowOutsideLink": "允許瀏覽",
-    "files.allowOutsideLinkTitle": "在 Claude Web 重新啟動前允許瀏覽 {target}，與將其選為專案目錄相同",
+    "files.allowOutsideLinkTitle": "在 Douby Desk 重新啟動前允許瀏覽 {target}，與將其選為專案目錄相同",
     "files.audioLoadFailed": "音訊載入失敗",
     "files.binary": "二進位",
     "files.binaryNoPreview": "二進位檔案，無法預覽。下載後開啟。",

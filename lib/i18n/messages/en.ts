@@ -1,6 +1,6 @@
 import type { LocalePlugin } from "../types";
 
-/** English messages used by the standalone Claude Web interface. */
+/** English messages used by the standalone Douby Desk interface. */
 export const enMessages = {
   "agents.modelsLoading": "Loading models...",
   "chat.changeModel": "Change model",
@@ -48,10 +48,10 @@ export const enMessages = {
   "directoryPicker.selectTypedPath": "Select {path}",
   "files.added": "Added",
   "files.allowEnclosingLinkConfirm":
-    "{target} contains this project or your home folder. Allowing it lets Claude Web browse everything below it until it restarts. Continue?",
+    "{target} contains this project or your home folder. Allowing it lets Douby Desk browse everything below it until it restarts. Continue?",
   "files.allowOutsideLink": "Allow browsing",
   "files.allowOutsideLinkTitle":
-    "Browse {target} until Claude Web restarts, the same as selecting it as a project directory",
+    "Browse {target} until Douby Desk restarts, the same as selecting it as a project directory",
   "files.audioLoadFailed": "Failed to load audio",
   "files.binary": "binary",
   "files.binaryNoPreview": "Binary file: no preview. Download it to open it.",

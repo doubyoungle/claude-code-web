@@ -10,11 +10,11 @@ import "./system-panels.css";
 import "./session-info.css";
 
 export const metadata: Metadata = {
-  title: "Claude Code Web",
-  description: "Local web workspace for Claude Code",
-  applicationName: "Claude Code Web",
+  title: "Douby Desk",
+  description: "Local web workspace for the Claude Code CLI",
+  applicationName: "Douby Desk",
   icons: { icon: [{ url: "/icon.svg", type: "image/svg+xml" }] },
-  appleWebApp: { capable: true, statusBarStyle: "black-translucent", title: "Claude Code" },
+  appleWebApp: { capable: true, statusBarStyle: "black-translucent", title: "Douby Desk" },
   formatDetection: { telephone: false },
 };
 

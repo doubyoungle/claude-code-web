@@ -1,10 +1,19 @@
-# Claude Code Web
+# Douby Desk
 
-基于本机 Claude Code CLI 与 `@anthropic-ai/claude-agent-sdk` 的独立 Web 工作台，默认监听 `127.0.0.1:30142`。
+Douby Desk 是独立开发的本机工作台。它调用你自行安装的 Claude Code CLI，使用 `@anthropic-ai/claude-agent-sdk` 读取会话并执行任务，默认监听 `127.0.0.1:30142`。本项目与 Anthropic 没有隶属或背书关系。
 
 界面层保留了 pi-web 的布局、消息渲染、文件浏览器、Git Diff、终端、对话导航和响应式样式，但业务运行时、认证配置、会话存储与权限审批已全部改为 Claude Code 原生能力。项目不再安装或启动 Pi Agent。
 
-## 快速开始
+## macOS 下载
+
+**0.1.5 · Apple Silicon · macOS 14 及以上**
+[下载 ZIP](https://github.com/doubyoungle/claude-code-web/releases/download/macos-v0.1.5/Douby-Desk-macos-arm64.zip) · [校验文件](https://github.com/doubyoungle/claude-code-web/releases/download/macos-v0.1.5/Douby-Desk-macos-arm64.zip.sha256) · [安装、首次打开与回退](packaging/macos/README.md)
+
+解压后将 Douby Desk.app 拖到“应用程序”。应用使用临时签名，未使用 Apple Developer ID 签名，未公证。首次启动可能被 macOS 拦截。请先核验来源和文件摘要。旧版与新版使用相同端口，启动前请先退出旧版。
+
+应用内含 Node.js 和 SDK，需自行安装 CLI，使用本人有权使用的服务。调用费用由你的服务提供方按现有账号和配置结算。此版本只提供 macOS arm64 下载。
+
+## 从源码启动
 
 要求 Node.js 22.19+、npm、Claude Code CLI，以及包含网关与认证配置的 `~/.claude/settings.json`。
 
@@ -19,7 +28,7 @@ npm run dev
 
 | 服务                                    | 地址                     |
 | --------------------------------------- | ------------------------ |
-| Claude Code Web（独立项目）             | `http://127.0.0.1:30142` |
+| Douby Desk（独立项目）                  | `http://127.0.0.1:30142` |
 | 原版 pi-web（独立部署，不由此项目启动） | `http://127.0.0.1:30141` |
 
 ## 功能
@@ -34,7 +43,7 @@ npm run dev
 - **工作区面板**：文件浏览器、文本编辑、上传、拖拽、图片/PDF/Markdown/HTML/Office 预览、Git Diff、内置终端。
 - **输入能力**：实时上下文用量、模型与 Effort、Plan Mode、@ 文件引用、Slash 命令/技能菜单、附件粘贴/拖拽/上传。
 - **并行后台任务**：不同会话可以并行运行；同一会话一次只接收一轮。刷新或切换会话后恢复任务视图与待审批。
-- **独立启动**：根路径和 `/claude` 都渲染 Claude Web；没有 Pi Agent 启动代码、会话读取器、RPC、认证提供方或模型目录服务。
+- **独立启动**：根路径和 `/claude` 都渲染 Douby Desk；没有 Pi Agent 启动代码、会话读取器、RPC、认证提供方或模型目录服务。
 
 ## 安全边界
 
@@ -61,11 +70,11 @@ npm run test:browser
 
 ## 目录
 
-- `app/page.tsx`、`app/claude/`：Claude Web 入口与交互组件。
+- `app/page.tsx`、`app/claude/`：Douby Desk 入口与交互组件。
 - `app/api/claude/`：会话、全文搜索、界面整理状态、脱敏设置、流式响应、审批、检查点、命令、任务与文件同步接口。
 - `app/api/{cwd,file-index,files,git,html-preview,terminal}/`：右侧工作区面板所需的本地接口。
 - `components/`、`hooks/`、`lib/`：保留并去耦合后的通用 UI 与本地能力。
-- `scripts/claude-*`：Claude Web 专项回归脚本。
+- `scripts/claude-*`：Douby Desk 专项回归脚本。
 
 更完整的使用和架构说明见 [docs/usage.md](docs/usage.md) 与 [docs/architecture.md](docs/architecture.md)。
 

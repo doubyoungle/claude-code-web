@@ -1,65 +1,64 @@
-# macOS 本机菜单栏应用
+# Douby Desk · macOS
 
-支持 macOS 14 及以上。安装包包含 Node.js、生产版 Next.js、Claude Agent SDK、终端的本机模块。使用者仍需自行安装 Claude Code CLI，并配置本机 `~/.claude/settings.json`。应用会在 ~/.local/bin、/opt/homebrew/bin、/usr/local/bin 以及系统 PATH 中查找 claude。
+Douby Desk 在菜单栏启动本机服务，用默认浏览器打开工作台。使用本机独立安装的 Claude Code CLI。当前公开构建适用于 **Apple Silicon，macOS 14 及以上**。无需另装 Node.js。
 
-1. 停止开发服务。准备 Node、npm、Xcode Command Line Tools 并执行 `npm ci --ignore-scripts`。
-2. 运行 `npm run package:mac`。首次构建下载与当前 Node 架构相同的官方 Node 24.24.0，核对固定 SHA-256 值。已缓存对应压缩包且依赖齐全时可离线打包。
-3. 在 `build/macos/` 找到本机架构的 pkg。也可使用日志里打印的 app 路径，不安装就直接运行。执行 `node packaging/macos/smoke.mjs "/完整路径/Claude Code Web.app"` 可以在临时端口检查捆绑的网页服务。
-4. 安装后打开「应用程序」中的 Claude Code Web。菜单栏提供打开工作区、复制地址、查看日志、登录启动、启停和退出。登录启动由 macOS 管理，可能需要在系统设置中批准。
-5. 默认访问 http://127.0.0.1:30142/ 。端口占用时会保留已运行的服务。日志位于 `~/Library/Logs/ClaudeCodeWeb/server.log`。退出前请结束正在运行的 Claude 任务和终端进程。
+## 安装 0.1.5
 
-本地构建使用临时签名，pkg 未使用 Developer ID 签名，未做公证。请仅用于本机测试。不会将你的 Claude 配置、认证信息和会话打入安装包。
-
-### CI 暂存验证
+1. 从 [GitHub Release](https://github.com/doubyoungle/claude-code-web/releases/tag/macos-v0.1.5) 下载 [Douby-Desk-macos-arm64.zip](https://github.com/doubyoungle/claude-code-web/releases/download/macos-v0.1.5/Douby-Desk-macos-arm64.zip) 和 [SHA-256 文件](https://github.com/doubyoungle/claude-code-web/releases/download/macos-v0.1.5/Douby-Desk-macos-arm64.zip.sha256)。在下载目录运行下方命令，确认显示 OK。摘要仅用于核对文件，不能证明开发者身份。
+2. 结束旧版中的任务、待审批和终端，保存编辑后从菜单栏退出。先备份旧应用。解压 ZIP，把 **Douby Desk.app** 拖到“应用程序”，从那里打开。
+3. 使用 [本机工作台](http://127.0.0.1:30142/) 或[兼容地址](http://127.0.0.1:30142/claude)。菜单栏提供打开工作区、复制地址、查看日志、登录时启动、启停和退出。若端口已占用，先核实监听者。不要同时启动旧版、开发服务和新版。
 
 ```sh
-CLAUDE_DESKTOP_BUILD=1 npm run build
-bash packaging/macos/build.sh --verify-stage
+shasum -a 256 -c Douby-Desk-macos-arm64.zip.sha256
 ```
 
-此模式在临时目录编译菜单栏程序并装配实际应用载荷，校验随附 Node.js，在临时回环端口检查网页资源、API 边界和打包后的本机终端，结束后删除临时应用。正式签名与安装包生成在发布流程中执行。
+### 首次打开
 
-### 本地候选包复验
+这是通过 GitHub 直接分发的应用，使用本地临时签名，**未使用 Apple Developer ID 签名，未公证**。macOS 可能无法验证开发者。如果遇到提示，请先核对来源和文件摘要。仅在信任该版本时，按 [Apple 的说明](https://support.apple.com/zh-cn/102445) 在“系统设置 → 隐私与安全性”中针对这个应用选择“仍要打开”。不需要关闭系统防护。如果提示恶意软件、文件已损坏、校验失败或组织策略禁止，请停止安装。
 
-从已经验收的提交导出到非个人目录，避免 Next.js 在服务端文件中写入构建者的主目录。以下命令从仓库根目录执行，适用于本机可信源码和本机生成的包。保留命令输出的目录以便核对结果。RC 编号和 SHA-256 共同区分同为 0.1.5 的安装包。
+### 配置、升级和回退
+
+- 需要自行安装原版 CLI，确保终端中 `claude --version` 正常。应用搜索 ~/.local/bin、/opt/homebrew/bin、/usr/local/bin 和系统 PATH。默认沿用 ~/.claude/settings.json 中的网关配置。请只使用你有权使用的服务和本人凭据，调用可能计费。详见[运行配置](../../README.md#会话与运行配置)。
+- 从旧候选版迁移时，两款应用文件名和 macOS 应用标识不同。无需迁移会话和凭证，使用同一个本机地址和同一个浏览器配置文件可沿用工作台偏好。登录项由系统按应用管理，按需手动设置。新应用日志位于 ~/Library/Logs/DoubyDesk/server.log。
+- 升级时先退出，再手动替换应用。回退时退出新版本，打开备份的旧应用。仅替换应用不会回滚项目文件、会话或手动改过的设置。卸载时不要删除 ~/.claude。
+- Intel、Windows 与自动更新不在本次 ZIP 的交付范围。
+
+## 构建与验证
+
+停止开发服务。准备 Node.js、npm 和 Xcode Command Line Tools。在仓库根目录执行以下命令，使用独立临时路径，避免 Next.js 在产物内记录个人主目录。构建来自已提交的 HEAD。生产构建包含独立 Node 24.24.0，初次下载会核对固定 SHA-256。
 
 ```sh
 set -e
-work=$(mktemp -d /private/tmp/ccw-candidate.XXXXXXXX)
+work=$(mktemp -d /private/tmp/douby-build.XXXXXXXX)
 printf '%s\n' "$work"
 git archive HEAD | tar -xf - -C "$work"
 cd "$work"
 npm ci --ignore-scripts
 CLAUDE_DESKTOP_BUILD=1 npm run build
 bash packaging/macos/build.sh --verify-stage
-CLAUDE_WEB_CANDIDATE=RC5 bash packaging/macos/build.sh
-pkg="$work/build/macos/Claude-Code-Web-$(node -p 'require("./package.json").version')-RC5-$(node -p process.arch).pkg"
-node packaging/macos/verify-package.mjs "$pkg" RC5
+bash packaging/macos/build.sh --zip
 ```
 
-验证器会解开 PKG，检查目标目录、版本、原生架构、签名完整性、跟踪文件与静态资源，并在临时端口执行包内服务。不会写入 /Applications。项目与 Node 许可放在 Contents/Resources 下，直接依赖及运行时模块提供的许可和声明另放在 ThirdPartyNotices。打包脚本不判断再分发条款是否完备。
+CI 暂存会编译启动器、装配应用并临时签名，解压 ZIP 后检查两个入口、API 边界、图标、图片优化关闭状态和原生终端，结束时清理临时应用。公开 ZIP 不允许带 RC 标记。构建脚本只在解包验证通过后写出 build/macos/ 下的压缩包与同名 .sha256 文件。项目和 Node 的许可位于 Contents/Resources，其他依赖的说明位于 ThirdPartyNotices。
 
-需要复验实际 PKG 时，在同一目录继续。先确保 30142 空闲，准备好 Playwright 的 Chromium。两个检查各自启动独立服务，按顺序执行。只对本地可信的应用运行，不要用这套脚本执行外部来源的包。
+本机可继续使用 `npm run package:mac` 生成未签名的测试 PKG。只对本机可信的源码和产物执行验证器，验证器会运行提取的应用服务。历史 RC5 的安装包和复验脚本见提交 `b811727d`。
+
+### 浏览器和终端断流
+
+在上述目录继续执行。准备好 Playwright Chromium，确保 30142 空闲。两个脚本各自启动独立服务及临时 HOME，按顺序运行。
 
 ```sh
-pkgutil --expand-full "$pkg" "$work/expanded"
-app="$work/expanded/Payload/Claude Code Web.app"
+zip="$work/build/macos/Douby-Desk-macos-arm64.zip"
+node packaging/macos/verify-package.mjs "$zip"
+ditto -x -k "$zip" "$work/expanded"
+app="$work/expanded/Douby Desk.app"
 npm run test:browser:ci -- --app "$app"
 caffeinate -i node scripts/macos-terminal-detach-check.mjs --app "$app"
 codesign --verify --deep --strict "$app"
 ```
 
-本地验收不替代正式分发检查。发布前需另行核对再分发条件、Developer ID Application 与 Installer 签名、公证与票据，在启用 Gatekeeper 的独立环境中从下载开始验证首次安装、升级和回退。保留旧版本及其校验值，避免直接覆盖正在运行的应用。参见[本轮验收矩阵](../../docs/0.1.5-macos-release-acceptance.md)。
-
-### 终端断流回归
-
-在 macOS 上执行普通生产构建后，确保 30142 空闲，运行下面的实验。脚本创建临时 HOME 和项目，启动生产服务。运行期间请保持机器唤醒。
-
-```sh
-npm run build
-caffeinate -i node scripts/macos-terminal-detach-check.mjs
-```
-
-脚本建立 11 个真实 zsh 终端，断开其中 10 个 SSE 连接并检查服务端 TCP 表。覆盖自定义提示符、后台辅助进程、150 秒外部任务、同进程等待与循环、长时间运行的 ZLE 快捷键、第 117 秒输入与重连、原 PID 回放与续输、Ctrl+C 及第二轮回收。耗时约四分钟。异常时保留临时目录和 results.log。
+普通生产构建可省略 `--app`。终端实验建立 11 个真实 zsh 终端，断开其中 10 个 SSE 连接并检查服务端 TCP 表。覆盖自定义提示符、后台辅助进程、150 秒外部任务、同进程等待与循环、长时间运行的 ZLE 快捷键、第 117 秒输入与重连、原 PID 回放与续输、Ctrl+C 及第二轮回收。耗时约四分钟。异常时保留临时目录和 results.log。
 
 macOS zsh 使用临时启动文件恢复原有 ZDOTDIR 并读取用户配置。只有在前台组、提示符状态和顶层读键应答均确认空闲时才回收。插件移除钩子、探测失败或无应答时延后检查，可通过关闭终端主动释放。其他 Shell 不使用该读键机制。
+
+[0.1.5 验收矩阵](../../docs/0.1.5-macos-release-acceptance.md)

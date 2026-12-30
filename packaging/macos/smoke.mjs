@@ -42,12 +42,14 @@ try {
   }
   assert.equal(response?.status, 200);
   const html = await response.text();
+  assert(html.includes("<title>Douby Desk</title>"), "Unexpected product title");
   const script = html.match(/src="(\/_next\/static\/[^"]+\.js[^"]*)"/)?.[1];
   assert.ok(script);
   for (const path of [script, "/claude", "/icon.svg"]) {
     assert.equal((await fetch(endpoint + path)).status, 200, path);
   }
   assert.equal((await fetch(endpoint + "/api/claude")).status, 403);
+  assert.equal((await fetch(endpoint + "/_next/image?url=%2Ficon.svg&w=64&q=75")).status, 404);
   await verifyDesktopTerminal(endpoint, home);
   console.log("Desktop runtime, static assets, both routes and API boundary OK");
 } finally {

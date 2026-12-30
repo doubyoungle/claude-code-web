@@ -470,7 +470,6 @@ function Workspace() {
   }
 
   useEffect(() => {
-    document.title = "Claude Code · Claude Web";
     const initial = new AbortController();
     const version = navigationVersion.current;
     const { signal } = initial;
@@ -1296,7 +1295,7 @@ function Workspace() {
       <aside className={"session-sidebar " + styles.sidebar}>
         <div className="sidebar-header">
           <strong className={styles.brand}>
-            Claude Code{" "}
+            Douby Desk{" "}
             <span
               className={styles.sync}
               data-online={connected && !syncIssue}
@@ -1549,7 +1548,7 @@ function Workspace() {
             <span className={styles.label}>会话</span>
           </button>
           <span className={styles.brand} title={cwd}>
-            {current?.summary || (id ? "Claude Code" : "新会话")}
+            {current?.summary || (id ? "Douby Desk" : "新会话")}
           </span>
           {mobile && prefs.navigation && (
             <button
@@ -1651,7 +1650,7 @@ function Workspace() {
           >
             {!id && !busy && !messages.length && (
               <section className={"get-started " + styles.welcome}>
-                <h1 className="get-started-title">开始使用 Claude Code</h1>
+                <h1 className="get-started-title">开始使用 Douby Desk</h1>
                 <div className="project-onboarding-grid">
                   {[
                     {

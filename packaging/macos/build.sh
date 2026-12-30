@@ -3,11 +3,17 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 verify_stage=0
+zip_only=0
 case "${1:-}" in
   --verify-stage) verify_stage=1 ;;
+  --zip) zip_only=1 ;;
   "") ;;
-  *) echo "Usage: packaging/macos/build.sh [--verify-stage]" >&2; exit 2 ;;
+  *) echo "Usage: packaging/macos/build.sh [--verify-stage|--zip]" >&2; exit 2 ;;
 esac
+if [[ "$zip_only" == 1 && -n "${CLAUDE_WEB_CANDIDATE:-}" ]]; then
+  echo "Public ZIP builds cannot carry a local candidate label" >&2
+  exit 2
+fi
 [[ "$(uname)" == Darwin && -f .next/standalone/server.js ]] || {
   echo "Requires macOS and a Next.js standalone build" >&2
   exit 1
@@ -46,25 +52,25 @@ fi
   exit 1
 }
 version="$(node -p 'require("./package.json").version')"
-id=local.claudecodeweb.menubar
+id=io.github.doubyoungle.doubydesk
 stage="$(mktemp -d "$out/stage.XXXXXXXX")"
-app="$stage/Claude Code Web.app"
+app="$stage/Douby Desk.app"
 resources="$app/Contents/Resources"
 runtime="$resources/runtime"
 mkdir -p "$app/Contents/MacOS" "$resources" "$runtime"
-swiftc -O -target "$target-apple-macosx14.0" packaging/macos/main.swift -o "$app/Contents/MacOS/ClaudeCodeWeb"
+swiftc -O -target "$target-apple-macosx14.0" packaging/macos/main.swift -o "$app/Contents/MacOS/DoubyDesk"
 iconRoot="$(mktemp -d "$out/icon.XXXXXXXX")"
-icons="$iconRoot/Claude.iconset"
+icons="$iconRoot/DoubyDesk.iconset"
 mkdir "$icons"
 swift packaging/macos/icon.swift "$icons"
-iconutil -c icns "$icons" -o "$resources/Claude.icns"
+iconutil -c icns "$icons" -o "$resources/DoubyDesk.icns"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>$id</string>
-<key>CFBundleIconFile</key><string>Claude.icns</string>
-<key>CFBundleName</key><string>Claude Code Web</string>
-<key>CFBundleExecutable</key><string>ClaudeCodeWeb</string>
+<key>CFBundleIconFile</key><string>DoubyDesk.icns</string>
+<key>CFBundleName</key><string>Douby Desk</string>
+<key>CFBundleExecutable</key><string>DoubyDesk</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
 <key>CFBundleVersion</key><string>$version</string>
@@ -82,9 +88,17 @@ plutil -lint "$app/Contents/Info.plist"
 tar -xzf "$archive" --strip-components 1 -C "$resources" "$nodeName/bin/node" "$nodeName/LICENSE"
 mv "$resources/LICENSE" "$resources/NODE-LICENSE"
 cp LICENSE NOTICE.md "$resources/"
+# Like pi-web, omit the native image optimizer only when the actual build
+# disables that endpoint. Keep Next's own JS and the build-time dependencies.
+node -e '
+  const {config} = require("./.next/standalone/.next/required-server-files.json");
+  if (config.images?.unoptimized !== true || require("./package.json").dependencies.sharp)
+    throw Error("Review native image dependencies before packaging");
+'
 # Never embed an environment file, CLI, session history or build cache.
 # File tracing can include Git metadata, even inside earlier macOS stages.
 rsync -a --safe-links --exclude='.git' --exclude='/build/' --exclude='.env*' --exclude='.claude*' --exclude='/.next/cache/' \
+  --exclude='/node_modules/sharp/' --exclude='/node_modules/@img/sharp-*' --exclude='/node_modules/@img/colour/' \
   --exclude='claude-agent-sdk-darwin-*' --exclude='claude-agent-sdk-linux-*' \
   --exclude='claude-agent-sdk-win32-*' .next/standalone/ "$runtime/"
 rsync -a --safe-links --exclude='.env*' .next/static/ "$runtime/.next/static/"
@@ -112,15 +126,27 @@ if [[ -d "$runtime/build" || -n "$(find "$resources" \( -name .git -o -name '.en
   echo "Unexpected development or configuration files in application resources" >&2
   exit 1
 fi
-if [[ "$verify_stage" == 1 ]]; then
-  node packaging/macos/smoke.mjs "$app"
-  echo "macOS desktop staging and runtime verification passed"
+codesign --force --sign - "$app"
+codesign --verify --deep --strict "$app"
+if [[ "$zip_only" == 1 || "$verify_stage" == 1 ]]; then
+  zip="Douby-Desk-macos-$arch.zip"
+  ditto -c -k --norsrc --keepParent "$app" "$iconRoot/$zip"
+  if [[ "$verify_stage" == 1 ]]; then
+    ditto -x -k "$iconRoot/$zip" "$iconRoot/unpacked"
+    app="$iconRoot/unpacked/Douby Desk.app"
+    node packaging/macos/smoke.mjs "$app"
+    codesign --verify --deep --strict "$app"
+    echo "macOS desktop ZIP staging and runtime verification passed"
+  else
+    node packaging/macos/verify-package.mjs "$iconRoot/$zip"
+    mv "$iconRoot/$zip" "$out/$zip"
+    (cd "$out" && shasum -a 256 "$zip" | tee "$zip.sha256")
+  fi
   exit 0
 fi
-codesign --force --sign - "$app"
 node packaging/macos/smoke.mjs "$app"
 codesign --verify --deep --strict "$app"
-pkg="$out/Claude-Code-Web-$version$candidate-$arch.pkg"
+pkg="$out/Douby-Desk-$version$candidate-$arch.pkg"
 pkgbuild --analyze --root "$stage" "$out/components.plist"
 plutil -replace 0.BundleIsRelocatable -bool false "$out/components.plist"
 pkgbuild --root "$stage" --component-plist "$out/components.plist" --identifier "$id.pkg" \

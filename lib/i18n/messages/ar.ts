@@ -1,6 +1,6 @@
 import type { LocalePlugin } from "../types";
 
-/** العربية messages used by the standalone Claude Web interface. */
+/** العربية messages used by the standalone Douby Desk interface. */
 export const arLocale: LocalePlugin = {
   id: "ar",
   label: "العربية",
@@ -51,9 +51,9 @@ export const arLocale: LocalePlugin = {
     "directoryPicker.selectTypedPath": "تحديد {path}",
     "files.added": "مضاف",
     "files.allowEnclosingLinkConfirm":
-      "{target} يحتوي على هذا المشروع أو على مجلدك الرئيسي. السماح به يتيح لـ Claude Web استعراض كل ما تحته حتى إعادة تشغيله. هل تريد المتابعة؟",
+      "{target} يحتوي على هذا المشروع أو على مجلدك الرئيسي. السماح به يتيح لـ Douby Desk استعراض كل ما تحته حتى إعادة تشغيله. هل تريد المتابعة؟",
     "files.allowOutsideLink": "السماح بالاستعراض",
-    "files.allowOutsideLinkTitle": "استعراض {target} حتى إعادة تشغيل Claude Web، كما لو حددته مجلدًا للمشروع",
+    "files.allowOutsideLinkTitle": "استعراض {target} حتى إعادة تشغيل Douby Desk، كما لو حددته مجلدًا للمشروع",
     "files.audioLoadFailed": "تعذّر تحميل الملف الصوتي",
     "files.binary": "ثنائي",
     "files.binaryNoPreview": "ملف ثنائي: لا توجد معاينة. نزّله لفتحه.",

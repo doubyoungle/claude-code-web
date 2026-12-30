@@ -2,7 +2,7 @@
 
 ## Standalone boundary
 
-Claude Code Web is a single standalone Next.js application. Its runtime dependencies contain no `@earendil-works/*`, Pi Agent RPC, Pi session reader, Pi authentication/provider stack or Pi packaging scripts. The only model runtime is `@anthropic-ai/claude-agent-sdk`, which invokes the locally installed Claude Code CLI.
+Douby Desk is a single standalone Next.js application. Its runtime dependencies contain no `@earendil-works/*`, Pi Agent RPC, Pi session reader, Pi authentication/provider stack or Pi packaging scripts. The only model runtime is `@anthropic-ai/claude-agent-sdk`, which invokes the locally installed Claude Code CLI.
 
 ```
 Browser

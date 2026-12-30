@@ -3,7 +3,7 @@ import ServiceManagement
 
 private let address = URL(string: "http://127.0.0.1:30142/")!
 private let home = FileManager.default.homeDirectoryForCurrentUser
-private let logURL = home.appendingPathComponent("Library/Logs/ClaudeCodeWeb/server.log")
+private let logURL = home.appendingPathComponent("Library/Logs/DoubyDesk/server.log")
 
 // A successful HTTP request alone could have reached a different application
 // that won the bind race. Confirm the listening descriptor belongs to our child.
@@ -178,7 +178,7 @@ final class App: NSObject, NSApplicationDelegate {
     private var quitting = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        status.button?.image = NSImage(systemSymbolName: "terminal", accessibilityDescription: "Claude Code Web")
+        status.button?.image = NSImage(systemSymbolName: "terminal", accessibilityDescription: "Douby Desk")
         service.changed = { [weak self] in
             guard let self else { return }
             if self.quitting, self.service.child == nil { NSApp.reply(toApplicationShouldTerminate: true) }
@@ -197,7 +197,7 @@ final class App: NSObject, NSApplicationDelegate {
             menu.addItem(entry)
             return entry
         }
-        _ = item("Claude Code Web · " + service.detail, nil)
+        _ = item("Douby Desk · " + service.detail, nil)
         _ = item("打开工作区", service.ready ? #selector(open) : nil)
         _ = item("复制本机地址", #selector(copyURL))
         _ = item("查看日志", FileManager.default.fileExists(atPath: logURL.path) ? #selector(logs) : nil)
@@ -206,9 +206,9 @@ final class App: NSObject, NSApplicationDelegate {
         let login = item("登录时启动", #selector(toggleLogin))
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(.separator())
-        _ = item("退出 Claude Code Web", #selector(quit))
+        _ = item("退出 Douby Desk", #selector(quit))
         status.menu = menu
-        status.button?.toolTip = "Claude Code Web · " + service.detail
+        status.button?.toolTip = "Douby Desk · " + service.detail
     }
 
     @objc private func start() { service.start() }
@@ -231,7 +231,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
     private func alert(_ message: String) {
         let dialog = NSAlert()
-        dialog.messageText = "Claude Code Web"
+        dialog.messageText = "Douby Desk"
         dialog.informativeText = message
         dialog.runModal()
     }

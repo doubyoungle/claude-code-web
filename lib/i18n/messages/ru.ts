@@ -1,6 +1,6 @@
 import type { LocalePlugin } from "../types";
 
-/** Русский messages used by the standalone Claude Web interface. */
+/** Русский messages used by the standalone Douby Desk interface. */
 export const ruLocale: LocalePlugin = {
   id: "ru",
   label: "Русский",
@@ -51,10 +51,10 @@ export const ruLocale: LocalePlugin = {
     "directoryPicker.selectTypedPath": "Выбрать {path}",
     "files.added": "Добавлен",
     "files.allowEnclosingLinkConfirm":
-      "{target} содержит этот проект или вашу домашнюю папку. Разрешение позволяет Claude Web просматривать все, что находится под ним, до перезагрузки. Продолжать?",
+      "{target} содержит этот проект или вашу домашнюю папку. Разрешение позволяет Douby Desk просматривать все, что находится под ним, до перезагрузки. Продолжать?",
     "files.allowOutsideLink": "Разрешить просмотр",
     "files.allowOutsideLinkTitle":
-      "Просматривайте {target} до перезагрузки Claude Web, то же самое, что и выбор его в качестве каталога проекта.",
+      "Просматривайте {target} до перезагрузки Douby Desk, то же самое, что и выбор его в качестве каталога проекта.",
     "files.audioLoadFailed": "Не удалось загрузить аудио",
     "files.binary": "бинарный",
     "files.binaryNoPreview": "Бинарный файл: без предварительного просмотра. Загрузите его, чтобы открыть.",

@@ -1,5 +1,5 @@
 {
-  "name": "claude-code-web",
+  "name": "douby-desk",
   "version": "0.1.5",
   "private": true,
   "description": "Local web workspace for Claude Code with native sessions, approvals, checkpoints, tasks and subagents",
