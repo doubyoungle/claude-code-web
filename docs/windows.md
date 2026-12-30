@@ -1,6 +1,6 @@
 # Windows 运行与同步说明
 
-当前整合状态见 [P3 验收矩阵](windows-macos-p3-acceptance.md) 和 [Windows 独立记录](windows-macos-p3-windows-validation.md)。下文中的跳过数量、安装包和实机结果仅适用于当时的版本。
+**当前 Windows 端请从 [Windows 实机验收入口](windows-acceptance.md) 开始。** 按该页从最新 main 拉取，分别核验原 RC4 安装包和最新共享源码。下面是早期记录，历史分支、跳过数量、安装包和实机结果只适用于当时的版本。另见 [P3 验收矩阵](windows-macos-p3-acceptance.md) 和 [Windows 独立记录](windows-macos-p3-windows-validation.md)。
 
 本文记录 2026-12-28 在 Windows 主机上对 claude-code-web 所做的基线修复、验证结果与待 macOS 侧确认的事项。同步方式：双方通过 Git 分支 `fix/windows-baseline` 同步，分支未合并前不要删除；macOS 侧验证后可按需合并到 `main`。
 
