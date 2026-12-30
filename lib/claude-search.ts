@@ -36,7 +36,7 @@ type SearchUnit = {
   toolUseId?: string;
   clipped?: true;
 };
-type SearchBatch = { units: SearchUnit[]; truncated: boolean };
+type SearchBatch = { units: SearchUnit[]; truncated: boolean; unverified?: boolean };
 type CacheEntry = SearchBatch & { chars: number; expiresAt: number };
 
 const MAX_QUERY_CHARS = 200;
@@ -99,6 +99,7 @@ function searchBatch(messages: readonly unknown[]): SearchBatch {
   const units: SearchUnit[] = [];
   let totalChars = 0;
   let truncated = false;
+  let unverified = false;
   const add = (kind: SearchUnit["kind"], raw: string, uuid?: string, toolUseId?: string, literal = false) => {
     if (units.length >= MAX_UNITS_PER_SESSION || totalChars >= MAX_TOTAL_CHARS_PER_SESSION) return;
     if (kind === "assistant" && !literal) raw = sanitizeAssistantText(raw);
@@ -126,8 +127,12 @@ function searchBatch(messages: readonly unknown[]): SearchBatch {
     const row = item as {
       type?: unknown;
       uuid?: unknown;
-      message?: { content?: unknown; literalInput?: boolean; commandOutput?: boolean };
+      message?: { content?: unknown; literalInput?: boolean; commandOutput?: boolean; historyUnverified?: boolean };
     };
+    if (row.type === "assistant" && row.message?.historyUnverified) {
+      unverified = true;
+      continue;
+    }
     const uuid = typeof row.uuid === "string" ? row.uuid : undefined;
     const content =
       row.type === "user" ? userContent(row.message ?? {}, undefined, true) : row.message?.content;
@@ -168,7 +173,7 @@ function searchBatch(messages: readonly unknown[]): SearchBatch {
       }
     }
   }
-  return { units, truncated: truncated || units.length >= MAX_UNITS_PER_SESSION };
+  return { units, unverified, truncated: unverified || truncated || units.length >= MAX_UNITS_PER_SESSION };
 }
 
 function redactSecrets(text: string, clipped = false): string {
@@ -255,7 +260,7 @@ async function sessionUnits(
   terms: string[],
 ) {
   const key = JSON.stringify([
-    "local-command-v8-search-utf16",
+    "local-command-v9-search-verified",
     sessionId,
     cwd,
     lastModified,
@@ -267,13 +272,16 @@ async function sessionUnits(
   const hit = entries.get(key);
   if (hit && hit.expiresAt > now) return hit;
   const index = searchIndex();
-  const bits = await index.read(sessionId, key);
-  if (bits && !mayMatch(bits, terms)) return { units: [], truncated: false };
+  const filter = await index.read(sessionId, key);
+  if (filter && !mayMatch(filter.bits, terms)) return { units: [], truncated: filter.truncated };
   const pending = indexing.get(key);
   if (pending) return pending;
   const work = (async () => {
     const batch = searchBatch(await commandHistory(sessionId, cwd));
-    if (!bits) await index.put(sessionId, key, makeFilter(batch.units));
+    // File verification can recover without a change to size or mtime.
+    // Return verified hits for this query only, then recheck on the next one.
+    if (batch.unverified) return batch;
+    if (!filter) await index.put(sessionId, key, makeFilter(batch.units), batch.truncated);
     const chars = batch.units.reduce((n, u) => n + u.text.length, 0);
     let used = chars;
     for (const [k, v] of entries)

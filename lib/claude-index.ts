@@ -45,24 +45,29 @@ export function searchIndex() {
     async read(id: string, version: string) {
       try {
         const data = await readFile(file(id));
-        const bits = data.subarray(128);
+        // Include a one-byte truncation flag in the checksummed payload.
+        // Even a negative filter result may have omitted part of a session.
+        const payload = data.subarray(128);
+        const bits = payload.subarray(1);
         if (
+          (payload[0] === 0 || payload[0] === 1) &&
           bits.length >= 512 &&
           bits.length <= 65536 &&
           !(bits.length & (bits.length - 1)) &&
-          data.toString("ascii", 0, 128) === digest(version) + digest(bits)
+          data.toString("ascii", 0, 128) === digest(version) + digest(payload)
         )
-          return bits;
+          return { bits, truncated: payload[0] === 1 };
       } catch {
         /* absent or unreadable index falls back to SDK */
       }
     },
-    async put(id: string, version: string, bits: Buffer) {
+    async put(id: string, version: string, bits: Buffer, truncated: boolean) {
       const target = file(id),
         tmp = target + "." + randomUUID();
       try {
         await mkdir(root, { mode: 0o700, recursive: true });
-        await writeFile(tmp, Buffer.concat([Buffer.from(digest(version) + digest(bits)), bits]), {
+        const payload = Buffer.concat([Buffer.from([truncated ? 1 : 0]), bits]);
+        await writeFile(tmp, Buffer.concat([Buffer.from(digest(version) + digest(payload)), payload]), {
           mode: 0o600,
           flag: "wx",
         });
