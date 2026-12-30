@@ -62,7 +62,7 @@ interface Props {
   onMention: (path: string) => void;
   refreshKey?: number;
   fileRequest: FileRequest | null;
-  onValidated: (cwd: string) => void;
+  onValidated: (spellings: readonly string[]) => void;
   onFileHandled: (request: FileRequest) => void;
 }
 interface FileIdentity {
@@ -113,10 +113,13 @@ export function Panels(props: Props) {
         const data = await response.json();
         if (!response.ok || !data.success) throw Error(data.error || "无法访问项目目录");
         if (ac.signal.aborted) return;
-        onValidated(cwd);
+        const fileCwd = typeof data.fileCwd === "string" ? data.fileCwd : cwd;
+        // macOS may resolve a different spelling of this very directory.
+        // Keep both without folding paths on case-sensitive volumes.
+        onValidated(fileCwd === cwd ? [cwd] : [cwd, fileCwd]);
         setReady({
           cwd,
-          fileCwd: typeof data.fileCwd === "string" ? data.fileCwd : cwd,
+          fileCwd,
           checkFileSpelling: data.checkFileSpelling === true,
           terminalCwd: typeof data.terminalCwd === "string" ? data.terminalCwd : undefined,
         });

@@ -258,7 +258,7 @@ function Workspace() {
   const [baseMessages, setMessages] = useState<Message[]>([]);
   const [activePanel, setActivePanel] = useState<PanelTab | null>(null);
   const [fileRequest, setFileRequest] = useState<FileRequest | null>(null);
-  const [validatedRoot, setValidatedRoot] = useState<string>();
+  const [validatedRoot, setValidatedRoot] = useState<readonly string[]>();
   // Project validation can outlive the originating click. Discard it before
   // another project's file panel mounts, even if the user later returns.
   if (fileRequest && (fileRequest.cwd !== cwd || fileRequest.sessionId !== id || activePanel !== "files")) {

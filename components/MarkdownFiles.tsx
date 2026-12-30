@@ -18,7 +18,7 @@ import { ImagePreview } from "./ImagePreview";
 
 // A location supplied by the local catalog, independent of the session cwd.
 export const MarkdownHomeContext = createContext<string | undefined>(undefined);
-export const MarkdownRootContext = createContext<string | undefined>(undefined);
+export const MarkdownRootContext = createContext<readonly string[] | undefined>(undefined);
 export const MarkdownLinkContext = createContext(false);
 
 interface FileBase {
@@ -74,10 +74,6 @@ export function MarkdownImage({
   chat?: boolean;
 }) {
   const home = useContext(MarkdownHomeContext);
-  const insideLink = useContext(MarkdownLinkContext);
-  const validated = useContext(MarkdownRootContext);
-  const { t } = useI18n();
-  const [failed, setFailed] = useState<string>();
   delete props.node;
   if (typeof src !== "string" || !src) return <span>{alt}</span>;
   const filePath = resolveLocalFileHref(src, baseDir, relativeRoot, home);
@@ -85,14 +81,43 @@ export function MarkdownImage({
   if (!filePath && !/^(?:https?:)?\/\/[^/\\]/i.test(src)) {
     return <UnresolvedFile href={src}>{alt}</UnresolvedFile>;
   }
-  const mediaSrc = filePath ? getFileApiUrl(filePath, "read", sourceSessionId) : src;
-  // A user can explicitly open the project after the first image load was
-  // refused. Retry only its local media, never unrelated or remote URLs.
-  const attempt = validated && filePath && isFilePathWithin(filePath, validated) ? "validated:" + mediaSrc : mediaSrc;
-  if (failed === attempt) {
+  const url = filePath ? getFileApiUrl(filePath, "read", sourceSessionId) : src;
+  return (
+    <MarkdownMedia
+      key={url}
+      {...props}
+      alt={alt}
+      src={src}
+      url={url}
+      filePath={filePath}
+      chat={chat}
+    />
+  );
+}
+
+function MarkdownMedia({
+  url, src, alt, filePath, chat, ...props
+}: Omit<ComponentProps<"img">, "src"> & {
+  url: string;
+  src: string;
+  filePath: string | null;
+  chat?: boolean;
+}) {
+  const insideLink = useContext(MarkdownLinkContext);
+  const roots = useContext(MarkdownRootContext);
+  const { t } = useI18n();
+  const validated = !!filePath && !!roots?.some((root) => isFilePathWithin(filePath, root));
+  // A pending request can report a refusal *after* the user opens the
+  // project. Remember when it began, instead of attributing that refusal
+  // to the newly validated root. Never restart working audio or video.
+  const [startedValidated] = useState(validated);
+  const [failed, setFailed] = useState<"initial" | "retry">();
+  const retry = failed === "initial" && !startedValidated && validated;
+  if (failed && !retry) {
     return <span title={src}>{alt} <small>({t("files.mediaUnavailable")})</small></span>;
   }
-  const onError = () => setFailed(attempt);
+  const mediaSrc = retry ? url + "&v=retry" : url;
+  const onError = () => setFailed(retry ? "retry" : "initial");
   const mediaPath = filePath ?? src.split(/[?#]/, 1)[0];
   const label = alt?.trim() ? alt : undefined;
   // Chat also accepts Markdown images naming a generated audio or video clip.

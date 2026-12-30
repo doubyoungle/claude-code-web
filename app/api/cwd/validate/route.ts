@@ -34,7 +34,9 @@ export async function POST(req: Request) {
     if (body.requireAccess === true) {
       const roots = await getAllowedFileRoots();
       if (!isFilePathAllowed(normalizedCwd, roots) || !isExistingFilePathAllowed(normalizedCwd, roots)) {
-        return NextResponse.json({ error: "当前项目尚未授权，请先手动打开项目文件面板。" }, { status: 403 });
+        return NextResponse.json({
+          error: "当前项目尚未授权。请关闭此面板，再点击对话顶部的「文件」授权访问项目目录。",
+        }, { status: 403 });
       }
     }
     let stat: Stats;
