@@ -5,6 +5,7 @@ import { basename, win32 } from "node:path";
 import { homedir } from "os";
 import type { IPty } from "node-pty";
 import { samePath } from "./paths";
+import { sliceUtf16 } from "./utf16.mjs";
 import { sanitizeProjectCommandEnvironment } from "./project-command-env";
 import { resolveWindowsExecutable, windowsEnvironmentValue } from "./claude-env.mjs";
 import { windowsTerminalCwd } from "./terminal-cwd";
@@ -325,7 +326,8 @@ export function createTerminal(cwd: string, cols: number, rows: number, id: stri
   pty.onData((data) => {
     record.backlog += data;
     // Cut back once it has doubled, not on every chunk: each cut copies the whole replay.
-    if (record.backlog.length > 2 * MAX_BACKLOG) record.backlog = record.backlog.slice(-MAX_BACKLOG);
+    if (record.backlog.length > 2 * MAX_BACKLOG)
+      record.backlog = sliceUtf16(record.backlog, record.backlog.length - MAX_BACKLOG);
     record.offset += data.length;
     emit(record, { type: "output", data, offset: record.offset });
   });
@@ -407,13 +409,13 @@ export function subscribeTerminal(
   if (record.cleanupTimer) clearTimeout(record.cleanupTimer);
   record.cleanupTimer = null;
   record.cleanupAt = null;
-  const backlog = record.backlog.slice(-MAX_BACKLOG);
+  const backlog = sliceUtf16(record.backlog, record.backlog.length - MAX_BACKLOG);
   const start = record.offset - backlog.length;
   const reset = after === undefined || after < start || after > record.offset;
   return {
     output: {
       type: "output",
-      data: reset ? backlog : backlog.slice(after - start),
+      data: reset ? backlog : sliceUtf16(backlog, after - start),
       offset: record.offset,
       reset,
     },
