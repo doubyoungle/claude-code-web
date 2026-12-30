@@ -1,4 +1,5 @@
 import { TERMINALS_PER_STREAM } from "@/lib/terminal-limits";
+import { desktopStreamSignal } from "@/lib/desktop-stream";
 import { pageStreamLabel, registerPageStream } from "@/lib/page-stream-registry";
 import { getTerminalCwd, subscribeTerminal, type TerminalEvent } from "@/lib/terminal-manager";
 
@@ -27,6 +28,7 @@ export async function GET(req: Request) {
   }
 
   const activeCount = [...terminals.keys()].filter((id) => getTerminalCwd(id) !== undefined).length;
+  const signal = desktopStreamSignal(req.signal);
   let closeStream: (closeController: boolean) => void = () => {};
   const stream = new ReadableStream<Uint8Array>(
     {
@@ -44,7 +46,7 @@ export async function GET(req: Request) {
           if (heartbeat) clearInterval(heartbeat);
           for (const unsubscribe of unsubscribes.values()) unsubscribe();
           unsubscribes.clear();
-          req.signal.removeEventListener("abort", abort);
+          signal.removeEventListener("abort", abort);
           if (closeController) {
             try {
               controller.close();
@@ -84,8 +86,8 @@ export async function GET(req: Request) {
           if (subscription.exited) send({ type: "exit", exitCode: subscription.exitCode ?? 0, id });
         }
         if (closed) return;
-        req.signal.addEventListener("abort", abort, { once: true });
-        if (req.signal.aborted) {
+        signal.addEventListener("abort", abort, { once: true });
+        if (signal.aborted) {
           abort();
           return;
         }

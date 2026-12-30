@@ -41,6 +41,7 @@ import { readTextPreviewChunk } from "@/lib/text-preview";
 import { registerFileWatch } from "@/lib/file-watch-registry";
 import { FILE_WATCH_HEARTBEAT_MS } from "@/lib/file-version";
 import { pageStreamLabel, registerPageStream } from "@/lib/page-stream-registry";
+import { desktopStreamSignal } from "@/lib/desktop-stream";
 import { frameAncestorsDirective } from "@/lib/frame-ancestors";
 import { streamFile } from "@/lib/file-stream-response";
 import { grantHtmlPreview, htmlEntryError, htmlPreviewRoot, htmlPreviewUrl } from "@/lib/html-preview";
@@ -584,6 +585,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     }
 
     if (type === "watch") {
+      const signal = desktopStreamSignal(request.signal);
       if (stat && !stat.isFile()) {
         return NextResponse.json({ error: "Not a file" }, { status: 400 });
       }
@@ -660,6 +662,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
             const releaseCount = registerFileWatch();
             const releasePage = registerPageStream(pageStreamLabel("file-watch", request));
             releaseWatch = () => {
+              signal.removeEventListener("abort", onAbort);
               releaseCount();
               releasePage();
             };
@@ -680,11 +683,11 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
                 /* ignore */
               }
             };
-            if (request.signal.aborted) {
+            if (signal.aborted) {
               onAbort();
               return;
             }
-            request.signal.addEventListener("abort", onAbort, { once: true });
+            signal.addEventListener("abort", onAbort, { once: true });
             // The client snapshots only after this event, so emit it after the
             // watcher exists to avoid dropping changes between those steps.
             send("connected", { filePath });

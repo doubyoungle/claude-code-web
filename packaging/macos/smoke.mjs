@@ -17,7 +17,7 @@ await once(probe, "listening");
 const port = String(probe.address().port);
 await new Promise((done) => probe.close(done));
 const home = mkdtempSync(join(tmpdir(), "desktop-smoke-"));
-const processHandle = spawn(join(resources, "bin/node"), ["server.js"], {
+const processHandle = spawn(join(resources, "bin/node"), ["desktop-lifetime.mjs"], {
   cwd: join(resources, "runtime"),
   env: {
     HOME: home,
@@ -25,6 +25,7 @@ const processHandle = spawn(join(resources, "bin/node"), ["server.js"], {
     HOSTNAME: host,
     PORT: port,
     CLAUDE_WEB_DESKTOP: "1",
+    CLAUDE_WEB_APP_PID: String(process.pid),
     NEXT_TELEMETRY_DISABLED: "1",
   },
   stdio: "inherit",

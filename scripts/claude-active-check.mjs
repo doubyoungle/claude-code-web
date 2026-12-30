@@ -69,12 +69,15 @@ try {
   child.stdin.end();
   const cli = writeCliFixture(cwd, `
 const emit = o => console.log(JSON.stringify(o));
+const index = process.argv.indexOf("--resume");
+const session_id = index >= 0 ? process.argv[index+1]
+  : process.argv.find(arg => arg.startsWith("--resume="))?.slice("--resume=".length);
 require("node:readline").createInterface({input:process.stdin}).on("line", line => {
   const m = JSON.parse(line);
   if (m.type === "control_request") emit({type:"control_response",response:{
     subtype:"success",request_id:m.request_id,response:{settings_applied:true,hooks_applied:true}
   }});
-  if (m.type === "user") emit({type:"result",subtype:"success",session_id:process.argv[process.argv.indexOf("--resume")+1],
+  if (m.type === "user") emit({type:"result",subtype:"success",session_id,
     uuid:crypto.randomUUID(),is_error:false,result:"fixture"});
 });
 `);
@@ -91,8 +94,11 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
     }));
     const body = await response.text();
     assert.equal(response.status, status);
-    if (status === 200) assert.equal(JSON.parse(body.trim().split("\n").at(-1)).done, true);
-    else assert.match(body, /CLI/);
+    if (status === 200) {
+      const last = JSON.parse(body.trim().split("\n").at(-1));
+      assert.equal(last.done, true);
+      assert.equal(last.id, id, "CLI must resume the requested session");
+    } else assert.match(body, /CLI/);
   };
   const project = await claudeProjectDir(cwd, config);
   const file = (id) => join(project, id + ".jsonl");

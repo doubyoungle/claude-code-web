@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { createServer as httpServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -26,6 +26,7 @@ try {
   symlinkSync(resolve("node_modules"), join(runtime, "node_modules"));
   execFileSync("rsync", ["-a", "--exclude=cache", "--exclude=dev", ".next/", join(runtime, ".next/")]);
   const serverFile = join(runtime, "server.js");
+  copyFileSync("packaging/macos/desktop-lifetime.mjs", join(runtime, "desktop-lifetime.mjs"));
   const nextServer = `
     require("next/dist/server/lib/start-server").startServer({
       dir: __dirname, hostname: process.env.HOSTNAME, port: Number(process.env.PORT),
@@ -91,11 +92,26 @@ try {
     assert.equal(response.status, 200, path);
     return response.json();
   };
-  for (let i = 1; i <= 10; i++) {
+  const watched = join(root, "watched.txt");
+  writeFileSync(watched, "fixture");
+  const fileUrl = "/api/files/" + watched.split("/").filter(Boolean).map(encodeURIComponent).join("/") + "?type=watch";
+  for (let i = 1; i <= 11; i++) {
+    const crash = i === 11;
+    // Self-expire the test child if the launcher-loss guard regresses.
+    if (crash) writeFileSync(serverFile, nextServer + "\nsetTimeout(() => process.exit(90), 15000).unref();");
     const ready = await command("start");
     assert.match(ready, /^ready \d+$/);
     const pid = Number(ready.split(" ")[1]);
     await post("/api/cwd/validate", { cwd: root });
+    const watches = await Promise.all(["/api/claude/watch", fileUrl].map(async (path) => {
+      const res = await fetch(endpoint + path, {
+        headers: { "x-claude-web": "1" }, signal: AbortSignal.timeout(13000),
+      });
+      assert.equal(res.status, 200, path);
+      const reader = res.body.getReader();
+      assert.equal((await reader.read()).done, false);
+      return reader;
+    }));
     const { id } = await post("/api/terminal", { cwd: root });
     const stream = await fetch(endpoint + "/api/terminal/events?t=" + id, { signal: AbortSignal.timeout(13000) });
     assert.equal(stream.status, 200);
@@ -109,10 +125,22 @@ try {
     }
     const pty = Number(text.match(/pty=(\d+)/)[1]);
     const before = Date.now();
-    assert.equal(await command("stop"), "stopped");
+    if (crash) {
+      driver.kill("SIGKILL");
+      await exited;
+      for (let n = 0; n < 165; n++) {
+        try { process.kill(pid, 0); } catch (error) {
+          assert.equal(error.code, "ESRCH");
+          break;
+        }
+        await pause(100);
+      }
+      assert.ok(Date.now() - before < 10000, "Server outlived the launcher shutdown deadline");
+    } else assert.equal(await command("stop"), "stopped");
+    for (const watch of watches) await watch.cancel().catch(() => {});
     await reader.cancel().catch(() => {});
     for (const child of [pid, pty]) assert.throws(() => process.kill(child, 0), { code: "ESRCH" });
-    console.log("Cycle", i, "stopped in", Date.now() - before, "ms, server and PTY exited");
+    console.log(crash ? "Launcher crash" : "Cycle " + i, "stopped in", Date.now() - before, "ms, server and PTY exited");
   }
 } catch (error) {
   if (existsSync(log)) console.error(readFileSync(log, "utf8").slice(-1600));

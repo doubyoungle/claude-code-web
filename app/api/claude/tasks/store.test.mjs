@@ -105,3 +105,51 @@ test("submission receipts survive job completion and dismissal without keeping p
   assert.deepEqual(submissionStatus(key), expected);
   assert.deepEqual(submissionStatus("another-request"), { status: "unknown" });
 });
+
+test("a finished request cannot be replayed after dismissal or late cancellation until its receipt expires", async (t) => {
+  const { prepareSubmission, releaseSubmission, cancelSubmission, submissionStatus } = await import("./store.ts");
+  let now = 1_000;
+  t.mock.method(Date, "now", () => now);
+  const key = "delayed-retry";
+  const job = startJob("same-session", "/tmp", [], "first", new AbortController(), key);
+  const expected = submissionStatus(key);
+  completeJob(job);
+  const retry = new AbortController();
+  assert.equal(prepareSubmission(key, retry), false);
+  dismiss(job.info.id);
+  assert.equal(prepareSubmission(key, retry), false);
+
+  const next = new AbortController();
+  assert.equal(prepareSubmission("distinct-request", next), true);
+  const successor = startJob(job.info.id, "/tmp", [], "another turn", next, "distinct-request");
+  releaseSubmission("distinct-request", next);
+  now += 15 * 60_000;
+  assert.equal(cancelSubmission(key), true);
+  assert.equal(next.signal.aborted, false);
+  assert.deepEqual(submissionStatus(key), expected);
+  assert.equal(prepareSubmission(key, retry), false);
+  completeJob(successor);
+  dismiss(job.info.id);
+
+  now++;
+  assert.deepEqual(submissionStatus(key), { status: "unknown" });
+  assert.equal(prepareSubmission(key, retry), true);
+  assert.equal(retry.signal.aborted, false);
+  releaseSubmission(key, retry);
+});
+
+test("receipt replay protection covers stopped and failed runs and stays bounded", async () => {
+  const { prepareSubmission, releaseSubmission, submissionStatus } = await import("./store.ts");
+  const controller = new AbortController();
+  for (let i = 0; i <= 256; i++) {
+    const job = startJob("bounded", "/tmp", [], "turn", new AbortController(), "bounded-" + i);
+    if (i === 255) stopJob(job.info.id, job.info.runId);
+    if (i === 256) publish(job, { error: "failed" });
+    completeJob(job);
+    dismiss(job.info.id);
+  }
+  assert.deepEqual(submissionStatus("bounded-0"), { status: "unknown" });
+  assert.equal(prepareSubmission("bounded-0", controller), true);
+  releaseSubmission("bounded-0", controller);
+  for (const i of [1, 255, 256]) assert.equal(prepareSubmission("bounded-" + i, controller), false);
+});

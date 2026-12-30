@@ -11,13 +11,24 @@ func runLifecycleTest() {
     func send(_ value: String) {
         FileHandle.standardOutput.write(Data((value + "\n").utf8))
     }
-    service.started = { send("ready \(service.child!.processIdentifier)") }
+    var running: Process?
+    service.started = {
+        running = service.child
+        send("ready \(service.child!.processIdentifier)")
+    }
     service.failed = { _ in send("refused") }
     var leaving = false
     service.changed = {
         if service.child == nil {
             if leaving { exit(0) }
-            if service.detail == "服务已停止" { send("stopped") }
+            if service.detail == "服务已停止" {
+                if let process = running, process.terminationReason == .uncaughtSignal {
+                    send("killed \(process.terminationStatus)")
+                } else {
+                    send("stopped")
+                }
+                running = nil
+            }
         }
     }
     DispatchQueue.global().async {

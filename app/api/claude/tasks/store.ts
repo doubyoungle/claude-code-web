@@ -26,22 +26,30 @@ const cancelled = (cancelHost.claudeCancelled ??= new Map<string, number>());
 const preparing = (cancelHost.claudePreparing ??= new Map<string, AbortController>());
 const receiptLimit = 256;
 const receiptLifetime = 15 * 60_000;
-type Receipt = Pick<TaskInfo, "id" | "cwd" | "runId" | "ended">;
+type Receipt = Pick<TaskInfo, "id" | "cwd" | "runId"> & { ended: number };
 const receiptHost = globalThis as typeof globalThis & { claudeReceipts?: Map<string, Receipt> };
 const receipts = (receiptHost.claudeReceipts ??= new Map<string, Receipt>());
 
+function submissionReceipt(key: string) {
+  const receipt = receipts.get(key);
+  if (receipt && Date.now() - receipt.ended > receiptLifetime) {
+    receipts.delete(key);
+    return;
+  }
+  return receipt;
+}
 export function submissionStatus(key: string) {
   const active = Array.from(store.jobs.values()).find(job => job.requestId === key)?.info;
-  const task = active ?? receipts.get(key);
-  if (task && (!task.ended || Date.now() - task.ended <= receiptLifetime)) {
+  const task = active ?? submissionReceipt(key);
+  if (task) {
     return { status: "accepted", task: { id: task.id, cwd: task.cwd, runId: task.runId } };
   }
   return { status: preparing.has(key) ? "pending" : "unknown" };
 }
-// A submission owns its key from body parsing through startJob. A second
-// request cannot steal that key or route a stop to a different session.
+// Keep the key reserved while a completed run can still be recovered. A
+// delayed retry must not submit another turn or overwrite the original receipt.
 export function prepareSubmission(key: string, controller: AbortController) {
-  if (preparing.has(key) || [...store.jobs.values()].some((job) => job.requestId === key)) return false;
+  if (submissionStatus(key).status !== "unknown") return false;
   preparing.set(key, controller);
   if (submissionCancelled(key)) controller.abort();
   return true;
@@ -57,7 +65,8 @@ export function cancelSubmission(key: string) {
     pending.abort();
     return true;
   }
-  if (cancelled.has(key)) return true;
+  // A late stop for a completed run must not cancel a future submission.
+  if (submissionReceipt(key) || cancelled.has(key)) return true;
   for (const [id, time] of cancelled) if (Date.now() - time > 300000) cancelled.delete(id);
   if (cancelled.size >= 1024) return false;
   cancelled.set(key, Date.now());

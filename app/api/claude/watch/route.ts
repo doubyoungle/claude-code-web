@@ -1,4 +1,5 @@
 import { cliBusy } from "../cli-busy";
+import { desktopStreamSignal } from "@/lib/desktop-stream";
 import { taskEncoder } from "@/app/claude/task-wire";
 import { subscribeTasks } from "../tasks/store";
 import { claudeDir } from "../../../../lib/claude-env.mjs";
@@ -14,6 +15,7 @@ export function GET(request: Request) {
   if (!allowed(request)) return Response.json({ error: "仅限本机工作区" }, { status: 403 });
   const id = new URL(request.url).searchParams.get("id");
   if (id && !sessionIdPattern.test(id)) return Response.json({ error: "会话 ID 无效" }, { status: 400 });
+  const signal = desktopStreamSignal(request.signal);
   let cleanup: () => void;
   const stream = new ReadableStream({
     start(controller) {
@@ -34,7 +36,7 @@ export function GET(request: Request) {
         clearInterval(heartbeat);
         unsubscribe();
         detachTasks();
-        request.signal.removeEventListener("abort", close);
+        signal.removeEventListener("abort", close);
       };
       const send = (event: object) => {
         if (closed) return;
@@ -69,8 +71,8 @@ export function GET(request: Request) {
         poll = setTimeout(check, 1500);
       };
       void check();
-      if (request.signal.aborted) return close();
-      request.signal.addEventListener("abort", close, { once: true });
+      if (signal.aborted) return close();
+      signal.addEventListener("abort", close, { once: true });
     },
     cancel() {
       cleanup();

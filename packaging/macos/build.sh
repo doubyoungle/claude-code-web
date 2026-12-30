@@ -89,6 +89,7 @@ rsync -a --safe-links --exclude='.git' --exclude='/build/' --exclude='.env*' --e
   --exclude='claude-agent-sdk-win32-*' .next/standalone/ "$runtime/"
 rsync -a --safe-links --exclude='.env*' .next/static/ "$runtime/.next/static/"
 rsync -a --safe-links --exclude='.env*' public/ "$runtime/public/"
+cp packaging/macos/desktop-lifetime.mjs "$runtime/"
 # Native bindings and SDK lazy imports aren't always included by Next tracing.
 rsync -a --safe-links node_modules/@anthropic-ai/claude-agent-sdk/ "$runtime/node_modules/@anthropic-ai/claude-agent-sdk/"
 mkdir -p "$runtime/node_modules/node-pty/prebuilds"

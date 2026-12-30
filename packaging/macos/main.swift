@@ -86,7 +86,7 @@ final class DesktopService {
             let runtime = resources.appendingPathComponent("runtime")
             let process = Process()
             process.executableURL = resources.appendingPathComponent("bin/node")
-            process.arguments = ["server.js"]
+            process.arguments = ["desktop-lifetime.mjs"]
             process.currentDirectoryURL = runtime
             var environment = ProcessInfo.processInfo.environment
             for key in ["NEXT_MANUAL_SIG_HANDLE", "NODE_OPTIONS", "NODE_PATH", "NODE_EXTRA_CA_CERTS", "KEEP_ALIVE_TIMEOUT", "__NEXT_PRIVATE_STANDALONE_CONFIG"] {
@@ -95,6 +95,7 @@ final class DesktopService {
             environment["HOSTNAME"] = "127.0.0.1"
             environment["PORT"] = String(port)
             environment["CLAUDE_WEB_DESKTOP"] = "1"
+            environment["CLAUDE_WEB_APP_PID"] = String(getpid())
             environment["NEXT_TELEMETRY_DISABLED"] = "1"
             environment["PATH"] = [resources.appendingPathComponent("bin").path, home.appendingPathComponent(".local/bin").path, "/opt/homebrew/bin", "/usr/local/bin", environment["PATH"] ?? "/usr/bin:/bin"].joined(separator: ":")
             process.environment = environment
