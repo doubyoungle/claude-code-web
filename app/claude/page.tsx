@@ -299,8 +299,10 @@ function Workspace() {
       ? "inherit"
       : (catalog?.defaultPermission ?? "strict"));
   const [tools, setTools] = useState<Tools>("coding");
+  type ReturnMode = Exclude<Mode, "plan" | "bypassPermissions">;
+  const beforePlan = useRef<ReturnMode>("strict");
   const choices = useRef(
-    new Map<string, { model: string; effort: string; mode: Mode | null; tools: Tools }>(),
+    new Map<string, { model: string; effort: string; mode: Mode | null; tools: Tools; beforePlan: ReturnMode }>(),
   );
   function switchChoices(next: string) {
     if (id)
@@ -309,13 +311,14 @@ function Workspace() {
         effort,
         mode: explicit === "bypassPermissions" ? null : explicit,
         tools,
+        beforePlan: beforePlan.current,
       });
     const saved = choices.current.get(next);
     setModel(saved?.model ?? "");
     setEffort(saved?.effort ?? "");
     setTools(saved?.tools ?? "coding");
     setPermission(saved?.mode ?? null);
-    beforePlan.current = "strict";
+    beforePlan.current = saved?.beforePlan ?? "strict";
   }
   const levels = availableLevels(runtime, model);
   const modelCatalog = {
@@ -336,11 +339,18 @@ function Workspace() {
     if (effort && !availableLevels(runtime, value).some((l) => l === effort)) setEffort("");
   }
 
-  const plan = permission === "plan";
-  const beforePlan = useRef<Mode>("strict");
+  // Show the effective tool restriction without overriding the CLI's inherited setting.
+  const effectiveMode = permission === "inherit" ? runtime?.mode : permission;
+  const plan = effectiveMode === "plan";
   function setPlan(enabled: boolean) {
-    if (enabled && !plan) beforePlan.current = permission === "bypassPermissions" ? "strict" : permission;
-    setPermission(enabled ? "plan" : plan ? beforePlan.current : "strict");
+    if (enabled) {
+      if (permission !== "plan")
+        beforePlan.current = permission === "bypassPermissions" || plan ? "strict" : permission;
+      setPermission("plan");
+    } else {
+      const previous = permission === "plan" ? beforePlan.current : "strict";
+      setPermission(previous === "inherit" && runtime?.mode === "plan" ? "strict" : previous);
+    }
   }
   function choosePermission(value: string) {
     if (!validMode(value)) return;
@@ -866,7 +876,6 @@ function Workspace() {
         setDraft(drafts.current.get(nextDraftKey) || "");
       } else if (!nextId) setDraft("");
       if (nextId !== id || !nextId) {
-        beforePlan.current = "strict";
         switchChoices(nextId);
       }
       if (path !== cwd) {
@@ -1954,7 +1963,11 @@ function Workspace() {
                     disabled={busy}
                     value={permission}
                     onChange={(e) => choosePermission(e.target.value)}
-                    title={permissionModes[permission][1] + "。MCP 工具始终单独确认。"}
+                    title={permissionModes[permission][1] + (plan
+                      ? "。计划模式仅提供只读工具。"
+                      : effectiveMode === "dontAsk"
+                        ? "。MCP 工具需要额外确认时会被拒绝。"
+                        : "。MCP 工具单独确认。")}
                   >
                     {Object.entries(permissionModes).map(([value, [label, detail]]) => (
                       <option key={value} value={value} title={detail}>

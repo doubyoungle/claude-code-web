@@ -67,6 +67,34 @@ try {
   const row = (i) => page.locator(".chat-transcript > div").nth(i);
   await node(17).waitFor({ state: "attached" });
   await page.waitForTimeout(400);
+  // Hover in the empty rail below the final node. The preview should open
+  // with the current reading turn visible, even when the preview scrolls.
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  const lock = page.locator("[data-minimap-lock]");
+  await page.waitForFunction(() => {
+    const last = document.querySelector('[data-minimap-node-index="17"]');
+    const control = document.querySelector("[data-minimap-lock]");
+    return last && control && control.getBoundingClientRect().top - last.getBoundingClientRect().bottom > 10;
+  });
+  const [railX] = await point(17);
+  await page.mouse.move(railX, (await lock.boundingBox()).y - 8);
+  const preview = page.locator("[data-minimap-preview-box]");
+  const current = preview.locator("[data-located]");
+  await current.waitFor();
+  const index = await page.locator("[data-minimap-node-active]").getAttribute("data-minimap-node-index");
+  assert(Number(index) > 0);
+  assert.equal(await current.getAttribute("data-turn-index"), index);
+  await page.waitForFunction(() => {
+    const list = document.querySelector("[data-minimap-preview-box]");
+    const turn = list?.querySelector("[data-located]")?.getBoundingClientRect();
+    const bounds = list?.getBoundingClientRect();
+    return turn && turn.top >= bounds.top - 1 && turn.bottom <= bounds.bottom + 1;
+  });
+  await page.mouse.move(0, 0);
+  await preview.waitFor({ state: "hidden" });
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await page.waitForTimeout(300);
+  console.log("Reading turn visible in minimap preview");
   const rail = await node(0).evaluate((n) => [
     n.parentElement.clientHeight,
     n.parentElement.parentElement.clientHeight,

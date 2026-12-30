@@ -238,10 +238,30 @@ try {
     await page.getByLabel("移除 " + type + ".png").waitFor();
   }
   await page.getByLabel("移除 paste.png").click();
+  async function attach(files) {
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "添加附件" }).click();
+    await (await chooser).setFiles(files);
+  }
+  await attach([
+    { name: "说明.txt", mimeType: "text/plain", buffer: Buffer.from("中文附件") },
+    { name: "guide.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n%%EOF") },
+  ]);
+  await page.getByLabel("移除 说明.txt").waitFor();
+  await page.getByLabel("移除 guide.pdf").waitFor();
+  await attach(Array.from({ length: 11 }, (_, i) => ({
+    name: "overflow-" + i + ".txt", mimeType: "text/plain", buffer: Buffer.from("test"),
+  })));
+  const limit = page.getByRole("alert").filter({ hasText: "单次最多发送 10 个附件" });
+  await limit.getByLabel("关闭").click();
   await page.getByLabel("发送", { exact: true }).click();
   await page.getByText("回复成功").first().waitFor();
-  assert.equal(requests.at(-1).attachments[0].name, "drop.png");
-  console.log("Rename, fork, both downloads, delete, paste, drop, attachment-only send passed");
+  const files = requests.at(-1).attachments;
+  assert.deepEqual(files.map((file) => [file.name, file.mimeType]), [
+    ["drop.png", "image/png"], ["说明.txt", "text/plain"], ["guide.pdf", "application/pdf"],
+  ]);
+  assert.equal(Buffer.from(files[1].data, "base64").toString(), "中文附件");
+  console.log("Session actions, downloads, paste, drop, mixed file picker and attachment limit passed");
   if (process.env.UI_CAPTURE) await page.screenshot({ path: process.env.UI_CAPTURE });
   assert.deepEqual(errors, []);
   await page.getByRole("button", { name: "启用工具", exact: true }).click();
