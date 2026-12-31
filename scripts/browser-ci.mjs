@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { createRequire } from "node:module";
+import { assertDesktopStop, stopServer } from "../packaging/macos/check-stop.mjs";
 
 const args = process.argv.slice(2);
 if (args.length && (process.platform !== "darwin" || args.length !== 2 || args[0] !== "--app" || !args[1])) {
@@ -35,6 +36,7 @@ const server = spawn(command, entry, {
 const exited = once(server, "exit");
 const lines = createInterface({ input: server.stdout });
 const startup = setTimeout(() => server.kill(), 60000);
+let shutdown, desktopBrowser;
 try {
   await new Promise((resolve, reject) => {
     lines.on("line", (line) => {
@@ -52,11 +54,24 @@ try {
     const [code, signal] = await once(check, "exit");
     if (code !== 0 || server.exitCode !== null || server.signalCode) throw new Error(`${name} failed (${signal ?? code})`);
   }
+  // Keep a real subscription and its reconnect loop alive until the packaged
+  // server exits. Closing the page first conceals keep-alive shutdown bugs.
+  if (resources) {
+    const { chromium } = await import("playwright");
+    desktopBrowser = await chromium.launch();
+    const page = await desktopBrowser.newPage({ locale: "zh-CN" });
+    await page.goto("http://127.0.0.1:30142/", { waitUntil: "domcontentloaded" });
+    await page.getByLabel("同步在线", { exact: true }).first().waitFor({ state: "attached" });
+    console.log("Desktop watch online, keeping the page open through shutdown");
+  }
 } finally {
   clearTimeout(startup);
-  server.kill();
-  const force = setTimeout(() => server.kill("SIGKILL"), 5000);
-  await exited;
-  clearTimeout(force);
-  await rm(home, { recursive: true, force: true, maxRetries: 5 });
+  try {
+    shutdown = await stopServer(server, exited, 5000);
+    if (resources) console.log("Desktop shutdown", shutdown);
+  } finally {
+    await desktopBrowser?.close();
+    await rm(home, { recursive: true, force: true, maxRetries: 5 });
+  }
 }
+if (resources) assertDesktopStop(shutdown);

@@ -3,11 +3,12 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
+import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { verifyDesktopTerminal } from "../check-runtime.mjs";
+import { assertDesktopStop, stopServer } from "./check-stop.mjs";
 
 const resources = resolve(process.argv[2], "Contents/Resources");
 const host = "127.0.0.1";
@@ -31,6 +32,7 @@ const processHandle = spawn(join(resources, "bin/node"), ["desktop-lifetime.mjs"
   stdio: "inherit",
 });
 const exited = once(processHandle, "exit");
+let shutdown, idle, idleClosed, closedByServer;
 try {
   const endpoint = "http://" + host + ":" + port;
   let response;
@@ -50,12 +52,25 @@ try {
   }
   assert.equal((await fetch(endpoint + "/api/claude")).status, 403);
   assert.equal((await fetch(endpoint + "/_next/image?url=%2Ficon.svg&w=64&q=75")).status, 404);
+  // A browser can preconnect without sending HTTP headers. Keep the socket
+  // open through a real request so the server has time to accept it.
+  idle = createConnection({ host, port: Number(port) });
+  idleClosed = new Promise((resolve) => idle.once("close", () => resolve(true)));
+  idle.on("error", () => {}); // A reset during shutdown also closes a preconnection.
+  await once(idle, "connect");
+  idle.resume();
   await verifyDesktopTerminal(endpoint, home);
-  console.log("Desktop runtime, static assets, both routes and API boundary OK");
+  assert.ok(!idle.destroyed && !idle.bytesRead && !idle.bytesWritten, "Expected an open, unused preconnection");
 } finally {
-  if (processHandle.exitCode === null) processHandle.kill("SIGTERM");
-  const watchdog = setTimeout(() => processHandle.kill("SIGKILL"), 5000);
-  await exited;
-  clearTimeout(watchdog);
-  rmSync(home, { recursive: true, force: true });
+  try {
+    shutdown = await stopServer(processHandle, exited, 5000);
+    if (idleClosed) closedByServer = await Promise.race([idleClosed, pause(1000, false, { ref: false })]);
+    console.log("Desktop shutdown", { ...shutdown, closedByServer });
+  } finally {
+    idle?.destroy();
+    rmSync(home, { recursive: true, force: true });
+  }
 }
+assertDesktopStop(shutdown);
+assert.ok(closedByServer, "Unused preconnection survived desktop exit");
+console.log("Desktop runtime, static assets, both routes and API boundary OK");

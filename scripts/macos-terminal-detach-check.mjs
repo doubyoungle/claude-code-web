@@ -8,6 +8,7 @@ import { get } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { assertDesktopStop, stopServer } from "../packaging/macos/check-stop.mjs";
 
 assert.equal(process.platform, "darwin", "Requires macOS");
 const args = process.argv.slice(2);
@@ -264,19 +265,19 @@ async function check() {
 }
 
 log("fixture", basename(home));
+let cleanup, residual, shutdown;
 try {
   await check();
 } finally {
   for (const t of terms) t.response?.destroy();
-  const cleanup = await Promise.allSettled(terms.filter((t) => t.id).map((t) => status(t, "DELETE")));
-  if (server.exitCode === null && server.signalCode === null) server.kill();
-  const force = setTimeout(() => server.kill("SIGKILL"), 9000);
-  await exited;
-  clearTimeout(force);
-  const residual = [...tracked].filter(([pid, born]) => inspect(pid)?.born === born);
+  cleanup = await Promise.allSettled(terms.filter((t) => t.id).map((t) => status(t, "DELETE")));
+  shutdown = await stopServer(server, exited, 9000);
+  if (resources) log("shutdown", shutdown);
+  residual = [...tracked].filter(([pid, born]) => inspect(pid)?.born === born);
   log("cleanup", { residual });
-  assert.deepEqual(residual, []);
-  assert.ok(cleanup.every((item) => item.value === 200), "Terminal cleanup failed");
 }
+assert.deepEqual(residual, []);
+assert.ok(cleanup.every((item) => item.value === 200), "Terminal cleanup failed");
+if (resources) assertDesktopStop(shutdown);
 log("passed", terms.map((t) => t.name));
 rmSync(home, { recursive: true, force: true });
