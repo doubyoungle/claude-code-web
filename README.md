@@ -6,10 +6,12 @@ Douby Desk 是独立开发的本机工作台。它调用你自行安装的 Claud
 
 ## macOS 下载
 
-**0.1.5 · Apple Silicon · macOS 14 及以上**
-[下载 ZIP](https://github.com/doubyoungle/claude-code-web/releases/download/macos-v0.1.5/Douby-Desk-macos-arm64.zip) · [校验文件](https://github.com/doubyoungle/claude-code-web/releases/download/macos-v0.1.5/Douby-Desk-macos-arm64.zip.sha256) · [安装、首次打开与回退](packaging/macos/README.md)
+**0.1.6 · Apple Silicon · macOS 14 及以上**
+[下载 ZIP](https://github.com/doubyoungle/claude-code-web/releases/download/macos-v0.1.6/Douby-Desk-macos-arm64.zip) · [校验文件](https://github.com/doubyoungle/claude-code-web/releases/download/macos-v0.1.6/Douby-Desk-macos-arm64.zip.sha256) · [安装、首次打开与回退](packaging/macos/README.md)
 
 解压后将 Douby Desk.app 拖到“应用程序”。应用使用临时签名，未使用 Apple Developer ID 签名，未公证。首次启动可能被 macOS 拦截。请先核验来源和文件摘要。旧版与新版使用相同端口，启动前请先退出旧版。
+
+0.1.6 改进了项目切换和对话跳转，修复了部分回复、子代理状态、图片及搜索结果显示异常，以及浏览器保持工作台打开时后台服务退出超时的问题。升级前请先保存文件、结束任务与终端，并备份旧应用。详见[交互修复清单](docs/0.1.6-interaction-acceptance.md)及[本版 macOS 验收记录](docs/0.1.6-macos-release-acceptance.md)。
 
 应用内含 Node.js 和 SDK，需自行安装 CLI，使用本人有权使用的服务。调用费用由你的服务提供方按现有账号和配置结算。此版本只提供 macOS arm64 下载。
 

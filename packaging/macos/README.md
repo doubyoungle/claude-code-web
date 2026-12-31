@@ -2,9 +2,9 @@
 
 Douby Desk 在菜单栏启动本机服务，用默认浏览器打开工作台。使用本机独立安装的 Claude Code CLI。当前公开构建适用于 **Apple Silicon，macOS 14 及以上**。无需另装 Node.js。
 
-## 安装 0.1.5
+## 安装 0.1.6
 
-1. 从 [GitHub Release](https://github.com/doubyoungle/claude-code-web/releases/tag/macos-v0.1.5) 下载 [Douby-Desk-macos-arm64.zip](https://github.com/doubyoungle/claude-code-web/releases/download/macos-v0.1.5/Douby-Desk-macos-arm64.zip) 和 [SHA-256 文件](https://github.com/doubyoungle/claude-code-web/releases/download/macos-v0.1.5/Douby-Desk-macos-arm64.zip.sha256)。在下载目录运行下方命令，确认显示 OK。摘要仅用于核对文件，不能证明开发者身份。
+1. 从 [GitHub Release](https://github.com/doubyoungle/claude-code-web/releases/tag/macos-v0.1.6) 下载 [Douby-Desk-macos-arm64.zip](https://github.com/doubyoungle/claude-code-web/releases/download/macos-v0.1.6/Douby-Desk-macos-arm64.zip) 和 [SHA-256 文件](https://github.com/doubyoungle/claude-code-web/releases/download/macos-v0.1.6/Douby-Desk-macos-arm64.zip.sha256)。在下载目录运行下方命令，确认显示 OK。摘要仅用于核对文件，不能证明开发者身份。
 2. 结束旧版中的任务、待审批和终端，保存编辑后从菜单栏退出。先备份旧应用。解压 ZIP，把 **Douby Desk.app** 拖到“应用程序”，从那里打开。
 3. 使用 [本机工作台](http://127.0.0.1:30142/) 或[兼容地址](http://127.0.0.1:30142/claude)。菜单栏提供打开工作区、复制地址、查看日志、登录时启动、启停和退出。若端口已占用，先核实监听者。不要同时启动旧版、开发服务和新版。
 
@@ -19,7 +19,8 @@ shasum -a 256 -c Douby-Desk-macos-arm64.zip.sha256
 ### 配置、升级和回退
 
 - 需要自行安装原版 CLI，确保终端中 `claude --version` 正常。应用搜索 ~/.local/bin、/opt/homebrew/bin、/usr/local/bin 和系统 PATH。默认沿用 ~/.claude/settings.json 中的网关配置。请只使用你有权使用的服务和本人凭据，调用可能计费。详见[运行配置](../../README.md#会话与运行配置)。
-- 从旧候选版迁移时，两款应用文件名和 macOS 应用标识不同。无需迁移会话和凭证，使用同一个本机地址和同一个浏览器配置文件可沿用工作台偏好。登录项由系统按应用管理，按需手动设置。新应用日志位于 ~/Library/Logs/DoubyDesk/server.log。
+- 从 Douby Desk 0.1.5 升级时，应用名、标识、服务地址及配置位置保持不变。使用同一个本机地址和浏览器配置文件可以沿用工作台偏好。日志位于 ~/Library/Logs/DoubyDesk/server.log。
+- 从更早的 Claude Code Web 候选版迁移时，应用名称和 macOS 标识不同。无需迁移会话和凭证。系统单独管理两款应用的登录项，按需手动设置。
 - 升级时先退出，再手动替换应用。回退时退出新版本，打开备份的旧应用。仅替换应用不会回滚项目文件、会话或手动改过的设置。卸载时不要删除 ~/.claude。
 - Intel、Windows 与自动更新不在本次 ZIP 的交付范围。
 
@@ -43,7 +44,11 @@ CI 暂存会编译启动器、装配应用并临时签名，解压 ZIP 后检查
 
 本机可继续使用 `npm run package:mac` 生成未签名的测试 PKG。只对本机可信的源码和产物执行验证器，验证器会运行提取的应用服务。历史 RC5 的安装包和复验脚本见提交 `b811727d`。
 
-### 浏览器和终端断流
+### 退出、浏览器和终端断流
+
+macOS 启动入口在本机服务停止时关闭空闲连接和浏览器预连接，等同一连接上的请求全部完成后再释放连接。启动器仍保留 8 秒退出保护。停止服务前请先保存编辑并结束任务及终端。
+
+运行 `node --test scripts/macos-desktop-stop.test.mjs` 验证预连接、长订阅和在途上传。执行桌面暂存时会保留一个未发送请求的预连接。下方浏览器检查在退出时保持同步页面打开。三项桌面检查都会核对服务的退出原因，强制终止视为失败。
 
 在上述目录继续执行。准备好 Playwright Chromium，确保 30142 空闲。两个脚本各自启动独立服务及临时 HOME，按顺序运行。
 
@@ -61,4 +66,4 @@ codesign --verify --deep --strict "$app"
 
 macOS zsh 使用临时启动文件恢复原有 ZDOTDIR 并读取用户配置。只有在前台组、提示符状态和顶层读键应答均确认空闲时才回收。插件移除钩子、探测失败或无应答时延后检查，可通过关闭终端主动释放。其他 Shell 不使用该读键机制。
 
-[0.1.5 验收矩阵](../../docs/0.1.5-macos-release-acceptance.md)
+[0.1.6 验收矩阵](../../docs/0.1.6-macos-release-acceptance.md) · [0.1.5 历史验收](../../docs/0.1.5-macos-release-acceptance.md)
