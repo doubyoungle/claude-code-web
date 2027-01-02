@@ -16,5 +16,8 @@ test("Windows desktop replaces a partially traced PTY including its dynamic work
     assert.deepEqual(readdirSync(join(target, "prebuilds")), ["win32-" + arch]);
     assert.ok(existsSync(join(target, "lib", "worker", "conoutSocketWorker.js")));
     assert.ok(existsSync(join(target, "lib", "windowsPtyAgent.js")));
+    for (const file of ["conpty.dll", "OpenConsole.exe"]) {
+      assert.ok(existsSync(join(target, "prebuilds", "win32-" + arch, "conpty", file)));
+    }
   }
 });

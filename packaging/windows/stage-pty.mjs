@@ -15,6 +15,8 @@ export function stageWindowsPty(source, target, arch) {
     "lib/shared/conout.js",
     "lib/conpty_console_list_agent.js",
     native + "/conpty.node",
+    native + "/conpty/conpty.dll",
+    native + "/conpty/OpenConsole.exe",
   ]) {
     if (!existsSync(join(target, path))) throw new Error("Missing Windows node-pty runtime file " + path);
   }

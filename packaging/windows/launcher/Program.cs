@@ -20,6 +20,10 @@ using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
+#if LOGIN_ITEM_TEST
+using Registry = ClaudeCodeWeb.LoginRegistryStub;
+using RegistryKey = ClaudeCodeWeb.LoginRegistryStub;
+#endif
 
 namespace ClaudeCodeWeb
 {
@@ -98,14 +102,6 @@ namespace ClaudeCodeWeb
                 single.Dispose();
                 single = null;
                 return false;
-            }
-            try
-            {
-                LoginItem.Refresh();
-            }
-            catch (Exception)
-            {
-                // A locked-down registry must not stop the app from starting.
             }
             if (!PortAvailable())
             {
@@ -643,7 +639,7 @@ namespace ClaudeCodeWeb
         {
             try
             {
-                LoginItem.Enabled = !LoginItem.Enabled;
+                LoginItem.Toggle();
             }
             catch (Exception error)
             {
@@ -777,38 +773,35 @@ namespace ClaudeCodeWeb
             get { return "\"" + Application.ExecutablePath + "\" --login"; }
         }
 
+        static object Read(RegistryKey key)
+        {
+            return key.GetValue(ValueName, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+        }
+
+        static bool IsOurs(object value)
+        {
+            return string.Equals(value as string, Command, StringComparison.OrdinalIgnoreCase);
+        }
+
         public static bool Enabled
         {
             get
             {
-                try
-                {
-                    using (RegistryKey key = Registry.CurrentUser.OpenSubKey(RunKey))
-                    {
-                        return key != null && key.GetValue(ValueName) != null;
-                    }
-                }
-                catch (Exception)
-                {
-                    return false;
-                }
-            }
-            set
-            {
-                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(RunKey))
-                {
-                    if (value) key.SetValue(ValueName, Command);
-                    else key.DeleteValue(ValueName, false);
-                }
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(RunKey))
+                    return key != null && IsOurs(Read(key));
             }
         }
 
-        public static void Refresh()
+        // Only a menu click may change Run. Other installations and temporary
+        // launchers share the same HKCU even when their profiles are isolated.
+        public static void Toggle()
         {
-            if (!Enabled) return;
             using (RegistryKey key = Registry.CurrentUser.CreateSubKey(RunKey))
             {
-                if (!Equals(key.GetValue(ValueName), Command)) key.SetValue(ValueName, Command);
+                object value = Read(key);
+                if (value == null) key.SetValue(ValueName, Command);
+                else if (IsOurs(value)) key.DeleteValue(ValueName, false);
+                else throw new InvalidOperationException("同名登录启动项已关联其他命令，未作更改。");
             }
         }
     }

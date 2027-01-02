@@ -4,6 +4,7 @@ import { readFile } from "fs/promises";
 import { basename, win32 } from "node:path";
 import { homedir } from "os";
 import type { IPty } from "node-pty";
+import { refusal } from "./errors";
 import { samePath } from "./paths";
 import { sliceUtf16 } from "./utf16.mjs";
 import { sanitizeProjectCommandEnvironment } from "./project-command-env";
@@ -255,10 +256,24 @@ function dimension(value: number, fallback: number): number {
   return Math.min(1000, Math.max(2, Number.isFinite(value) ? Math.floor(value) : fallback));
 }
 
+// node-pty 1.2.0-beta.15 does not dispose these on a natural Windows exit
+// (microsoft/node-pty#965). The output socket has drained by onExit. Release
+// only this PTY's JS resources; never signal a possibly recycled shell PID.
+function disposeWindowsPty(pty: IPty): void {
+  const { _agent } = pty as IPty & {
+    _agent?: {
+      inSocket?: { destroy(): void };
+      _conoutSocketWorker?: { dispose(): void };
+    };
+  };
+  _agent?.inSocket?.destroy();
+  _agent?._conoutSocketWorker?.dispose();
+}
+
 export function createTerminal(cwd: string, cols: number, rows: number, id: string = randomUUID()): string {
   const existing = registry().get(id);
   if (existing) {
-    if (!terminalCwdMatches(id, cwd)) throw new Error("Terminal belongs to a different workspace");
+    if (!terminalCwdMatches(id, cwd)) throw refusal("Terminal belongs to a different workspace", 409);
     return id;
   }
   let spawn: typeof import("node-pty").spawn;
@@ -299,6 +314,9 @@ export function createTerminal(cwd: string, cols: number, rows: number, id: stri
       rows: dimension(rows, 24),
       cwd: windowsCwd || cwd || homedir(),
       env,
+      // Only the bundled ConPTY releases its keep-alive reference when the
+      // shell connects. The system backend can orphan conhost until Node exits.
+      ...(process.platform === "win32" ? { useConptyDll: true } : {}),
     });
   } catch (error) {
     zshPrompt?.dispose();
@@ -332,6 +350,7 @@ export function createTerminal(cwd: string, cols: number, rows: number, id: stri
     emit(record, { type: "output", data, offset: record.offset });
   });
   pty.onExit(({ exitCode }) => {
+    if (process.platform === "win32") disposeWindowsPty(pty);
     zshPrompt?.dispose();
     if (record.cleanupTimer) clearTimeout(record.cleanupTimer);
     record.cleanupTimer = null;

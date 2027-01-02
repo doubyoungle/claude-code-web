@@ -10,6 +10,7 @@ import { dirname, join, resolve } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { verifyDesktopTerminal } from "../check-runtime.mjs";
+import { terminalHosts } from "./console-hosts.mjs";
 
 assert.equal(process.platform, "win32", "Windows lifecycle test requires Windows");
 const appRoot = resolve(process.argv[2] || "build/windows/work-x64/stage/Claude Code Web");
@@ -65,6 +66,9 @@ async function longChecks(tray, server) {
   }));
   const errors = checks.filter((item) => item.status === "rejected").map((item) => item.reason);
   if (errors.length) throw new AggregateError(errors, "Windows PowerShell " + longTest + " checks failed");
+  // The next step kills the tray, which would mask hosts left by a normal exit.
+  await until(() => !terminalHosts(server).length, "ConPTY host survived terminal cleanup");
+  console.log("No headless console hosts left under server", server);
 }
 
 async function exercise(actions, control, { shell = longTest, idle = false } = {}) {

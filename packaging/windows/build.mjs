@@ -245,7 +245,10 @@ function compileLauncher() {
   assert.ok(fs.existsSync(exe), "Launcher compilation failed");
   if (verifyStage) {
     const testArgs = args.map(arg => arg.startsWith("/out:") ? "/out:" + join(appRoot, "TrayTest.exe") : arg);
-    execFileSync(csc, ["/define:LIFECYCLE_TEST", ...testArgs], { cwd: framework, stdio: "inherit" });
+    execFileSync(csc, [
+      "/define:LIFECYCLE_TEST;LOGIN_ITEM_TEST", "/main:ClaudeCodeWeb.Program",
+      ...testArgs, join(here, "verify-login.cs"),
+    ], { cwd: framework, stdio: "inherit" });
   }
   execFileSync(csc, [
     "/nologo", "/target:exe", "/platform:anycpu", "/optimize+",
@@ -360,6 +363,7 @@ async function main() {
 
   if (verifyStage) {
     execFileSync(process.execPath, [join(here, "lifecycle.mjs"), appRoot, "--test-menu"], { stdio: "inherit" });
+    assert.ok(!fs.existsSync(join(appRoot, "login-write")), "Test tray attempted to change a login item");
     console.log("Windows desktop staging and runtime verification passed");
     return;
   }

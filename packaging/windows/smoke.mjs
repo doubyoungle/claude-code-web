@@ -2,18 +2,18 @@
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { setTimeout as pause } from "node:timers/promises";
 import { verifyDesktopTerminal } from "../check-runtime.mjs";
+import { waitForWindowsStartup } from "./smoke-startup.mjs";
 
 assert.equal(process.platform, "win32", "Windows smoke test requires Windows");
 const appRoot = resolve(process.argv[2] || "build/windows/work-x64/stage/Claude Code Web");
 const nodeExe = join(appRoot, "payload", "node", "node.exe");
 const runtime = join(appRoot, "payload", "runtime");
-assert.ok(existsSync(nodeExe), "Missing " + nodeExe);
+assert.ok(existsSync(nodeExe), "Missing bundled node.exe");
 assert.ok(existsSync(join(runtime, "server.js")), "Missing bundled server.js");
 const host = "127.0.0.1";
 const probe = createServer();
@@ -24,8 +24,6 @@ await new Promise((done) => probe.close(done));
 const home = mkdtempSync(join(tmpdir(), "claude-desktop-smoke-"));
 mkdirSync(join(home, "AppData", "Roaming"), { recursive: true });
 mkdirSync(join(home, "AppData", "Local"), { recursive: true });
-const log = join(home, "server-output.txt");
-const output = [];
 const systemRoot = process.env.SystemRoot || "C:\\Windows";
 const system32 = join(systemRoot, "System32");
 // Keep Windows runtime discovery consistent with the tray launcher while
@@ -54,22 +52,14 @@ const child = spawn(nodeExe, ["server.js"], {
     CLAUDE_WEB_DESKTOP: "1",
     NEXT_TELEMETRY_DISABLED: "1",
   },
-  stdio: ["ignore", "pipe", "pipe"],
+  stdio: "ignore",
   windowsHide: true,
 });
-child.stdout.on("data", (chunk) => output.push(chunk.toString()));
-child.stderr.on("data", (chunk) => output.push(chunk.toString()));
-const exited = once(child, "exit");
+// A failed spawn reports an error without a PID or an exit event.
+const exited = once(child, child.pid == null ? "error" : "exit");
 try {
   const endpoint = "http://" + host + ":" + port;
-  let response;
-  for (let i = 0; i < 120; ++i) {
-    if (child.exitCode !== null) break;
-    response = await fetch(endpoint, { signal: AbortSignal.timeout(5000) }).catch(() => null);
-    if (response) break;
-    await pause(150);
-  }
-  assert.equal(response?.status, 200);
+  const response = await waitForWindowsStartup(child, (signal) => fetch(endpoint, { signal }), { port });
   const html = await response.text();
   const scripts = new Set();
   const claude = await fetch(endpoint + "/claude");
@@ -91,12 +81,8 @@ try {
   assert.equal((await fetch(endpoint + "/api/claude")).status, 403);
   await verifyDesktopTerminal(endpoint, home);
   console.log("Windows packaged runtime, static assets, routes and API boundary OK");
-} catch (error) {
-  writeFileSync(log, output.join(""));
-  console.error(output.join("").slice(-4000));
-  throw error;
 } finally {
-  if (child.exitCode === null) {
+  if (child.pid != null && child.exitCode === null && child.signalCode === null) {
     try {
       execFileSync(join(system32, "taskkill.exe"), ["/PID", String(child.pid), "/T", "/F"], {
         stdio: "ignore", windowsHide: true,

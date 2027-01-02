@@ -8,6 +8,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
 import { createJiti } from "jiti";
+import { terminalHosts } from "../../../packaging/windows/console-hosts.mjs";
 
 const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() }, interopDefault: true });
 const manager = await jiti.import("../../../lib/terminal-manager.ts");
@@ -210,6 +211,36 @@ async function powerShellFixture(t, beforeStartup = "") {
   }
   return { id, record, subscribe, waitFor };
 }
+
+test("PowerShell exit drains the tail, preserves replay and releases the console while Node stays alive", {
+  skip: process.platform !== "win32",
+  timeout: 60000,
+}, async (t) => {
+  const resources = () => process.getActiveResourcesInfo().filter((name) => name === "MessagePort" || name === "PipeWrap").length;
+  const before = resources();
+  const { id, record, subscribe, waitFor } = await powerShellFixture(t);
+  const stream = subscribe();
+  await waitFor(/>(?: |\x1b\[1C)/);
+  const pid = record.pty.pid;
+  const hosts = terminalHosts(process.pid);
+  assert.equal(hosts.length, 1, "Expected one live pseudoconsole");
+  stream.unsubscribe();
+  const offset = record.offset;
+  assert.ok(manager.writeTerminal(id, "Write-Output ('LAST-'+$PID); exit 23\r"));
+  const deadline = Date.now() + 15000;
+  while (!record.exited && Date.now() < deadline) await pause(50);
+  const replay = manager.subscribeTerminal(id, () => {}, offset);
+  assert.equal(replay.exited, true);
+  assert.equal(replay.exitCode, 23);
+  assert.ok(replay.output.data.includes("LAST-" + pid));
+  replay.unsubscribe();
+  assert.equal(manager.killTerminal(id), true);
+  assert.equal(manager.killTerminal(id), false);
+  // node-pty drains its output worker on a timer.
+  while (resources() > before && Date.now() < deadline) await pause(100);
+  assert.deepEqual(terminalHosts(process.pid), []);
+  assert.ok(resources() <= before, "ConPTY worker or pipe still active");
+});
 
 test("a PowerShell cmdlet with no child survives expiry, then Ctrl+C makes the shell reclaimable", {
   skip: process.platform !== "win32",

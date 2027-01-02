@@ -7,7 +7,7 @@ import { cwdMissingBody } from "@/lib/missing-cwd";
 import { createTerminal } from "@/lib/terminal-manager";
 import { windowsTerminalCwd } from "@/lib/terminal-cwd";
 import { hasParentDirectorySegment, hasWindowsStreamSegment } from "@/lib/path-security";
-import { errorMessage } from "@/lib/errors";
+import { errorMessage, httpErrorStatus } from "@/lib/errors";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -56,6 +56,6 @@ export async function POST(req: Request) {
     );
     return NextResponse.json({ id });
   } catch (error) {
-    return NextResponse.json({ error: errorMessage(error) }, { status: 500 });
+    return NextResponse.json({ error: errorMessage(error) }, { status: httpErrorStatus(error) });
   }
 }

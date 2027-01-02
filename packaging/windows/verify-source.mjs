@@ -22,6 +22,8 @@ const runtime = join(root, "payload", "runtime");
 const nodeDir = join(root, "payload", "node");
 const logs = join(profile, "Claude Code Web", "Logs", "server.log");
 const exe = join(root, "Claude Code Web.exe");
+const loginCheck = join(root, "Login Item Check.exe");
+const loginWrite = join(root, "login-write");
 const origin = "http://127.0.0.1:30142";
 const launchers = new Set();
 const fixturePids = new Set();
@@ -89,12 +91,19 @@ try {
   mkdirSync(runtime, { recursive: true });
   mkdirSync(nodeDir, { recursive: true });
   copyFileSync(process.execPath, join(nodeDir, "node.exe"));
-  execFileSync(compiler, [
-    "/nologo", "/target:winexe", "/platform:anycpu", "/out:" + exe,
+  // A temporary LOCALAPPDATA does not isolate HKCU. Bind both entry points
+  // to an in-memory Run key pre-populated with another installation.
+  const compileArgs = [
+    "/nologo", "/platform:anycpu", "/define:LOGIN_ITEM_TEST",
     "/r:System.dll", "/r:System.Core.dll", "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll",
     fileURLToPath(new URL("./launcher/Program.cs", import.meta.url)),
     fileURLToPath(new URL("./launcher/ProcessJob.cs", import.meta.url)),
-  ], { cwd: dirname(compiler), stdio: "inherit", timeout: 30000, windowsHide: true });
+    fileURLToPath(new URL("./verify-login.cs", import.meta.url)),
+  ];
+  const compileOptions = { cwd: dirname(compiler), stdio: "inherit", timeout: 30000, windowsHide: true };
+  execFileSync(compiler, ["/target:exe", "/main:ClaudeCodeWeb.LoginRegistryStub", "/out:" + loginCheck, ...compileArgs], compileOptions);
+  execFileSync(loginCheck, [], { cwd: root, stdio: "inherit", timeout: 10000, windowsHide: true });
+  execFileSync(compiler, ["/target:winexe", "/main:ClaudeCodeWeb.Program", "/out:" + exe, ...compileArgs], compileOptions);
   writeFileSync(join(runtime, "server.js"), `
 const fs = require("node:fs");
 const { spawn } = require("node:child_process");
@@ -161,6 +170,8 @@ setInterval(()=>{},1000);
   kill(restartedPids[0]);
   await until(() => restartedPids.every(pid => !alive(pid)), "Descendants survived an unexpected server exit");
   assert.equal(exited(restarted), false, "Tray should stay open after a server crash");
+  assert.equal(existsSync(loginWrite), false, "Launcher attempted to change a login item without a menu click");
+  console.log("Windows login item checks passed with an in-memory registry.");
   console.log("Windows tray source compiled. Port contention, listener ownership, single instance, child cleanup and restart passed.");
 } finally {
   await releaseForeign();
